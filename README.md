@@ -4,7 +4,7 @@ Aplicação prática de automação Python, administração de sistemas e servid
 
 O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
 
-**Status:** em desenvolvimento. Por enquanto existe só a estrutura inicial do projeto.
+**Status:** em desenvolvimento. Por enquanto existem o contrato de dados e o gerador de dados sintéticos.
 
 ## Requisitos
 
@@ -22,6 +22,50 @@ source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env
 ```
+
+## Dados de entrada
+
+Todos os dados são sintéticos. Para gerá-los em `data/input/`:
+
+```bash
+python -m ops_report.generator
+```
+
+| Opção | Padrão | Efeito |
+|---|---|---|
+| `--seed N` | `42` | A mesma seed gera sempre os mesmos arquivos |
+| `--proporcao-erros P` | `0.1` | Fração das entregas com um erro proposital (de `0` até menos de `1`) |
+| `--maliciosos` | desligado | Acrescenta 5 entregas com entradas hostis, usadas para testar as defesas |
+
+São gerados `entregas.csv` (200 entregas), `operacoes.log` (300 linhas) e `imagens/` (20 comprovantes em JPEG). Uma mesma foto pode comprovar mais de uma entrega.
+
+### Contrato do `entregas.csv`
+
+UTF-8, separado por vírgula, com cabeçalho e as colunas nesta ordem:
+
+| Campo | Tipo | Formato e regras |
+|---|---|---|
+| `id` | inteiro | Sequencial, a partir de 1 |
+| `data` | data | `AAAA-MM-DD`, não pode ser futura |
+| `placa` | texto | Antiga (`ABC1234`) ou Mercosul (`ABC1D23`), maiúsculas e sem hífen |
+| `motorista` | texto | Nome livre |
+| `origem` | texto | Cidade |
+| `destino` | texto | Cidade |
+| `nf` | texto | 9 dígitos, única no arquivo |
+| `peso_kg` | decimal | Ponto decimal, duas casas, maior que zero |
+| `valor_frete` | decimal | Em reais, ponto decimal, duas casas, maior que zero |
+| `status` | texto | `entregue`, `pendente` ou `devolvida` |
+| `foto_comprovante` | texto | Nome do arquivo em `imagens/`. Obrigatório se `entregue`, opcional nos outros casos |
+
+Os erros propositais são: placa inválida, peso negativo, NF duplicada, data futura, status inválido e foto ausente.
+
+### Formato do `operacoes.log`
+
+```
+AAAA-MM-DD HH:MM:SS NÍVEL mensagem
+```
+
+`NÍVEL` é `INFO`, `WARNING` ou `ERROR`. Nas linhas `ERROR`, a mensagem tem a forma `tipo: detalhe`.
 
 ## Verificações
 
