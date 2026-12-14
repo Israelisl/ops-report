@@ -1,0 +1,18 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Dados gerados em tempo de execução
+data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+.claude/
