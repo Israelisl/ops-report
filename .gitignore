@@ -12,6 +12,13 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 
+# Bancos e backups
+*.db
+*.sqlite
+*.sqlite3
+backups/
+*.pem
+
 CLAUDE.md
 CLAUDE.local.md
 .mcp.json
