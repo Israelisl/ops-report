@@ -1,4 +1,5 @@
 import ast
+import re
 import subprocess  # nosec B404
 import tempfile
 import unicodedata
@@ -60,6 +61,9 @@ TETOS_DE_LOG = {"MAX_LINHAS_LOG"}
 DESCRITORES_DE_ERRO = {"_descrever"}
 # Classe -> posição do motivo no construtor.
 MOTIVOS = {"Rejeicao": 3, "RejeicaoImagem": 1, "FalhaTecnica": 1, "ImagemInvalida": 0}
+NOME_DE_SEGREDO = re.compile(
+    r"senha|password|passwd|token|segredo|secret|chave|api_?key|credencia", re.I
+)
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -351,6 +355,36 @@ def violacoes_codigo_dois(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def violacoes_segredo_no_repr(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    achados = []
+    for classe in ast.walk(arvore):
+        if not isinstance(classe, ast.ClassDef) or not any(
+            _nome(d.func if isinstance(d, ast.Call) else d).endswith("dataclass")
+            for d in classe.decorator_list
+        ):
+            continue
+        for campo in classe.body:
+            if not (
+                isinstance(campo, ast.AnnAssign)
+                and isinstance(campo.target, ast.Name)
+                and NOME_DE_SEGREDO.search(campo.target.id)
+            ):
+                continue
+            valor = campo.value
+            repr_ = (
+                _palavra_chave(valor, "repr")
+                if isinstance(valor, ast.Call) and _nome(valor.func).endswith("field")
+                else None
+            )
+            if not (
+                repr_
+                and isinstance(repr_.value, ast.Constant)
+                and repr_.value.value is False
+            ):
+                achados.append((campo, "segredo sem repr=False", campo.target.id))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -373,6 +407,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_erro_no_log(arvore)
         + violacoes_motivo(arvore)
         + violacoes_codigo_dois(arvore)
+        + violacoes_segredo_no_repr(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -741,6 +776,29 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "def executar():\n    sys.exit(2)",
             "def main():\n    return 1",
             "def main():\n    sys.exit(main())",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_j_segredo_sem_repr_false(self):
+        regra = "segredo sem repr=False"
+        cabecalho = "@dataclass(frozen=True)\nclass C:\n"
+        for campo in (
+            "    senha: str",
+            "    senha: str | None = None",
+            "    token_api: str = field(default='')",
+            "    smtp_password: str = field(repr=True)",
+            "    chave_secreta: bytes = b''",
+            "    API_KEY: str = ''",
+            "    credencial: str = field(default='', repr=None)",
+        ):
+            with self.subTest(campo=campo):
+                self.acusa(cabecalho + campo, regra)
+        self.acusa("@dataclasses.dataclass\nclass C:\n    segredo: str", regra)
+        for fonte in (
+            cabecalho + "    senha: str | None = field(default=None, repr=False)",
+            cabecalho + "    usuario: str",
+            "class C:\n    senha: str",
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
