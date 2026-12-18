@@ -1,5 +1,6 @@
 import random
 import tempfile
+import time
 import tracemalloc
 import unittest
 from pathlib import Path
@@ -73,6 +74,51 @@ class TesteTipoErro(unittest.TestCase):
         ):
             with self.subTest(mensagem=mensagem):
                 self.assertEqual(logs.tipo_erro(mensagem), logs.TIPO_OUTROS)
+
+    def test_tipo_com_espaco_duplo_ou_longo_demais_vira_outros(self):
+        longo = "a" * (logs.TAMANHO_MAXIMO_TIPO + 1)
+        for mensagem in ("Falha  dupla: x", " Falha: x", "Falha : x", f"{longo}: x"):
+            with self.subTest(mensagem=mensagem):
+                self.assertEqual(logs.tipo_erro(mensagem), logs.TIPO_OUTROS)
+
+    def test_tipo_no_tamanho_maximo_e_aceito(self):
+        tipo = "a" * logs.TAMANHO_MAXIMO_TIPO
+        self.assertEqual(logs.tipo_erro(f"{tipo}: x"), tipo)
+        self.assertEqual(logs.tipo_erro("a: x"), "a")
+
+
+class TesteRegexHostil(unittest.TestCase):
+    """Entradas feitas para forçar retrocesso no regex terminam rápido."""
+
+    LIMITE_SEGUNDOS = 0.1
+    HOSTIS = (
+        "a " * 1_000_000,
+        "a" * 2_000_000,
+        "Falha " * 300_000 + "\x01",
+        "2026-12-01 06:00:00 ERROR " + "a " * 1_000_000 + "\x01",
+    )
+
+    def medir(self, funcao, texto: str) -> float:
+        inicio = time.perf_counter()
+        funcao(texto)
+        return time.perf_counter() - inicio
+
+    def test_tipo_erro_com_texto_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                self.assertLess(self.medir(logs.tipo_erro, texto), self.LIMITE_SEGUNDOS)
+
+    def test_regex_da_linha_com_texto_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                duracao = self.medir(logs.LINHA.fullmatch, texto)
+                self.assertLess(duracao, self.LIMITE_SEGUNDOS)
+
+    def test_interpretar_linha_longa_e_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                duracao = self.medir(logs.interpretar_linha, texto)
+                self.assertLess(duracao, self.LIMITE_SEGUNDOS)
 
 
 LINHAS_VALIDAS = (

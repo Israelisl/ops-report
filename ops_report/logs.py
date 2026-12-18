@@ -13,21 +13,31 @@ MAX_BYTES_LOG = 5 * 1024 * 1024
 MAX_AMOSTRAS = 5
 TAMANHO_AMOSTRA = 200
 TAMANHO_MAXIMO_LINHA = 500
+TAMANHO_MAXIMO_TIPO = 60
 TIPO_OUTROS = "outros"
 FORMATO_HORARIO = "%Y-%m-%d %H:%M:%S"
 
 # Espelha o f-string de generator.criar_log: "{horario:FORMATO_HORARIO} {nivel} {mensagem}".
 # A mensagem aceita qualquer texto sem caractere de controle.
+# Os regex não têm repetição dentro de repetição e todo grupo tem teto de
+# tamanho: com fullmatch, o retrocesso fica linear mesmo em linha hostil.
 LINHA = re.compile(
     r"(?P<data>[0-9]{4}-[0-9]{2}-[0-9]{2})"
     r" (?P<hora>[0-9]{2}:[0-9]{2}:[0-9]{2})"
     rf" (?P<nivel>{'|'.join(NIVEIS)})"
-    r" (?P<mensagem>[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f])"
+    rf" (?P<mensagem>[^\x00-\x1f\x7f-\x9f]{{0,{TAMANHO_MAXIMO_LINHA}}}"
+    r"[^\s\x00-\x1f\x7f-\x9f])"
 )
 # Nas mensagens de erro do gerador, o tipo vem antes de ": ", só com letras e
-# espaços simples (ex.: "Falha na balança: sem resposta da balança 2").
+# espaços simples (ex.: "Falha na balança: sem resposta da balança 2"). O
+# espaço duplo é recusado em tipo_erro, para o regex não precisar de grupo
+# repetido.
 _LETRA = r"[^\W\d_]"
-TIPO_ERRO = re.compile(rf"(?P<tipo>{_LETRA}+(?: {_LETRA}+)*): .+")
+_LETRA_OU_ESPACO = r"[^\W\d_]|[ ]"
+TIPO_ERRO = re.compile(
+    rf"(?P<tipo>{_LETRA}(?:{_LETRA_OU_ESPACO}){{0,{TAMANHO_MAXIMO_TIPO - 2}}}{_LETRA}"
+    rf"|{_LETRA}): .{{1,{TAMANHO_MAXIMO_LINHA}}}"
+)
 
 
 def interpretar_linha(linha: str) -> dict[str, str] | None:
@@ -47,7 +57,9 @@ def interpretar_linha(linha: str) -> dict[str, str] | None:
 
 def tipo_erro(mensagem: str) -> str:
     encontrado = TIPO_ERRO.fullmatch(mensagem)
-    return encontrado["tipo"] if encontrado else TIPO_OUTROS
+    if not encontrado or "  " in encontrado["tipo"]:
+        return TIPO_OUTROS
+    return encontrado["tipo"]
 
 
 def _resumo_vazio(falha: str | None = None) -> dict:
