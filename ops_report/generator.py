@@ -247,6 +247,10 @@ def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int
         return pilha.enter_context(abrir_pasta(pasta, criar=True, **opcoes))
     except ArquivoRecusado:
         raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
+    except OSError as erro:
+        raise ValueError(
+            f"a pasta {nome} não pôde ser aberta: {type(erro).__name__}"
+        ) from None
 
 
 def gerar(
@@ -290,7 +294,14 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as saida:
         return 0 if saida.code == 0 else 1
     destino = Path("data/input")
-    gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
+    try:
+        gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
+    except ValueError as erro:
+        print(f"dados não gerados: {erro}", file=sys.stderr)
+        return 1
+    except OSError as erro:
+        print(f"dados não gerados: {type(erro).__name__}", file=sys.stderr)
+        return 1
     print(f"Dados gerados em {destino}")
     return 0
 

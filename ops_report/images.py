@@ -194,6 +194,10 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
             raise ValueError(
                 "a pasta de saída e a de miniaturas não podem ser link nem arquivo"
             ) from None
+        except OSError as erro:
+            raise ValueError(
+                f"a pasta de saída não pôde ser aberta: {type(erro).__name__}"
+            ) from None
         return _processar_todas(base, nomes, saida, (pasta_saida, pasta_miniaturas))
 
 

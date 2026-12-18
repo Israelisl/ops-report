@@ -320,6 +320,8 @@ def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
         )
     except ArquivoRecusado as erro:
         raise ArquivoInvalido(f"CSV {erro.motivo}") from None
+    except OSError as erro:
+        raise ArquivoInvalido(f"CSV ilegível: {type(erro).__name__}") from None
     with arquivo:
         linhas = caracteres = 0
         for linha in _linhas_com_teto(

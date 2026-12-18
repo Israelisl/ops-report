@@ -1,3 +1,4 @@
+import contextlib
 import io
 import logging
 from dataclasses import dataclass
@@ -295,11 +296,22 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
         )
 
+    with contextlib.ExitStack() as pilha:
+        try:
+            descritor = pilha.enter_context(abrir_pasta(caminho.parent))
+        except ArquivoRecusado:
+            raise ValueError("pasta de relatórios com link no caminho") from None
+        except OSError as erro:
+            raise ValueError(
+                f"pasta de relatórios não pôde ser aberta: {type(erro).__name__}"
+            ) from None
+        _gravar_pdf(descritor, caminho.name, dados, rodape)
+    return caminho
+
+
+def _gravar_pdf(pasta: int, nome: str, dados: DadosRelatorio, rodape) -> None:
     try:
-        with (
-            abrir_pasta(caminho.parent) as pasta,
-            gravacao_atomica(pasta, caminho.name) as arquivo,
-        ):
+        with gravacao_atomica(pasta, nome) as arquivo:
             documento = SimpleDocTemplate(
                 arquivo,
                 pagesize=A4,
@@ -315,6 +327,3 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             )
     except FileExistsError:
         raise ValueError("arquivo temporário do PDF já existe") from None
-    except ArquivoRecusado:
-        raise ValueError("pasta de relatórios com link no caminho") from None
-    return caminho
