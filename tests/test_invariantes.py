@@ -65,6 +65,8 @@ MOTIVOS = {"Rejeicao": 3, "RejeicaoImagem": 1, "FalhaTecnica": 1, "ImagemInvalid
 NOME_DE_SEGREDO = re.compile(
     r"senha|password|passwd|token|segredo|secret|chave|api_?key|credencia", re.I
 )
+# O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
+FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -386,6 +388,20 @@ def violacoes_segredo_no_repr(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]
     return achados
 
 
+def _eh_nucleo(arquivo: str) -> bool:
+    return not arquivo.startswith("web/") and arquivo != "mcp_server.py"
+
+
+def _modulos_importados(no: ast.Import | ast.ImportFrom) -> list[str]:
+    """Nomes completos, sem o prefixo ops_report: from . import web vira web."""
+    if isinstance(no, ast.Import):
+        nomes = [a.name for a in no.names]
+    else:
+        base = no.module or ""
+        nomes = [base] + [f"{base}.{a.name}".strip(".") for a in no.names]
+    return [n.removeprefix("ops_report.") for n in nomes if n and n != "ops_report"]
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -420,6 +436,10 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
                 m.split(".")[0] == "random" for m in modulos
             ):
                 acusar(no, "random fora do gerador", "import")
+            if _eh_nucleo(arquivo):
+                for modulo in _modulos_importados(no):
+                    if modulo.split(".")[0] in FORA_DO_NUCLEO:
+                        acusar(no, "núcleo importa web", modulo)
             continue
         if isinstance(no, ast.Assert):
             acusar(no, "assert no pacote", "assert")
@@ -825,6 +845,22 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
+
+    def test_l_nucleo_importa_web(self):
+        for fonte in (
+            "import flask\n",
+            "from flask import Flask\n",
+            "from werkzeug.exceptions import NotFound\n",
+            "from ops_report.web import app\n",
+            "from ops_report import web\n",
+            "from .web.db import conectar\n",
+            "from . import mcp_server\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "núcleo importa web", "cli.py")
+        self.nao_acusa("from flask import Flask\n", "web/app.py")
+        self.nao_acusa("from ops_report.web import db\n", "mcp_server.py")
+        self.nao_acusa("from ops_report import models\n", "cli.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
