@@ -69,6 +69,19 @@ AAAA-MM-DD HH:MM:SS NÍVEL mensagem
 
 Na análise, o log é lido linha a linha e resumido em contagem por nível, erros por tipo e erros por hora. Uma linha que foge do formato (data ou hora inexistente, nível desconhecido, caractere de controle, mais de 500 caracteres) é contada e entra entre as 5 amostras, sem interromper a leitura. Erro sem `tipo: detalhe` reconhecível é contado como `outros`. Arquivo ausente, ilegível ou acima de 5 MiB vira falha técnica no resumo, sem derrubar a execução.
 
+### Fotos de comprovante
+
+Cada foto citada em `foto_comprovante` é lida de `imagens/` e gravada numa pasta de saída separada, como JPEG com no máximo 1600 px no lado maior e uma miniatura de 200 px em `miniaturas/`, sempre mantendo a proporção. Áreas transparentes viram fundo branco. Os originais nunca são alterados, e a pasta de saída não pode ficar dentro da de imagens nem contê-la.
+
+Uma foto é recusada, sem interromper as demais, quando:
+
+- o nome foge do formato do CSV ou o caminho, depois de resolvido, sai de `imagens/` (inclusive por link simbólico);
+- o arquivo não existe ou passa de 10 MiB;
+- o conteúdo não é JPEG nem PNG, ou não confere com a extensão;
+- a imagem tem mais de 24 milhões de pixels (checado antes de decodificar);
+- os dados estão corrompidos;
+- dois nomes gerariam o mesmo arquivo de saída (`a.jpg` e `a.png`).
+
 ## Verificações
 
 ```bash
