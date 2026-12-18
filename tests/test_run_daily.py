@@ -10,6 +10,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 SCRIPT = RAIZ / "scripts" / "run_daily.sh"
 TEMPO_MAXIMO = 30
+ANTIGO = time.time() - 40 * 86400
+RUN_ANTIGO = "20261101T060000Z-ab12cd34"
+RUN_RECENTE = "20261217T060000Z-0f0f0f0f"
 
 # Faz o papel do python do venv: registra a chamada, cria um arquivo (para
 # conferir o umask), espera se pedido e sai com o código pedido.
@@ -129,6 +132,72 @@ class TesteExecucao(BaseRunDaily):
 
     def test_script_usa_modo_estrito(self):
         self.assertIn("set -euo pipefail", SCRIPT.read_text())
+
+
+class TesteLimpeza(BaseRunDaily):
+    def criar(self, caminho: Path, antigo: bool = True, pasta: bool = True) -> Path:
+        if pasta:
+            caminho.mkdir(parents=True)
+            (caminho / "relatorio.pdf").write_bytes(b"%PDF")
+        else:
+            caminho.parent.mkdir(parents=True, exist_ok=True)
+            caminho.write_bytes(b"x")
+        if antigo:
+            os.utime(caminho, (ANTIGO, ANTIGO))
+        return caminho
+
+    def test_apaga_so_pastas_de_execucao_com_mais_de_30_dias(self):
+        antiga = self.criar(self.saida / RUN_ANTIGO)
+        recente = self.criar(self.saida / RUN_RECENTE, antigo=False)
+        outro_nome = self.criar(self.saida / "guardar")
+        arquivo = self.criar(self.saida / "20261101T060000Z-11111111", pasta=False)
+        resultado = self.rodar()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertFalse(antiga.exists())
+        for mantido in (recente, outro_nome, arquivo):
+            with self.subTest(mantido=mantido.name):
+                self.assertTrue(mantido.exists())
+
+    def test_link_com_nome_de_execucao_e_link_dentro_nao_sao_seguidos(self):
+        fora = self.base / "fora"
+        self.criar(fora, antigo=False)
+        link = self.saida / "20261101T060000Z-22222222"
+        self.saida.mkdir(parents=True)
+        link.symlink_to(fora)
+        os.utime(link, (ANTIGO, ANTIGO), follow_symlinks=False)
+        antiga = self.criar(self.saida / RUN_ANTIGO)
+        (antiga / "link-para-fora").symlink_to(fora)
+        os.utime(antiga, (ANTIGO, ANTIGO))
+        self.rodar()
+        self.assertFalse(antiga.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((fora / "relatorio.pdf").read_bytes(), b"%PDF")
+
+    def test_variavel_vazia_aborta_sem_apagar_nada(self):
+        antiga = self.criar(self.outra_pasta / RUN_ANTIGO)
+        resultado = subprocess.run(  # nosec B603 B607
+            [
+                "bash",
+                "-c",
+                'source "$1"; limpar_saidas ""',
+                "teste",
+                str(self.raiz / "scripts" / "run_daily.sh"),
+            ],
+            cwd=self.outra_pasta,
+            env=self.ambiente(),
+            capture_output=True,
+            text=True,
+            timeout=TEMPO_MAXIMO,
+            check=False,
+        )
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn("vazia", resultado.stderr)
+        self.assertTrue(antiga.exists())
+        self.assertEqual(self.chamadas_feitas(), [])
+
+    def test_saida_ausente_nao_muda_o_codigo_do_executar(self):
+        resultado = self.rodar(FALSO_CODIGO="2")
+        self.assertEqual(resultado.returncode, 2)
 
 
 if __name__ == "__main__":
