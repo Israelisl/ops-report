@@ -23,7 +23,7 @@ from reportlab.platypus import (
 )
 
 from ops_report.images import ResultadoImagens
-from ops_report.models import RUN_ID, Rejeicao
+from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
 
 logger = logging.getLogger(__name__)
@@ -138,9 +138,10 @@ def _p(texto: object, estilo: str = "BodyText") -> Paragraph:
 
     O Paragraph interpreta marcação parecida com HTML (<b>, <font>, <img src>,
     <a href>). Sem o escape, um valor do CSV ou do log viraria marcação, e um
-    <img src="file:..."> faria o ReportLab abrir o arquivo.
+    <img src="file:..."> faria o ReportLab abrir o arquivo. Antes do escape,
+    caractere não imprimível vira \\uXXXX, mesmo que já devesse vir assim.
     """
-    return Paragraph(escape(str(texto)), ESTILOS[estilo])
+    return Paragraph(escape(texto_visivel(str(texto))), ESTILOS[estilo])
 
 
 def _numero(valor: Decimal) -> str:

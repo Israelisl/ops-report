@@ -125,7 +125,8 @@ class TesteLoteMisto(ComArquivo):
             validar_csv(caminho, HOJE)
         [mensagem] = log.output
         self.assertNotIn("\n", mensagem)
-        self.assertIn(repr("Ana\nSouza"), mensagem)
+        # O valor já chega neutralizado da Rejeicao, e o %r ainda o põe entre aspas.
+        self.assertIn(repr("Ana\\u000aSouza"), mensagem)
 
     def test_excecao_inesperada_vira_falha_tecnica_e_o_lote_segue(self):
         original = validation.validar_semantica

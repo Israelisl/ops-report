@@ -22,6 +22,8 @@ REGISTRO_VALIDO = {
     "foto_comprovante": "comprovante_001.jpg",
 }
 
+INVISIVEIS = ("\u202e", "\u200b", "\u2028", "\u2029", "\ufeff", "\ue000", "\u0378")
+
 MOTORISTAS_VALIDOS = (
     "Ana Souza",
     "Márcia Conceição",
@@ -189,6 +191,18 @@ class TesteChecarCampo(unittest.TestCase):
             with self.subTest(campo=campo, valor=valor):
                 self.assertEqual(checar_campo(campo, valor), "caractere de controle")
 
+    def test_formatacao_unicode_invisivel_e_rejeitada_em_todo_campo(self):
+        # Cf (U+202E, U+200B, U+FEFF), Zl (U+2028), Zp (U+2029), Co (U+E000) e
+        # Cn (U+0378, não atribuído) passam pelo CONTROLE, que só cobre C0 e C1.
+        for caractere in INVISIVEIS:
+            for campo, valor in REGISTRO_VALIDO.items():
+                meio = len(valor) // 2
+                com_invisivel = valor[:meio] + caractere + valor[meio:]
+                with self.subTest(campo=campo, caractere=repr(caractere)):
+                    self.assertEqual(
+                        checar_campo(campo, com_invisivel), "caractere de controle"
+                    )
+
     def test_campo_gigante_e_rejeitado_pelo_tamanho_sem_travar(self):
         gigante = "A" * 1_000_000
         for campo in validation.TAMANHO_MAXIMO:
@@ -233,6 +247,35 @@ class TesteValidarSintaxe(unittest.TestCase):
                     validation.validar_sintaxe(9, registro),
                     [Rejeicao(9, campo, payload, "formato inválido")],
                 )
+
+    def test_linha_com_invisivel_e_rejeitada_sem_caractere_cru_no_valor(self):
+        for caractere in INVISIVEIS:
+            for campo, valor in REGISTRO_VALIDO.items():
+                meio = len(valor) // 2
+                registro = REGISTRO_VALIDO | {
+                    campo: valor[:meio] + caractere + valor[meio:]
+                }
+                with self.subTest(campo=campo, caractere=repr(caractere)):
+                    [rejeicao] = validation.validar_sintaxe(4, registro)
+                    self.assertEqual(rejeicao.motivo, "caractere de controle")
+                    self.assertNotIn(caractere, rejeicao.valor)
+                    self.assertIn(f"\\u{ord(caractere):04x}", rejeicao.valor)
+
+    def test_linha_com_colunas_erradas_guarda_valor_sem_caractere_cru(self):
+        campos = list(REGISTRO_VALIDO.values()) + ["\u202eextra"]
+        _, [rejeicao] = validation.validar_linha(4, campos, date(2026, 12, 17), set())
+        self.assertEqual(rejeicao.campo, "linha")
+        self.assertNotIn("\u202e", rejeicao.valor)
+        self.assertIn("\\u202e", rejeicao.valor)
+
+    def test_acentos_continuam_validos(self):
+        for campo, valor in (
+            ("motorista", "Márcia Conceição"),
+            ("origem", "São José dos Pinhais"),
+            ("destino", "Ribeirão Preto"),
+        ):
+            with self.subTest(valor=valor):
+                self.assertIsNone(checar_campo(campo, valor))
 
     def test_valor_gigante_e_truncado_na_rejeicao(self):
         registro = REGISTRO_VALIDO | {"motorista": "A" * 1_000_000}

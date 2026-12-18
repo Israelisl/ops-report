@@ -334,6 +334,30 @@ class TesteGerarPdf(unittest.TestCase):
         )
         self.assertIn("arquivo de log n", texto)
 
+    def test_paragrafo_nunca_recebe_caractere_invisivel_cru(self):
+        # Rede de segurança: texto que não passou pela Rejeicao (como o tipo de
+        # erro do log) também é neutralizado antes do escape.
+        for cru in ("\u202e", "\u200b", "\u2028", "\ufeff", "\x1b"):
+            with self.subTest(cru=repr(cru)):
+                paragrafo = report_pdf._p(f"<b>a{cru}b</b>")
+                self.assertNotIn(cru, paragrafo.text)
+                self.assertIn(f"\\u{ord(cru):04x}", paragrafo.text)
+                self.assertIn("&lt;b&gt;", paragrafo.text)
+
+    def test_texto_do_log_com_invisivel_nao_chega_cru_ao_pdf(self):
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {"Falha\u202eanalab": 1}
+        dados = preparar(resumo=resumo, saida=self.pasta)
+        textos = [
+            p.text for p in report_pdf.montar_story(dados) if isinstance(p, Paragraph)
+        ]
+        celulas = linhas_da_tabela_de_tipos(report_pdf.montar_story(dados))
+        self.assertTrue(all("\u202e" not in t for t in textos))
+        self.assertEqual(celulas[0][0].text, "Falha\\u202eanalab")
+        texto = texto_do_pdf(report_pdf.gerar_pdf(dados, self.pasta).read_bytes())
+        self.assertNotIn("\u202e", texto)
+        self.assertIn("Falha\\u202eanalab", texto)
+
     def test_caracteres_fora_do_latin1_nao_quebram(self):
         validacao = self.rejeicao_de_motorista("Ana 😀 漢字 \u200b\x07")
         self.assertTrue(self.gerar(validacao=validacao)[1].startswith(b"%PDF"))
