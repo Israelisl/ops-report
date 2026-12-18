@@ -215,7 +215,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"   # gera o token
 python -m ops_report.web
 ```
 
-O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `secrets.token_urlsafe` (letras, dígitos, `-` e `_`). Ausente ou fraco, a API não sobe. Para trocar o token: gere um novo, troque no `.env` e reinicie a API.
+O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `secrets.token_urlsafe` (letras, dígitos, `-` e `_`), com pelo menos 16 caracteres diferentes. Ausente ou fraco, a API não sobe: um valor como `aaaa…` ou o token fixo dos testes é recusado. Para trocar o token: gere um novo, troque no `.env` e reinicie a API.
 
 | Rota | Token | Resposta |
 |---|---|---|
@@ -255,3 +255,5 @@ bandit -r ops_report -ll
 pip-audit -r requirements.txt
 ruff format --check .
 ```
+
+No CI, o Gitleaks (versão fixa 8.24.3) procura segredos em cada commit do PR. Um falso positivo só pode ser ignorado no `.gitleaksignore`, pela impressão digital (commit, arquivo, regra e linha), com um comentário de justificativa logo acima e apenas em `tests/`; um teste recusa qualquer outra forma.
