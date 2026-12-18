@@ -3,6 +3,7 @@ import csv
 import io
 import random
 import struct
+import sys
 import zlib
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime, time, timedelta
@@ -268,12 +269,20 @@ def gerar(
         (pasta_imagens / FOTO_GIGANTE).unlink(missing_ok=True)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gera os dados sintéticos de entrada")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
     parser.add_argument("--maliciosos", action="store_true")
-    opcoes = parser.parse_args()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
     destino = Path("data/input")
-    gerar(destino, opcoes.seed, opcoes.proporcao_erros, opcoes.maliciosos)
+    gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
     print(f"Dados gerados em {destino}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

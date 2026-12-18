@@ -199,7 +199,10 @@ def verificar(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Health check da máquina")
     parser.add_argument("--env", type=Path, default=CAMINHO_ENV, help="arquivo .env")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
         limites = carregar_health(args.env)
