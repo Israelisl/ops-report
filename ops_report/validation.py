@@ -1,0 +1,281 @@
+import csv
+import logging
+import re
+from dataclasses import dataclass, field, fields
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from ops_report.models import STATUS_PERMITIDOS, Entrega, Rejeicao
+
+logger = logging.getLogger(__name__)
+
+COLUNAS = tuple(campo.name for campo in fields(Entrega))
+MAX_BYTES_CSV = 5 * 1024 * 1024
+MAX_LINHAS_CSV = 10_000
+TAMANHO_VALOR_REJEICAO = 200
+
+# Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
+# cada campo fica com a regex.
+TAMANHO_MAXIMO = {
+    "id": 40,
+    "data": 40,
+    "placa": 40,
+    "motorista": 60,
+    "origem": 60,
+    "destino": 60,
+    "nf": 40,
+    "peso_kg": 40,
+    "valor_frete": 40,
+    "status": 40,
+    "foto_comprovante": 100,
+}
+
+ID = re.compile(r"[1-9][0-9]{0,8}")
+DATA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+PLACA_ANTIGA = re.compile(r"[A-Z]{3}[0-9]{4}")
+PLACA_MERCOSUL = re.compile(r"[A-Z]{3}[0-9][A-Z][0-9]{2}")
+NF = re.compile(r"[0-9]{9}")
+NUMERO = re.compile(r"-?[0-9]{1,10}\.[0-9]{2}")
+STATUS = re.compile(r"[a-z_]{1,20}")
+FOTO = re.compile(r"[A-Za-z0-9_-]{1,63}\.(?:jpg|jpeg|png)")
+# Letra é qualquer caractere de palavra que não seja dígito nem "_", o que inclui
+# as acentuadas. Entre duas palavras vem um separador: ".", "'", "-", " " ou ". ".
+_LETRA = r"[^\W\d_]"
+MOTORISTA = re.compile(rf"{_LETRA}+(?:(?:[.'-]|\.? ){_LETRA}+)*\.?")
+CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Com errors="surrogateescape", cada byte que não é UTF-8 válido vira um
+# caractere entre U+DC80 e U+DCFF, e a leitura segue até o fim do arquivo.
+BYTE_INVALIDO = re.compile("[\udc80-\udcff]")
+
+
+class ArquivoInvalido(Exception):
+    """O arquivo inteiro não pode ser processado (tamanho, linhas ou cabeçalho)."""
+
+
+@dataclass(frozen=True)
+class FalhaTecnica:
+    linha: int
+    motivo: str
+
+
+@dataclass
+class ResultadoValidacao:
+    validas: list[Entrega] = field(default_factory=list)
+    rejeicoes: list[Rejeicao] = field(default_factory=list)
+    falhas: list[FalhaTecnica] = field(default_factory=list)
+
+    @property
+    def linhas_rejeitadas(self) -> int:
+        return len({rejeicao.linha for rejeicao in self.rejeicoes})
+
+
+def _data_existe(valor: str) -> bool:
+    try:
+        date.fromisoformat(valor)
+    except ValueError:
+        return False
+    return True
+
+
+def _formato_valido(campo: str, valor: str) -> bool:
+    match campo:
+        case "id":
+            return bool(ID.fullmatch(valor))
+        case "data":
+            return bool(DATA.fullmatch(valor)) and _data_existe(valor)
+        case "placa":
+            return bool(
+                PLACA_ANTIGA.fullmatch(valor) or PLACA_MERCOSUL.fullmatch(valor)
+            )
+        case "motorista":
+            return len(valor) >= 2 and bool(MOTORISTA.fullmatch(valor))
+        case "origem" | "destino":
+            return bool(valor.strip())
+        case "nf":
+            return bool(NF.fullmatch(valor))
+        case "peso_kg" | "valor_frete":
+            return bool(NUMERO.fullmatch(valor))
+        case "status":
+            return bool(STATUS.fullmatch(valor))
+        case "foto_comprovante":
+            return valor == "" or bool(FOTO.fullmatch(valor))
+        case _:
+            raise ValueError(f"campo desconhecido: {campo}")
+
+
+def checar_campo(campo: str, valor: str) -> str | None:
+    """Devolve o motivo da rejeição sintática, ou None se o campo for válido."""
+    if len(valor) > TAMANHO_MAXIMO[campo]:
+        return f"tamanho acima de {TAMANHO_MAXIMO[campo]}"
+    if CONTROLE.search(valor):
+        return "caractere de controle"
+    if not _formato_valido(campo, valor):
+        return "formato inválido"
+    return None
+
+
+def validar_sintaxe(linha: int, registro: dict[str, str]) -> list[Rejeicao]:
+    rejeicoes = []
+    for campo, valor in registro.items():
+        motivo = checar_campo(campo, valor)
+        if motivo:
+            valor_guardado = valor[:TAMANHO_VALOR_REJEICAO]
+            rejeicoes.append(Rejeicao(linha, campo, valor_guardado, motivo))
+    return rejeicoes
+
+
+def converter(registro: dict[str, str]) -> Entrega:
+    """Converte um registro que já passou pela validação sintática."""
+    return Entrega(
+        id=int(registro["id"]),
+        data=date.fromisoformat(registro["data"]),
+        placa=registro["placa"],
+        motorista=registro["motorista"],
+        origem=registro["origem"],
+        destino=registro["destino"],
+        nf=registro["nf"],
+        peso_kg=Decimal(registro["peso_kg"]),
+        valor_frete=Decimal(registro["valor_frete"]),
+        status=registro["status"],
+        foto_comprovante=registro["foto_comprovante"],
+    )
+
+
+def validar_semantica(linha: int, entrega: Entrega, hoje: date) -> list[Rejeicao]:
+    regras = (
+        ("peso_kg", entrega.peso_kg > 0, "deve ser maior que zero"),
+        ("valor_frete", entrega.valor_frete > 0, "deve ser maior que zero"),
+        ("data", entrega.data <= hoje, "data futura"),
+        ("status", entrega.status in STATUS_PERMITIDOS, "status não permitido"),
+    )
+    return [
+        Rejeicao(linha, campo, str(getattr(entrega, campo)), motivo)
+        for campo, valido, motivo in regras
+        if not valido
+    ]
+
+
+def validar_negocio(
+    linha: int, entrega: Entrega, nfs_vistas: set[str]
+) -> list[Rejeicao]:
+    rejeicoes = []
+    if entrega.nf in nfs_vistas:
+        rejeicoes.append(Rejeicao(linha, "nf", entrega.nf, "NF duplicada no lote"))
+    if entrega.status == "entregue" and not entrega.foto_comprovante:
+        rejeicoes.append(
+            Rejeicao(linha, "foto_comprovante", "", "foto obrigatória para entregue")
+        )
+    return rejeicoes
+
+
+def validar_linha(
+    linha: int, campos: list[str], hoje: date, nfs_vistas: set[str]
+) -> tuple[Entrega | None, list[Rejeicao]]:
+    """Aplica as três camadas em ordem e registra a NF da linha em nfs_vistas.
+
+    Cada camada só roda se a anterior passou. A primeira ocorrência de uma NF no
+    arquivo é a que vale; as seguintes são rejeitadas como duplicadas.
+    """
+    if len(campos) != len(COLUNAS):
+        valor = ",".join(campos)[:TAMANHO_VALOR_REJEICAO]
+        motivo = f"esperadas {len(COLUNAS)} colunas, encontradas {len(campos)}"
+        return None, [Rejeicao(linha, "linha", valor, motivo)]
+    registro = dict(zip(COLUNAS, campos))
+    rejeicoes = validar_sintaxe(linha, registro)
+    if rejeicoes:
+        return None, rejeicoes
+    entrega = converter(registro)
+    rejeicoes = validar_semantica(linha, entrega, hoje) or validar_negocio(
+        linha, entrega, nfs_vistas
+    )
+    nfs_vistas.add(entrega.nf)
+    return (None if rejeicoes else entrega), rejeicoes
+
+
+def _falha_de_leitura(campos: list[str]) -> str | None:
+    texto = "".join(campos)
+    if "\x00" in texto:
+        return "caractere NUL"
+    if BYTE_INVALIDO.search(texto):
+        return "byte inválido em UTF-8"
+    return None
+
+
+def _registrar(resultado: ResultadoValidacao, rejeicoes: list[Rejeicao]) -> None:
+    for rejeicao in rejeicoes:
+        logger.warning(
+            "linha %d rejeitada: campo %s, %s, valor %r",
+            rejeicao.linha,
+            rejeicao.campo,
+            rejeicao.motivo,
+            rejeicao.valor,
+        )
+    resultado.rejeicoes.extend(rejeicoes)
+
+
+def _registrar_falha(resultado: ResultadoValidacao, linha: int, motivo: str) -> None:
+    logger.error("linha %d: falha técnica, %s", linha, motivo)
+    resultado.falhas.append(FalhaTecnica(linha, motivo))
+
+
+def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
+    try:
+        cabecalho = next(leitor, None)
+    except csv.Error as erro:
+        raise ArquivoInvalido("cabeçalho malformado") from erro
+    if cabecalho is None or tuple(cabecalho) != COLUNAS:
+        raise ArquivoInvalido("cabeçalho diferente do contrato")
+
+    resultado = ResultadoValidacao()
+    nfs_vistas: set[str] = set()
+    while True:
+        try:
+            campos = next(leitor)
+        except StopIteration:
+            break
+        except csv.Error as erro:
+            motivo = f"linha malformada: {erro}"
+            _registrar(resultado, [Rejeicao(leitor.line_num, "linha", "", motivo)])
+            continue
+        linha = leitor.line_num
+        if not campos:
+            continue
+        if motivo := _falha_de_leitura(campos):
+            _registrar_falha(resultado, linha, motivo)
+            continue
+        try:
+            entrega, rejeicoes = validar_linha(linha, campos, hoje, nfs_vistas)
+        except Exception as erro:  # noqa: BLE001 - nenhuma linha derruba o lote
+            # Sem traceback: a mensagem pode trazer texto do CSV, e vai com %r.
+            logger.error("linha %d: detalhe da falha %r", linha, str(erro))
+            _registrar_falha(
+                resultado, linha, f"erro inesperado: {type(erro).__name__}"
+            )
+            continue
+        if entrega is not None:
+            resultado.validas.append(entrega)
+        _registrar(resultado, rejeicoes)
+    return resultado
+
+
+def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
+    """Lê o CSV em streaming e separa válidas, rejeições e falhas técnicas.
+
+    Levanta ArquivoInvalido quando o arquivo passa dos limites ou o cabeçalho
+    não segue o contrato; qualquer problema numa linha fica só naquela linha.
+    """
+    hoje = hoje or datetime.now(UTC).date()
+    tamanho = caminho.stat().st_size
+    if tamanho > MAX_BYTES_CSV:
+        raise ArquivoInvalido(f"CSV com {tamanho} bytes, acima de {MAX_BYTES_CSV}")
+    with caminho.open(
+        encoding="utf-8", errors="surrogateescape", newline=""
+    ) as arquivo:
+        total = sum(1 for _ in arquivo)
+        if total > MAX_LINHAS_CSV + 1:
+            raise ArquivoInvalido(
+                f"CSV com {total} linhas, acima de {MAX_LINHAS_CSV} mais o cabeçalho"
+            )
+        arquivo.seek(0)
+        return _validar_linhas(csv.reader(arquivo, strict=True), hoje)
