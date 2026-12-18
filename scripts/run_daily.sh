@@ -17,6 +17,15 @@ principal() {
         return 1
     fi
     mkdir -p -m 700 data
+    if [[ -L data/.run.lock ]]; then
+        avisar "data/.run.lock é link; nada foi feito"
+        return 1
+    fi
+    exec 9>>data/.run.lock
+    if ! flock -n 9; then
+        avisar "outra execução em andamento; nada foi feito"
+        return 1
+    fi
     # shellcheck source=/dev/null
     source .venv/bin/activate
     local codigo=0

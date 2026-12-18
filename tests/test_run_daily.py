@@ -3,6 +3,7 @@ import shutil
 import stat
 import subprocess  # nosec B404
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -85,6 +86,37 @@ class TesteExecucao(BaseRunDaily):
         criado = self.raiz / "criado-pelo-python"
         self.assertEqual(stat.S_IMODE(criado.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.dados.stat().st_mode), 0o700)
+        trava = self.dados / ".run.lock"
+        self.assertEqual(stat.S_IMODE(trava.stat().st_mode), 0o600)
+
+    def test_segunda_chamada_simultanea_sai_sem_executar(self):
+        primeira = subprocess.Popen(  # nosec B603 B607
+            ["bash", str(self.raiz / "scripts" / "run_daily.sh")],
+            cwd=self.outra_pasta,
+            env=self.ambiente(FALSO_DORMIR="3"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(primeira.wait, TEMPO_MAXIMO)
+        prazo = time.monotonic() + TEMPO_MAXIMO
+        while not self.chamadas_feitas() and time.monotonic() < prazo:
+            time.sleep(0.05)
+        segunda = self.rodar()
+        self.assertEqual(segunda.returncode, 1)
+        self.assertIn("outra execução", segunda.stderr)
+        self.assertEqual(primeira.wait(TEMPO_MAXIMO), 0)
+        self.assertEqual(len(self.chamadas_feitas()), 1)
+
+    def test_trava_que_e_link_sai_sem_executar_nem_tocar_no_alvo(self):
+        self.dados.mkdir(mode=0o700)
+        alvo = self.base / "alvo.txt"
+        alvo.write_text("original")
+        (self.dados / ".run.lock").symlink_to(alvo)
+        resultado = self.rodar()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertIn("link", resultado.stderr)
+        self.assertEqual(self.chamadas_feitas(), [])
+        self.assertEqual(alvo.read_text(), "original")
 
     def test_data_que_e_link_sai_sem_executar(self):
         alvo = self.base / "alvo"
