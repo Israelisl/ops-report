@@ -529,6 +529,43 @@ def violacoes_sql_montado(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def violacoes_cliente_http(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Cliente HTTP confere o certificado e não segue redirecionamento.
+
+    verify só aceita o literal True; requests.<método> exige
+    allow_redirects=False escrito, porque o padrão do requests é seguir e um
+    redirecionamento levaria o token para outro destino.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            nome = _nome(no.func)
+            verify = _palavra_chave(no, "verify")
+            if verify is not None and not (
+                isinstance(verify.value, ast.Constant) and verify.value.value is True
+            ):
+                achados.append((no, "verify desligado", nome))
+            seguir = _palavra_chave(no, "follow_redirects")
+            if seguir is not None and _nao_e_falso(seguir.value):
+                achados.append((no, "redirecionamento seguido", nome))
+            if nome.startswith("requests.") and nome.rpartition(".")[2] in HTTP:
+                redirecionar = _palavra_chave(no, "allow_redirects")
+                if redirecionar is None or _nao_e_falso(redirecionar.value):
+                    achados.append((no, "redirecionamento seguido", nome))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                if (
+                    isinstance(alvo, ast.Attribute)
+                    and alvo.attr == "verify"
+                    and not (
+                        isinstance(no.value, ast.Constant) and no.value.value is True
+                    )
+                ):
+                    achados.append((no, "verify desligado", "verify"))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -556,6 +593,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_host(arvore)
         + violacoes_token_com_igual(arvore)
         + violacoes_sql_montado(arvore)
+        + violacoes_cliente_http(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -889,7 +927,7 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         for fonte in (
             "smtplib.SMTP('h', 25, local_hostname='d', timeout=10)",
             "urlopen(url, timeout=5)",
-            "requests.get(url, timeout=5)",
+            "requests.get(url, timeout=5, allow_redirects=False)",
             "subprocess.run(['ls'], timeout=5)",
             "dados.get('chave')",
         ):
@@ -1130,6 +1168,40 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "web/db.py",
         )
         self.nao_acusa("conexao.executescript(SCHEMA)\n", "web/db.py")
+
+    def test_q_cliente_http_sem_verify_ou_com_redirecionamento(self):
+        for fonte, regra in (
+            (
+                "requests.post(u, timeout=5, verify=False, allow_redirects=False)",
+                "verify desligado",
+            ),
+            (
+                "requests.post(u, timeout=5, verify=caminho, allow_redirects=False)",
+                "verify desligado",
+            ),
+            ("sessao.get(u, verify=False)", "verify desligado"),
+            ("sessao.verify = False", "verify desligado"),
+            (
+                "httpx.get(u, timeout=5, follow_redirects=True)",
+                "redirecionamento seguido",
+            ),
+            ("requests.post(u, timeout=5)", "redirecionamento seguido"),
+            (
+                "requests.get(u, timeout=5, allow_redirects=True)",
+                "redirecionamento seguido",
+            ),
+            (
+                "requests.get(u, timeout=5, allow_redirects=seguir)",
+                "redirecionamento seguido",
+            ),
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra, "api_client.py")
+        self.nao_acusa("requests.post(u, timeout=5, allow_redirects=False)\n")
+        self.nao_acusa(
+            "requests.post(u, timeout=5, verify=True, allow_redirects=False)\n"
+        )
+        self.nao_acusa("dados.get('chave')\n")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
