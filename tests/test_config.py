@@ -4,10 +4,13 @@ import unittest
 from pathlib import Path
 
 from ops_report.config import (
+    BANCO_PADRAO,
     MAX_BYTES_ENV,
     MAX_DESTINATARIOS,
+    ConfigAPI,
     ConfigInvalida,
     LimitesHealth,
+    carregar_api,
     carregar_health,
     carregar_smtp,
     ler_env,
@@ -288,6 +291,57 @@ class TestCarregarHealth(BaseEnv):
         self.gravar("HEALTH_CPU_MAX=80\n", 0o644)
         with self.assertRaises(ConfigInvalida):
             carregar_health(self.env)
+
+
+TOKEN = "Abc_123-" * 5 + "xyz"  # 43 caracteres, como secrets.token_urlsafe(32)
+
+
+class TestCarregarApi(BaseEnv):
+    def falha_api(self, texto: str) -> str:
+        self.gravar(texto)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            carregar_api(self.env)
+        return str(contexto.exception)
+
+    def test_le_o_token_e_usa_o_banco_padrao(self):
+        self.gravar(f"API_TOKEN={TOKEN}\n")
+        config = carregar_api(self.env)
+        self.assertEqual(config.token, TOKEN)
+        self.assertEqual(config.banco, BANCO_PADRAO)
+
+    def test_token_ausente_ou_vazio_impede_a_partida(self):
+        for texto in ("SMTP_HOST=localhost\n", "API_TOKEN=\n"):
+            with self.subTest(texto=texto):
+                self.assertIn("API_TOKEN", self.falha_api(texto))
+
+    def test_token_curto_longo_ou_com_caractere_fora_do_alfabeto_e_recusado(self):
+        for token in (
+            TOKEN[:31],
+            "a" * 257,
+            TOKEN[:20] + " " + TOKEN[21:],
+            TOKEN[:-1] + "\u00e9",
+            TOKEN[:-1] + ":",
+            TOKEN[:-1] + "=",
+        ):
+            with self.subTest(tamanho=len(token)):
+                mensagem = self.falha_api(f"API_TOKEN={token}\n")
+                self.assertIn("API_TOKEN inválido", mensagem)
+                self.assertNotIn(token, mensagem)
+
+    def test_32_e_256_caracteres_sao_aceitos(self):
+        for token in ("a" * 32, "b" * 256):
+            with self.subTest(tamanho=len(token)):
+                self.gravar(f"API_TOKEN={token}\n")
+                self.assertEqual(carregar_api(self.env).token, token)
+
+    def test_config_criada_direto_tambem_valida_o_token(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token="curto")
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=None)
+
+    def test_token_nao_aparece_no_repr(self):
+        self.assertNotIn(TOKEN, repr(ConfigAPI(token=TOKEN)))
 
 
 if __name__ == "__main__":
