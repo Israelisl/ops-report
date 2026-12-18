@@ -278,6 +278,22 @@ class TesteGravacaoSegura(unittest.TestCase):
             generator.gerar(self.pasta)
         self.assertEqual(list(fora.iterdir()), [])
 
+    def test_pasta_de_destino_que_e_link_e_recusada_sem_escrever(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        self.pasta.parent.mkdir(parents=True, exist_ok=True)
+        self.pasta.symlink_to(fora)
+        with self.assertRaisesRegex(ValueError, "pasta de destino"):
+            generator.gerar(self.pasta)
+        self.assertEqual(list(fora.iterdir()), [])
+
+    def test_pasta_de_destino_que_e_arquivo_e_recusada(self):
+        self.pasta.parent.mkdir(parents=True, exist_ok=True)
+        self.pasta.write_bytes(b"original")
+        with self.assertRaisesRegex(ValueError, "pasta de destino"):
+            generator.gerar(self.pasta)
+        self.assertEqual(self.pasta.read_bytes(), b"original")
+
 
 if __name__ == "__main__":
     unittest.main()

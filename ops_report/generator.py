@@ -234,13 +234,13 @@ def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
         imagem.save(arquivo, "JPEG", quality=80)
 
 
-def _criar_pastas(pasta: Path) -> None:
+def _criar_pastas(pasta: Path, nome: str) -> None:
     """Cria em 0750 a pasta e as ancestrais que faltam; recusa link no lugar."""
     for parte in reversed([pasta, *pasta.parents]):
         if not parte.exists():
             parte.mkdir(mode=MODO_PASTA, exist_ok=True)
     if pasta.is_symlink() or not pasta.is_dir():
-        raise ValueError("a pasta de imagens não pode ser link nem arquivo")
+        raise ValueError(f"a pasta {nome} não pode ser link nem arquivo")
 
 
 def gerar(
@@ -256,7 +256,8 @@ def gerar(
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
     pasta_imagens = pasta / "imagens"
-    _criar_pastas(pasta_imagens)
+    _criar_pastas(pasta, "de destino")
+    _criar_pastas(pasta_imagens, "de imagens")
     gravar_csv(pasta / "entregas.csv", entregas)
     _gravar_bytes(pasta / "operacoes.log", ("\n".join(log) + "\n").encode("utf-8"))
     for numero in range(1, QTD_IMAGENS + 1):
