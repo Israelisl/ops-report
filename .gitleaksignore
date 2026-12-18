@@ -3,3 +3,8 @@
 0bd4feb59f0d8c267c38f654bef29896fcf8a71a:tests/test_web_main.py:generic-api-key:37
 # O comentário da versão anterior deste arquivo repetia aquele argumento.
 1095cd171d4c82a4a8799d5ed43031cfe58363c3:.gitleaksignore:generic-api-key:2
+# Token fixo de teste no formato real, sem uso fora dos testes; trocado por um
+# token sorteado na hora (secrets.token_urlsafe) no commit seguinte.
+377b89e4ac48e8c093015958faaf6bdbaa83e24f:tests/test_cli_executar.py:generic-api-key:34
+# Argumento de teste lido como chave (o valor marcado é o caminho do banco).
+4a71daf9e4e4df9b7f5b3c5dc5279c21d7e766d1:tests/test_cli_executar.py:generic-api-key:330
