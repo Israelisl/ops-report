@@ -68,6 +68,11 @@ NOME_DE_SEGREDO = re.compile(
 # O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
 FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
 HOST_PERMITIDO = "127.0.0.1"
+# Sem "chave": no código ela é quase sempre chave de dicionário.
+SEGREDO_COMPARADO = re.compile(
+    r"token|senha|password|passwd|segredo|secret|api_?key|credencia|authorization|bearer",
+    re.I,
+)
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -470,6 +475,45 @@ def violacoes_host(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def _cita_segredo(no: ast.AST) -> bool:
+    """Operando que é ou lê um segredo: token, config.token, cfg["TOKEN"],
+    headers.get("Authorization"). Texto literal sozinho não conta."""
+    if isinstance(no, (ast.Constant, ast.Compare, ast.BoolOp)) or (
+        isinstance(no, ast.UnaryOp) and isinstance(no.op, ast.Not)
+    ):
+        return False
+    if isinstance(no, ast.Call) and _nome(no.func) in ("len", "bool", "type"):
+        return False
+    for parte in ast.walk(no):
+        if isinstance(parte, ast.Name):
+            texto = parte.id
+        elif isinstance(parte, ast.Attribute):
+            texto = parte.attr
+        elif isinstance(parte, ast.Constant) and isinstance(parte.value, str):
+            texto = parte.value
+        else:
+            continue
+        if SEGREDO_COMPARADO.search(texto):
+            return True
+    return False
+
+
+def violacoes_token_com_igual(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """== e != param no primeiro byte diferente: o tempo revela o prefixo."""
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Compare):
+            continue
+        operandos = [no.left, *no.comparators]
+        for i, operador in enumerate(no.ops):
+            if isinstance(operador, (ast.Eq, ast.NotEq)) and (
+                _cita_segredo(operandos[i]) or _cita_segredo(operandos[i + 1])
+            ):
+                achados.append((no, "segredo comparado sem compare_digest", "=="))
+                break
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -495,6 +539,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_segredo_no_repr(arvore)
         + violacoes_debug(arvore)
         + violacoes_host(arvore)
+        + violacoes_token_com_igual(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -961,6 +1006,28 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
                 self.acusa(fonte, "host fora do loopback", "web/__main__.py")
         self.nao_acusa("app.run(host='127.0.0.1', port=5000)\n", "web/__main__.py")
         self.nao_acusa("asyncio.run(principal())\n", "web/__main__.py")
+
+    def test_o_token_comparado_com_igual(self):
+        for fonte in (
+            "ok = recebido == token\n",
+            "if config.token != enviado: pass\n",
+            "if app.config['TOKEN_API'] == valor: pass\n",
+            "if request.headers.get('Authorization') == esperado: pass\n",
+            "ok = senha == digitada\n",
+            "ok = 0 < len(x) and token_api == x\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "segredo comparado sem compare_digest", "web/app.py")
+        for fonte in (
+            "ok = hmac.compare_digest(recebido.encode(), token.encode())\n",
+            "if token is None: pass\n",
+            "if len(token) < 32: pass\n",
+            "if esquema == 'Bearer': pass\n",
+            "if (usuario is None) != (senha is None): pass\n",
+            "if len(token) == 0: pass\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte, "web/app.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
