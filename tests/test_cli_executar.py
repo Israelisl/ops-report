@@ -181,6 +181,24 @@ class TesteAvisos(BaseExecutar):
         self.assertEqual(resumo["avisos"], [cli.AVISO_HEALTH])
         self.assertEqual(resumo["health"]["estado"], "falha")
 
+    def test_alerta_de_saude_nao_enviado_vira_aviso(self):
+        self.usar_dados("limpos")
+        self.verificar.return_value = health.Saude(
+            "alerta", 95.0, 20.0, 60.0, ("cpu",), alerta_nao_enviado=True
+        )
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        resumo = self.resumo()
+        self.assertEqual(resumo["avisos"], [cli.AVISO_ALERTA_SAUDE])
+        self.assertEqual(resumo["status"], models.STATUS_AVISOS)
+        self.assertTrue(resumo["health"]["alerta_nao_enviado"])
+
+    def test_alerta_de_saude_enviado_nao_vira_aviso(self):
+        self.usar_dados("limpos")
+        self.verificar.return_value = health.Saude("alerta", 95.0, 20.0, 60.0, ("cpu",))
+        self.executar()
+        self.assertEqual(self.resumo()["avisos"], [])
+
     def test_excecao_no_health_vira_aviso_sem_o_texto_do_erro(self):
         self.usar_dados("limpos")
         self.verificar.side_effect = RuntimeError("detalhe interno")

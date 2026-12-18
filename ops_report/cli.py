@@ -58,6 +58,7 @@ FORMATO_LOG = "%(asctime)s %(levelname)s run_id=%(run_id)s %(name)s %(message)s"
 # Avisos: texto fixo, nunca com dado externo. Não derrubam a execução nem
 # mudam o código de saída; entram no status e no resumo.
 AVISO_HEALTH = "health check: falha técnica ao medir a máquina"
+AVISO_ALERTA_SAUDE = "health check: e-mail de alerta não enviado"
 AVISO_LOG = "análise do log: falha técnica"
 AVISO_IMAGENS = "imagens: pasta de saída recusada"
 AVISO_PDF = "relatório PDF não gerado"
@@ -185,6 +186,8 @@ def _medir_saude(
         execucao.health = dataclasses.asdict(saude)
     if saude is None or saude.falha:
         execucao.avisar(AVISO_HEALTH)
+    elif saude.alerta_nao_enviado:
+        execucao.avisar(AVISO_ALERTA_SAUDE)
 
 
 def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
