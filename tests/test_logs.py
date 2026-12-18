@@ -279,10 +279,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
         with self.assertLogs("ops_report.logs", "ERROR"):
             resumo = logs.analisar_log(self.caminho)
-        self.assertEqual(
-            resumo["falha"],
-            f"log com {logs.MAX_BYTES_LOG + 1} bytes, acima de {logs.MAX_BYTES_LOG}",
-        )
+        self.assertEqual(resumo["falha"], "log acima do limite de bytes")
         self.assertEqual(resumo["linhas"], 0)
 
     def test_linhas_fora_do_padrao_geram_aviso_com_a_contagem(self):
@@ -326,10 +323,7 @@ class TesteAnalisarLog(unittest.TestCase):
             self.assertLogs("ops_report.logs", "ERROR"),
         ):
             resumo = logs.analisar_log(self.caminho)
-        self.assertEqual(
-            resumo["falha"],
-            f"log com {logs.MAX_BYTES_LOG + 1} bytes, acima de {logs.MAX_BYTES_LOG}",
-        )
+        self.assertEqual(resumo["falha"], "log acima do limite de bytes")
 
     def test_leitura_para_no_teto_mesmo_se_stat_e_fstat_enganarem(self):
         linha = b"2026-12-01 06:00:00 INFO ok\n"

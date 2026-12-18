@@ -7,21 +7,39 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 
+NAO_COMUM = "não é um arquivo comum"
+ACIMA_DO_LIMITE = "acima do limite de bytes"
+PERMISSAO_ABERTA = "com permissão aberta para grupo ou outros"
+OUTRO_DONO = "pertence a outro usuário"
+
+
 class ArquivoRecusado(Exception):
-    """O arquivo não é comum ou passa do tamanho; a mensagem é o motivo."""
+    """motivo é uma das constantes acima; a mensagem pode trazer o detalhe.
+
+    Rejeição e resumo usam só o motivo. O detalhe (tamanho, permissão) serve
+    para quem configura o próprio arquivo, como o .env.
+    """
+
+    def __init__(self, motivo: str, detalhe: str | None = None) -> None:
+        super().__init__(detalhe or motivo)
+        self.motivo = motivo
 
 
 def _conferir(info: os.stat_result, maximo: int, privado: bool = False) -> None:
     if not stat.S_ISREG(info.st_mode):
-        raise ArquivoRecusado("não é um arquivo comum")
+        raise ArquivoRecusado(NAO_COMUM)
     if info.st_size > maximo:
-        raise ArquivoRecusado(f"com {info.st_size} bytes, acima de {maximo}")
+        raise ArquivoRecusado(
+            ACIMA_DO_LIMITE, f"com {info.st_size} bytes, acima de {maximo}"
+        )
     if privado:
         permissao = stat.S_IMODE(info.st_mode)
         if permissao & 0o077:
-            raise ArquivoRecusado(f"com permissão {permissao:04o}; use chmod 600")
+            raise ArquivoRecusado(
+                PERMISSAO_ABERTA, f"com permissão {permissao:04o}; use chmod 600"
+            )
         if info.st_uid != os.getuid():
-            raise ArquivoRecusado("pertence a outro usuário")
+            raise ArquivoRecusado(OUTRO_DONO)
 
 
 def sem_bloquear(caminho: str, flags: int) -> int:
@@ -70,7 +88,9 @@ def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> b
         _conferir(os.fstat(arquivo.fileno()), maximo, privado)
         conteudo = arquivo.read(maximo + 1)
     if len(conteudo) > maximo:
-        raise ArquivoRecusado(f"passou de {maximo} bytes durante a leitura")
+        raise ArquivoRecusado(
+            ACIMA_DO_LIMITE, f"passou de {maximo} bytes durante a leitura"
+        )
     return conteudo
 
 

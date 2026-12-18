@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 COLUNAS = tuple(campo.name for campo in fields(Entrega))
 MAX_BYTES_CSV = 5 * 1024 * 1024
 MAX_LINHAS_CSV = 10_000
+MOTIVO_COLUNAS = f"esperadas {len(COLUNAS)} colunas"
+MOTIVO_MALFORMADA = "linha malformada"
 
 # Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
 # cada campo fica com a regex.
@@ -192,8 +194,7 @@ def validar_linha(
     """
     if len(campos) != len(COLUNAS):
         valor = ",".join(campos)[:TAMANHO_VALOR_REJEICAO]
-        motivo = f"esperadas {len(COLUNAS)} colunas, encontradas {len(campos)}"
-        return None, [Rejeicao(linha, "linha", valor, motivo)]
+        return None, [Rejeicao(linha, "linha", valor, MOTIVO_COLUNAS)]
     registro = dict(zip(COLUNAS, campos))
     rejeicoes = validar_sintaxe(linha, registro)
     if rejeicoes:
@@ -247,9 +248,9 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
             campos = next(leitor)
         except StopIteration:
             break
-        except csv.Error as erro:
-            motivo = f"linha malformada: {erro}"
-            _registrar(resultado, [Rejeicao(leitor.line_num, "linha", "", motivo)])
+        except csv.Error:
+            rejeicao = Rejeicao(leitor.line_num, "linha", "", MOTIVO_MALFORMADA)
+            _registrar(resultado, [rejeicao])
             continue
         linha = leitor.line_num
         if not campos:
@@ -303,7 +304,7 @@ def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
             caminho, MAX_BYTES_CSV, errors="surrogateescape", newline=""
         )
     except ArquivoRecusado as erro:
-        raise ArquivoInvalido(f"CSV {erro}") from None
+        raise ArquivoInvalido(f"CSV {erro.motivo}") from None
     with arquivo:
         linhas = caracteres = 0
         for linha in _linhas_com_teto(

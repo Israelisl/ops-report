@@ -289,7 +289,7 @@ class TesteProcessarImagens(BaseComPastas):
         self.assertEqual([p.nome for p in resultado.processadas], ["a.jpg"])
         self.assertEqual(
             resultado.rejeicoes,
-            [images.RejeicaoImagem("a.png", "saída a.jpg já usada por outra foto")],
+            [images.RejeicaoImagem("a.png", "saída já usada por outra foto")],
         )
 
 

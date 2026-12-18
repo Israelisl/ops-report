@@ -71,12 +71,10 @@ def _abrir_e_carregar(arquivo, extensao: str) -> Image.Image:
     # Image.open só lê o cabeçalho; os pixels são decodificados no load().
     imagem = Image.open(arquivo, formats=FORMATOS_ACEITOS)
     if imagem.format != FORMATO_DA_EXTENSAO.get(extensao):
-        raise ImagemInvalida(
-            f"extensão {extensao} não confere com o conteúdo {imagem.format}"
-        )
+        raise ImagemInvalida("extensão não confere com o conteúdo")
     largura, altura = imagem.size
     if largura * altura > MAX_PIXELS:
-        raise ImagemInvalida(f"{largura}x{altura} acima do limite de pixels")
+        raise ImagemInvalida("acima do limite de pixels")
     imagem.load()
     return imagem
 
@@ -92,7 +90,7 @@ def abrir_imagem(caminho: Path) -> Image.Image:
     try:
         conteudo = ler_arquivo_comum(caminho, MAX_BYTES_IMAGEM)
     except ArquivoRecusado as erro:
-        raise ImagemInvalida(str(erro)) from None
+        raise ImagemInvalida(erro.motivo) from None
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -131,7 +129,7 @@ def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
         with gravacao_atomica(destino) as arquivo:
             copia.save(arquivo, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
     except FileExistsError:
-        raise ImagemInvalida(f"temporário de {destino.name} já existe") from None
+        raise ImagemInvalida("temporário da saída já existe") from None
 
 
 def _processar(
@@ -140,7 +138,7 @@ def _processar(
     caminho = resolver_caminho(origem, nome)
     destino = saida / Path(nome).with_suffix(".jpg").name
     if destino.name in saidas_usadas:
-        raise ImagemInvalida(f"saída {destino.name} já usada por outra foto")
+        raise ImagemInvalida("saída já usada por outra foto")
     miniatura = saida / "miniaturas" / destino.name
     with abrir_imagem(caminho) as imagem:
         rgb = para_rgb(imagem)

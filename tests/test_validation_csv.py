@@ -59,7 +59,7 @@ class TesteValidarLinha(unittest.TestCase):
         self.assertIsNone(entrega)
         self.assertEqual(
             rejeicoes,
-            [Rejeicao(3, "linha", "1,2", "esperadas 11 colunas, encontradas 2")],
+            [Rejeicao(3, "linha", "1,2", "esperadas 11 colunas")],
         )
 
     def test_camada_seguinte_so_roda_se_a_anterior_passar(self):
@@ -115,7 +115,7 @@ class TesteLoteMisto(ComArquivo):
         self.assertEqual(motivos[5], "NF duplicada no lote")
         self.assertEqual(motivos[6], "foto obrigatória para entregue")
         self.assertTrue(motivos[7].startswith("linha malformada"))
-        self.assertEqual(motivos[8], "esperadas 11 colunas, encontradas 2")
+        self.assertEqual(motivos[8], "esperadas 11 colunas")
         self.assertEqual(motivos[11], "caractere de controle")
         self.assertTrue(motivos[12].startswith("linha malformada"))
 
