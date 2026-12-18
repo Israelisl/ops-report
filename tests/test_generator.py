@@ -334,6 +334,48 @@ class TesteGravacaoSegura(unittest.TestCase):
         self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
 
 
+class TesteMontarPasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.dados = Path(temporaria.name)
+        self.fd = os.open(self.dados, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+        rng = random.Random(generator.SEED)
+        self.argumentos = (rng, generator.criar_entregas(rng, 5), ["linha"])
+
+    def montar(self, maliciosos=False) -> str:
+        return generator.montar_pasta(self.fd, "input", *self.argumentos, maliciosos)
+
+    def test_monta_tudo_numa_pasta_nova_fechada(self):
+        with umask(0):
+            nome = self.montar(maliciosos=True)
+        self.assertRegex(nome, r"\.input\.nova-[0-9a-f]{8}")
+        pasta = self.dados / nome
+        self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((pasta / "imagens").stat().st_mode), 0o750)
+        arquivos_ = sorted(str(p.relative_to(pasta)) for p in pasta.rglob("*.*"))
+        self.assertEqual(len(arquivos_), 3 + generator.QTD_IMAGENS)
+        self.assertIn(f"imagens/{generator.FOTO_GIGANTE}", arquivos_)
+        self.assertEqual(sorted(p.name for p in self.dados.iterdir()), [nome])
+
+    def test_erro_no_meio_apaga_a_pasta_nova_e_repassa_o_erro(self):
+        real = generator._gravar_jpeg
+        chamadas = []
+
+        def disco_cheio(*args):
+            chamadas.append(1)
+            if len(chamadas) == 5:
+                raise OSError(28, "No space left on device")
+            return real(*args)
+
+        with mock.patch.object(generator, "_gravar_jpeg", disco_cheio):
+            with self.assertRaises(OSError):
+                self.montar()
+        self.assertEqual(len(chamadas), 5)
+        self.assertEqual(list(self.dados.iterdir()), [])
+
+
 class TesteLimparSobras(unittest.TestCase):
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()

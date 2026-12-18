@@ -5,6 +5,7 @@ import io
 import os
 import random
 import re
+import secrets
 import struct
 import sys
 import zlib
@@ -241,6 +242,41 @@ def _gravar_bytes(pasta: int, nome: str, conteudo: bytes) -> None:
 def _gravar_jpeg(pasta: int, nome: str, imagem: Image.Image) -> None:
     with gravacao_atomica(pasta, nome) as arquivo:
         imagem.save(arquivo, "JPEG", quality=80)
+
+
+def montar_pasta(
+    dados: int,
+    nome: str,
+    rng: random.Random,
+    entregas: list[Entrega],
+    log: list[str],
+    maliciosos: bool,
+) -> str:
+    """Grava o conjunto numa subpasta nova de dados, em 0700, e devolve o nome.
+
+    Em qualquer erro a subpasta nova é apagada e o erro segue: nada do conjunto
+    pela metade fica para trás.
+    """
+    nova = f".{nome}.nova-{secrets.token_hex(4)}"
+    os.mkdir(nova, mode=MODO_DATA, dir_fd=dados)
+    try:
+        with (
+            abrir_pasta(Path(nova), dentro=dados) as destino,
+            abrir_pasta(Path("imagens"), criar=True, dentro=destino) as imagens,
+        ):
+            gravar_csv(destino, "entregas.csv", entregas)
+            _gravar_bytes(destino, "operacoes.log", ("\n".join(log) + "\n").encode())
+            for numero in range(1, QTD_IMAGENS + 1):
+                _gravar_jpeg(
+                    imagens, _nome_foto(numero), criar_comprovante(rng, numero)
+                )
+            if maliciosos:
+                _gravar_bytes(imagens, FOTO_GIGANTE, criar_png_gigante())
+    except BaseException:
+        with contextlib.suppress(OSError, ArquivoRecusado):
+            remover_pasta(dados, nova)
+        raise
+    return nova
 
 
 def limpar_sobras(dados: int, nome: str) -> None:
