@@ -207,6 +207,68 @@ class TestGravarELer(BaseBanco):
         )
         self.assertIn("idx_rejections_run_id", plano)
 
+    def test_detalhe_traz_execucao_rejeicoes_e_total_numa_consulta(self):
+        conexao = self.preparado()
+        rejeicoes = [
+            {"linha": n, "campo": "placa", "valor": f"V{n}", "motivo": "placa inválida"}
+            for n in (9, 3, 5)
+        ]
+        db.gravar_relatorio(conexao, relatorio(rejeicoes=rejeicoes), "x")
+        consultas = []
+        conexao.set_trace_callback(consultas.append)
+        detalhe = db.buscar_execucao(conexao, "20261218T100000Z-0123abcd", 2, 0)
+        conexao.set_trace_callback(None)
+        self.assertEqual(len(consultas), 1)
+        self.assertEqual(detalhe["status"], "concluido_com_rejeicoes")
+        self.assertEqual(detalhe["rejeicoes_registradas"], 3)
+        self.assertEqual([r["linha"] for r in detalhe["rejeicoes"]], [3, 5])
+        self.assertEqual(
+            detalhe["rejeicoes"][0],
+            {"linha": 3, "campo": "placa", "valor": "V3", "motivo": "placa inválida"},
+        )
+        segunda = db.buscar_execucao(conexao, "20261218T100000Z-0123abcd", 2, 2)
+        self.assertEqual([r["linha"] for r in segunda["rejeicoes"]], [9])
+        self.assertEqual(segunda["rejeicoes_registradas"], 3)
+
+    def test_detalhe_sem_rejeicoes_vem_com_lista_vazia(self):
+        conexao = self.preparado()
+        db.gravar_relatorio(conexao, relatorio(rejeicoes=[]), "x")
+        detalhe = db.buscar_execucao(conexao, "20261218T100000Z-0123abcd", 10, 0)
+        self.assertEqual(detalhe["rejeicoes"], [])
+        self.assertEqual(detalhe["rejeicoes_registradas"], 0)
+
+    def test_detalhe_inexistente_ou_pagina_alem_do_fim_da_none(self):
+        conexao = self.preparado()
+        db.gravar_relatorio(conexao, relatorio(), "x")
+        self.assertIsNone(
+            db.buscar_execucao(conexao, "20261218T100000Z-ffffffff", 10, 0)
+        )
+        self.assertIsNone(db.buscar_execucao(conexao, PAYLOAD_SQL, 10, 0))
+        self.assertIsNone(
+            db.buscar_execucao(conexao, "20261218T100000Z-0123abcd", 10, 10)
+        )
+
+    def test_detalhe_corta_o_limite_no_maximo(self):
+        conexao = self.preparado()
+        rejeicoes = [
+            {"linha": n, "campo": "placa", "valor": "x", "motivo": "placa inválida"}
+            for n in range(db.MAX_LIMITE + 5)
+        ]
+        db.gravar_relatorio(conexao, relatorio(rejeicoes=rejeicoes), "x")
+        detalhe = db.buscar_execucao(conexao, "20261218T100000Z-0123abcd", 10**6, 0)
+        self.assertEqual(len(detalhe["rejeicoes"]), db.MAX_LIMITE)
+        self.assertEqual(detalhe["rejeicoes_registradas"], db.MAX_LIMITE + 5)
+
+    def test_detalhe_usa_o_indice_das_rejeicoes(self):
+        conexao = self.preparado()
+        plano = " ".join(
+            str(linha[-1])
+            for linha in conexao.execute(
+                "EXPLAIN QUERY PLAN " + db.SQL_DETALHE, ("x", 1, 0)
+            )
+        )
+        self.assertIn("idx_rejections_run_id", plano)
+
     def test_avisos_e_health_sao_guardados_como_json(self):
         conexao = self.preparado()
         db.gravar_relatorio(conexao, relatorio(), "x")
