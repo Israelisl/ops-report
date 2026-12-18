@@ -38,7 +38,7 @@ jobs:
         run: bandit -r ops_report -ll
 
       - name: pip-audit
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements.txt --strict
 
   segredos:
     runs-on: ubuntu-latest
