@@ -15,6 +15,19 @@ Todos os dados do projeto (entregas, motoristas, placas, notas fiscais, fotos, l
 - Git
 - Docker com Compose, só para testar o e-mail com o Mailpit
 
+## Dependências
+
+Versões exatas em `requirements.txt`. Diretas:
+
+| Pacote | Uso | Licença |
+|---|---|---|
+| `reportlab` | relatório PDF | BSD |
+| `pillow` | imagens de comprovante | MIT-CMU |
+| `psutil` | health check | BSD-3-Clause |
+| `Flask` e `Jinja2` | API do histórico | BSD-3-Clause |
+| `Flask-Limiter` | limite de requisições da API | MIT |
+| `requests` | envio do resumo à API | Apache-2.0 |
+
 ## Instalação
 
 ```bash
@@ -246,6 +259,15 @@ O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exat
 São recusados com `400`: campo desconhecido ou faltando, tipo errado, `run_id` fora do padrão, horário fora do formato UTC, mais de 50 avisos ou de 1000 rejeições, e texto acima do limite (200 caracteres; `campo`, 64). Caracteres invisíveis viram escape (`\u202e`) antes de gravar.
 
 Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `404`, `405`, `409`, `413`, `415`, `429`, `500`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
+
+### Envio pela CLI
+
+Com `API_TOKEN` no `.env`, o `executar` manda o resumo de cada execução para `POST /v1/reports` em `API_URL` (vazio usa `http://127.0.0.1:5000`; fora do loopback, só `https`). Sem `API_TOKEN`, a CLI roda sem enviar. `API_URL` com outro esquema, usuário, caminho, query ou `http` fora do loopback é configuração inválida e a execução sai com `1`.
+
+- Vão até 1000 rejeições (e menos, se o corpo passar de 1 MB); as contagens são sempre as reais.
+- Cada tentativa tem prazo de 3 s para conectar e 10 s por leitura. Só `5xx` e timeout repetem, até 3 tentativas com espera de 1 s e 2 s; `400`, `401`, `413`, `429`, redirecionamento e conexão recusada não repetem. Redirecionamento nunca é seguido e o certificado é sempre conferido.
+- O cliente ignora proxy e `~/.netrc` do ambiente: o token vai só para a `API_URL`.
+- API recusada ou fora do ar vira o aviso `API: relatório não registrado` no log e no resumo local, sem mudar o código de saída. O resumo em `data/output/<run_id>/` guarda o lote mesmo sem a API.
 
 ## Verificações
 
