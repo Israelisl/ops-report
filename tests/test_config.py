@@ -7,6 +7,8 @@ from ops_report.config import (
     MAX_BYTES_ENV,
     MAX_DESTINATARIOS,
     ConfigInvalida,
+    LimitesHealth,
+    carregar_health,
     carregar_smtp,
     ler_env,
 )
@@ -206,6 +208,71 @@ class TestCarregarSmtp(BaseEnv):
         mensagem = self.falha(VALIDO_REMOTO, 0o644)
         self.assertIn("0644", mensagem)
         self.assertNotIn(SENHA, mensagem)
+
+
+class TestCarregarHealth(BaseEnv):
+    def falha_health(self, texto: str) -> str:
+        self.gravar(texto)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            carregar_health(self.env)
+        return str(contexto.exception)
+
+    def test_sem_variaveis_usa_os_limites_padrao(self):
+        self.gravar(VALIDO_LOCAL)
+        self.assertEqual(
+            carregar_health(self.env),
+            LimitesHealth(cpu_max=80.0, memoria_max=90.0, disco_livre_min=20.0),
+        )
+
+    def test_le_os_limites_do_env(self):
+        self.gravar(
+            "HEALTH_CPU_MAX=75.5\nHEALTH_MEMORIA_MAX=85\nHEALTH_DISCO_LIVRE_MIN=10\n"
+        )
+        self.assertEqual(
+            carregar_health(self.env),
+            LimitesHealth(cpu_max=75.5, memoria_max=85.0, disco_livre_min=10.0),
+        )
+
+    def test_extremos_0_e_100_sao_aceitos(self):
+        self.gravar("HEALTH_CPU_MAX=0\nHEALTH_DISCO_LIVRE_MIN=100\n")
+        limites = carregar_health(self.env)
+        self.assertEqual((limites.cpu_max, limites.disco_livre_min), (0.0, 100.0))
+
+    def test_valores_invalidos_sao_recusados_citando_so_o_nome(self):
+        invalidos = (
+            "abc",
+            "-5",
+            "nan",
+            "NaN",
+            "inf",
+            "-inf",
+            "100.1",
+            "101",
+            "1e2",
+            "0x10",
+            "50%",
+            " ",
+            "5,5",
+            "１２",
+            "٥",
+        )
+        for nome in ("HEALTH_CPU_MAX", "HEALTH_MEMORIA_MAX", "HEALTH_DISCO_LIVRE_MIN"):
+            for valor in invalidos:
+                with self.subTest(nome=nome, valor=valor):
+                    mensagem = self.falha_health(f"{nome}={valor}\n")
+                    self.assertIn(nome, mensagem)
+                    self.assertNotIn(valor.strip() or "§", mensagem)
+
+    def test_vazio_e_recusado_em_vez_de_virar_padrao(self):
+        self.assertIn("HEALTH_CPU_MAX", self.falha_health("HEALTH_CPU_MAX=\n"))
+
+    def test_valor_longo_e_recusado(self):
+        self.assertIn("HEALTH_CPU_MAX", self.falha_health("HEALTH_CPU_MAX=" + "1" * 50))
+
+    def test_permissao_aberta_e_recusada(self):
+        self.gravar("HEALTH_CPU_MAX=80\n", 0o644)
+        with self.assertRaises(ConfigInvalida):
+            carregar_health(self.env)
 
 
 if __name__ == "__main__":

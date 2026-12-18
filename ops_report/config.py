@@ -17,6 +17,9 @@ LINHA = re.compile(r"([A-Z][A-Z0-9_]{0,63})\s*=\s*(.*)")
 ROTULO = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 HOST = re.compile(rf"{ROTULO}(?:\.{ROTULO}){{0,126}}")
 PORTA = re.compile(r"[0-9]{1,5}")
+# Só dígitos ASCII: recusa sinal, nan, inf, notação científica e dígitos de
+# outras escritas, que float() aceitaria.
+PERCENTUAL = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,2})?")
 # Só ASCII sem espaço, vírgula, sinais de maior e menor nem quebra de linha:
 # um endereço assim não carrega nome de exibição nem cabeçalho extra.
 EMAIL = re.compile(rf"[A-Za-z0-9._%+-]{{1,64}}@{ROTULO}(?:\.{ROTULO}){{1,126}}")
@@ -35,6 +38,15 @@ class ConfigSMTP:
     tls: bool
     usuario: str | None = None
     senha: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class LimitesHealth:
+    """Percentuais: alerta com CPU ou memória acima do máximo, disco livre abaixo."""
+
+    cpu_max: float = 80.0
+    memoria_max: float = 90.0
+    disco_livre_min: float = 20.0
 
 
 def _ler_bytes(caminho: Path) -> bytes:
@@ -147,4 +159,26 @@ def carregar_smtp(caminho: Path = CAMINHO_ENV) -> ConfigSMTP:
         tls=tls,
         usuario=usuario,
         senha=senha,
+    )
+
+
+def _percentual(valores: dict[str, str], nome: str, padrao: float) -> float:
+    if nome not in valores:
+        return padrao
+    valor = valores[nome]
+    if PERCENTUAL.fullmatch(valor) and 0 <= float(valor) <= 100:
+        return float(valor)
+    raise ConfigInvalida(f"{nome} inválido: use um número de 0 a 100")
+
+
+def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
+    """Valida os limites do health check na partida; ausente usa o padrão."""
+    valores = ler_env(caminho)
+    padrao = LimitesHealth()
+    return LimitesHealth(
+        cpu_max=_percentual(valores, "HEALTH_CPU_MAX", padrao.cpu_max),
+        memoria_max=_percentual(valores, "HEALTH_MEMORIA_MAX", padrao.memoria_max),
+        disco_livre_min=_percentual(
+            valores, "HEALTH_DISCO_LIVRE_MIN", padrao.disco_livre_min
+        ),
     )
