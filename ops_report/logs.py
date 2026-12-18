@@ -1,7 +1,15 @@
+import logging
 import re
+from collections import Counter
 from datetime import datetime
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 NIVEIS = ("INFO", "WARNING", "ERROR")
+MAX_BYTES_LOG = 5 * 1024 * 1024
+MAX_AMOSTRAS = 5
+TAMANHO_AMOSTRA = 200
 TAMANHO_MAXIMO_LINHA = 500
 TIPO_OUTROS = "outros"
 FORMATO_HORARIO = "%Y-%m-%d %H:%M:%S"
@@ -38,3 +46,65 @@ def interpretar_linha(linha: str) -> dict[str, str] | None:
 def tipo_erro(mensagem: str) -> str:
     encontrado = TIPO_ERRO.fullmatch(mensagem)
     return encontrado["tipo"] if encontrado else TIPO_OUTROS
+
+
+def _resumo_vazio(falha: str | None = None) -> dict:
+    return {
+        "linhas": 0,
+        "por_nivel": dict.fromkeys(NIVEIS, 0),
+        "erros_por_tipo": {},
+        "erros_por_hora": {},
+        "fora_do_padrao": 0,
+        "amostras_fora_do_padrao": [],
+        "falha": falha,
+    }
+
+
+def _falha(motivo: str) -> dict:
+    logger.error("análise do log: %s", motivo)
+    return _resumo_vazio(motivo)
+
+
+def analisar_log(caminho: Path) -> dict:
+    """Lê o log linha a linha e devolve o resumo para o relatório.
+
+    Linha fora do padrão é contada e amostrada sem interromper a leitura. Arquivo
+    ausente, ilegível ou grande demais não levanta exceção: vira o campo "falha"
+    de um resumo zerado, porque o log é só uma parte do relatório.
+    """
+    try:
+        tamanho = caminho.stat().st_size
+        if tamanho > MAX_BYTES_LOG:
+            return _falha(f"log com {tamanho} bytes, acima de {MAX_BYTES_LOG}")
+        resumo = _resumo_vazio()
+        por_tipo: Counter[str] = Counter()
+        por_hora: Counter[str] = Counter()
+        # errors="replace": um byte inválido vira U+FFFD só naquela linha.
+        with caminho.open(encoding="utf-8", errors="replace") as arquivo:
+            for numero, linha in enumerate(arquivo, start=1):
+                linha = linha.rstrip("\r\n")
+                if not linha:
+                    continue
+                resumo["linhas"] += 1
+                registro = interpretar_linha(linha)
+                if registro is None:
+                    resumo["fora_do_padrao"] += 1
+                    if len(resumo["amostras_fora_do_padrao"]) < MAX_AMOSTRAS:
+                        resumo["amostras_fora_do_padrao"].append(
+                            {"linha": numero, "texto": linha[:TAMANHO_AMOSTRA]}
+                        )
+                    continue
+                resumo["por_nivel"][registro["nivel"]] += 1
+                if registro["nivel"] == "ERROR":
+                    por_tipo[tipo_erro(registro["mensagem"])] += 1
+                    por_hora[registro["hora"][:2]] += 1
+    except FileNotFoundError:
+        return _falha("arquivo de log não encontrado")
+    except OSError as erro:
+        return _falha(f"arquivo de log ilegível: {type(erro).__name__}")
+
+    resumo["erros_por_tipo"] = dict(por_tipo.most_common())
+    resumo["erros_por_hora"] = dict(sorted(por_hora.items()))
+    if resumo["fora_do_padrao"]:
+        logger.warning("log com %d linha(s) fora do padrão", resumo["fora_do_padrao"])
+    return resumo

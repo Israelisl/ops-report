@@ -1,6 +1,9 @@
+import random
+import tempfile
 import unittest
+from pathlib import Path
 
-from ops_report import logs
+from ops_report import generator, logs
 
 
 class TesteInterpretarLinha(unittest.TestCase):
@@ -69,6 +72,149 @@ class TesteTipoErro(unittest.TestCase):
         ):
             with self.subTest(mensagem=mensagem):
                 self.assertEqual(logs.tipo_erro(mensagem), logs.TIPO_OUTROS)
+
+
+LINHAS_VALIDAS = (
+    "2026-12-01 06:05:00 INFO Entrega registrada na doca 1",
+    "2026-12-01 06:40:10 ERROR Falha na balança: sem resposta da balança 2",
+    "2026-12-01 07:01:00 WARNING Fila acima do normal na doca 3",
+    "2026-12-01 07:15:00 ERROR Falha na balança: sem resposta da balança 4",
+    "2026-12-01 07:59:59 ERROR Falha de conexão: tempo esgotado no terminal 1",
+    "2026-12-01 09:00:00 ERROR erro sem tipo",
+)
+
+
+class TesteAnalisarLog(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.caminho = Path(temporaria.name) / "operacoes.log"
+
+    def analisar(self, conteudo: bytes | str) -> dict:
+        if isinstance(conteudo, str):
+            conteudo = conteudo.encode("utf-8")
+        self.caminho.write_bytes(conteudo)
+        return logs.analisar_log(self.caminho)
+
+    def test_linhas_validas_viram_contagens(self):
+        resumo = self.analisar("\n".join(LINHAS_VALIDAS) + "\n")
+        self.assertEqual(
+            resumo,
+            {
+                "linhas": 6,
+                "por_nivel": {"INFO": 1, "WARNING": 1, "ERROR": 4},
+                "erros_por_tipo": {
+                    "Falha na balança": 2,
+                    "Falha de conexão": 1,
+                    "outros": 1,
+                },
+                "erros_por_hora": {"06": 1, "07": 2, "09": 1},
+                "fora_do_padrao": 0,
+                "amostras_fora_do_padrao": [],
+                "falha": None,
+            },
+        )
+
+    def test_nivel_sem_ocorrencia_aparece_com_zero(self):
+        resumo = self.analisar(LINHAS_VALIDAS[0] + "\n")
+        self.assertEqual(resumo["por_nivel"], {"INFO": 1, "WARNING": 0, "ERROR": 0})
+        self.assertEqual(resumo["erros_por_tipo"], {})
+
+    def test_erros_por_hora_saem_em_ordem_de_hora(self):
+        resumo = self.analisar(
+            "2026-12-01 21:00:00 ERROR Falha na impressão: impressora 1 sem papel\n"
+            "2026-12-01 08:00:00 ERROR Falha na impressão: impressora 2 sem papel\n"
+        )
+        self.assertEqual(list(resumo["erros_por_hora"]), ["08", "21"])
+
+    def test_linhas_fora_do_padrao_sao_contadas_e_a_analise_continua(self):
+        conteudo = "\n".join(
+            [LINHAS_VALIDAS[0], "texto solto", LINHAS_VALIDAS[1], "\x1b[31mcor"]
+        )
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar(conteudo + "\n")
+        self.assertEqual(resumo["linhas"], 4)
+        self.assertEqual(resumo["fora_do_padrao"], 2)
+        self.assertEqual(resumo["por_nivel"]["ERROR"], 1)
+        self.assertEqual(
+            resumo["amostras_fora_do_padrao"],
+            [
+                {"linha": 2, "texto": "texto solto"},
+                {"linha": 4, "texto": "\x1b[31mcor"},
+            ],
+        )
+
+    def test_amostras_sao_limitadas_em_quantidade_e_tamanho(self):
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar("y" * 2000 + "\n" + "lixo\n" * 20)
+        self.assertEqual(resumo["fora_do_padrao"], 21)
+        amostras = resumo["amostras_fora_do_padrao"]
+        self.assertEqual(len(amostras), logs.MAX_AMOSTRAS)
+        self.assertEqual(amostras[0]["texto"], "y" * logs.TAMANHO_AMOSTRA)
+
+    def test_linhas_em_branco_nao_contam(self):
+        resumo = self.analisar("\n" + LINHAS_VALIDAS[0] + "\n\n")
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (1, 0))
+
+    def test_quebra_de_linha_do_windows_e_aceita(self):
+        resumo = self.analisar(LINHAS_VALIDAS[0] + "\r\n")
+        self.assertEqual(resumo["fora_do_padrao"], 0)
+
+    def test_byte_invalido_em_utf8_fica_so_naquela_linha(self):
+        resumo = self.analisar(
+            b"2026-12-01 06:00:00 INFO doca \xff\n" + LINHAS_VALIDAS[0].encode() + b"\n"
+        )
+        self.assertEqual(resumo["linhas"], 2)
+        self.assertEqual(resumo["por_nivel"]["INFO"], 2)
+
+    def test_arquivo_vazio_devolve_resumo_zerado(self):
+        resumo = self.analisar("")
+        self.assertEqual(resumo["linhas"], 0)
+        self.assertEqual(resumo["por_nivel"], {"INFO": 0, "WARNING": 0, "ERROR": 0})
+        self.assertIsNone(resumo["falha"])
+
+    def test_arquivo_inexistente_vira_falha_tecnica(self):
+        with self.assertLogs("ops_report.logs", "ERROR") as registro:
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "arquivo de log não encontrado")
+        self.assertEqual(resumo["linhas"], 0)
+        self.assertIn("não encontrado", registro.output[0])
+
+    def test_pasta_no_lugar_do_arquivo_vira_falha_tecnica(self):
+        self.caminho.mkdir()
+        with self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "arquivo de log ilegível: IsADirectoryError")
+
+    def test_arquivo_acima_do_limite_nem_e_lido(self):
+        self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
+        with self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(
+            resumo["falha"],
+            f"log com {logs.MAX_BYTES_LOG + 1} bytes, acima de {logs.MAX_BYTES_LOG}",
+        )
+        self.assertEqual(resumo["linhas"], 0)
+
+    def test_linhas_fora_do_padrao_geram_aviso_com_a_contagem(self):
+        self.caminho.write_text("lixo\n", encoding="utf-8")
+        with self.assertLogs("ops_report.logs", "WARNING") as registro:
+            logs.analisar_log(self.caminho)
+        self.assertEqual(
+            registro.output,
+            ["WARNING:ops_report.logs:log com 1 linha(s) fora do padrão"],
+        )
+
+    def test_log_do_gerador_nao_tem_linha_fora_do_padrao(self):
+        linhas = generator.criar_log(random.Random(generator.SEED), 300)
+        resumo = self.analisar("\n".join(linhas) + "\n")
+        self.assertEqual(resumo["linhas"], 300)
+        self.assertEqual(resumo["fora_do_padrao"], 0)
+        self.assertEqual(sum(resumo["por_nivel"].values()), 300)
+        self.assertEqual(
+            set(resumo["erros_por_tipo"]),
+            {"Falha na balança", "Falha de conexão", "Falha na impressão"},
+        )
 
 
 if __name__ == "__main__":
