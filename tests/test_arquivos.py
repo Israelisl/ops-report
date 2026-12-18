@@ -1,3 +1,4 @@
+import contextlib
 import os
 import stat
 import tempfile
@@ -24,8 +25,16 @@ class TesteGravacaoAtomica(unittest.TestCase):
         self.fora = self.raiz / "fora.txt"
         self.fora.write_bytes(b"original")
 
+    @contextlib.contextmanager
+    def gravacao(self):
+        with (
+            arquivos.abrir_pasta(self.raiz) as pasta,
+            arquivos.gravacao_atomica(pasta, self.destino.name) as arquivo,
+        ):
+            yield arquivo
+
     def gravar(self, conteudo: bytes = b"novo") -> None:
-        with arquivos.gravacao_atomica(self.destino) as arquivo:
+        with self.gravacao() as arquivo:
             arquivo.write(conteudo)
 
     def test_grava_com_modo_0600_mesmo_com_umask_zero(self):
@@ -42,8 +51,8 @@ class TesteGravacaoAtomica(unittest.TestCase):
         return mock.patch.object(arquivos.secrets, "token_hex", return_value="0badcafe")
 
     def test_dois_temporarios_do_mesmo_destino_nao_colidem(self):
-        with arquivos.gravacao_atomica(self.destino) as primeiro:
-            with arquivos.gravacao_atomica(self.destino) as segundo:
+        with self.gravacao() as primeiro:
+            with self.gravacao() as segundo:
                 self.assertEqual(len(set(self.temporarios())), 2)
                 segundo.write(b"segundo")
             primeiro.write(b"primeiro")
@@ -82,7 +91,7 @@ class TesteGravacaoAtomica(unittest.TestCase):
     def test_erro_na_escrita_apaga_o_temporario_e_preserva_o_destino(self):
         self.destino.write_bytes(b"anterior")
         with self.assertRaises(RuntimeError):
-            with arquivos.gravacao_atomica(self.destino) as arquivo:
+            with self.gravacao() as arquivo:
                 arquivo.write(b"metade")
                 raise RuntimeError("falhou no meio")
         self.assertEqual(self.temporarios(), [])
@@ -90,12 +99,61 @@ class TesteGravacaoAtomica(unittest.TestCase):
 
     def test_erro_nao_apaga_temporario_que_outro_processo_pos_no_lugar(self):
         with self.assertRaises(RuntimeError):
-            with arquivos.gravacao_atomica(self.destino):
+            with self.gravacao():
                 [temporario] = self.temporarios()
                 os.unlink(temporario)
                 temporario.write_bytes(b"de outra pessoa")
                 raise RuntimeError("falhou")
         self.assertEqual(temporario.read_bytes(), b"de outra pessoa")
+
+
+class TesteGravacaoPeloDescritor(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.pasta = self.raiz / "dados"
+        self.pasta.mkdir()
+        self.movida = self.raiz / "movida"
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+
+    def trocar_por_link(self):
+        os.rename(self.pasta, self.movida)
+        os.symlink(self.fora, self.pasta)
+
+    def test_nome_invalido_e_recusado_sem_criar_nada(self):
+        with arquivos.abrir_pasta(self.pasta) as pasta:
+            for nome in ("", ".", "..", "a/b", "../x", "x\0y"):
+                with self.subTest(nome=nome), self.assertRaises(ValueError):
+                    with arquivos.gravacao_atomica(pasta, nome):
+                        pass
+        self.assertEqual(list(self.pasta.iterdir()), [])
+
+    def test_pasta_trocada_por_link_antes_de_gravar_nao_desvia_a_gravacao(self):
+        with arquivos.abrir_pasta(self.pasta) as pasta:
+            self.trocar_por_link()
+            with arquivos.gravacao_atomica(pasta, "a.bin") as arquivo:
+                arquivo.write(b"novo")
+        self.assertEqual((self.movida / "a.bin").read_bytes(), b"novo")
+        self.assertEqual(list(self.fora.iterdir()), [])
+
+    def test_pasta_trocada_entre_o_temporario_e_o_replace_nao_desvia(self):
+        with arquivos.abrir_pasta(self.pasta) as pasta:
+            with arquivos.gravacao_atomica(pasta, "a.bin") as arquivo:
+                arquivo.write(b"novo")
+                self.trocar_por_link()
+        self.assertEqual([p.name for p in self.movida.iterdir()], ["a.bin"])
+        self.assertEqual(list(self.fora.iterdir()), [])
+
+    def test_erro_depois_da_troca_apaga_o_temporario_na_pasta_original(self):
+        with self.assertRaises(RuntimeError):
+            with arquivos.abrir_pasta(self.pasta) as pasta:
+                with arquivos.gravacao_atomica(pasta, "a.bin"):
+                    self.trocar_por_link()
+                    raise RuntimeError("falhou")
+        self.assertEqual(list(self.movida.iterdir()), [])
+        self.assertEqual(list(self.fora.iterdir()), [])
 
 
 class TesteAbrirPasta(unittest.TestCase):

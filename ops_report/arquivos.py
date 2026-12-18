@@ -151,27 +151,36 @@ def criar_pastas(pasta: Path) -> None:
             parte.mkdir(mode=MODO_PASTA, exist_ok=True)
 
 
-@contextlib.contextmanager
-def gravacao_atomica(destino: Path) -> Iterator[BinaryIO]:
-    """Entrega um temporário ao lado do destino, em 0600, e o troca pelo destino.
+def _conferir_nome(nome: str) -> None:
+    if nome in ("", ".", "..") or "/" in nome or "\0" in nome:
+        raise ValueError("nome de arquivo inválido para gravação")
 
-    O nome do temporário tem sufixo aleatório: duas gravações do mesmo destino
-    não colidem e um temporário largado por processo morto não bloqueia. O
-    O_CREAT | O_EXCL não segue link e levanta FileExistsError se algo já tem
-    o nome sorteado, sem tocar nele. O replace() troca o próprio destino,
-    mesmo que seja um link, em vez de gravar através dele. Em erro, o
-    temporário só é apagado se ainda for o arquivo que este processo criou.
+
+@contextlib.contextmanager
+def gravacao_atomica(pasta: int, nome: str) -> Iterator[BinaryIO]:
+    """Entrega um temporário em 0600 na pasta aberta e o troca pelo destino.
+
+    Tudo é relativo ao descritor da pasta (abrir_pasta): trocar o caminho da
+    pasta por um link depois de aberta não desvia a gravação. O nome do
+    temporário tem sufixo aleatório: duas gravações do mesmo destino não
+    colidem e um temporário largado por processo morto não bloqueia. O
+    O_CREAT | O_EXCL não segue link e levanta FileExistsError se algo já tem o
+    nome sorteado, sem tocar nele. O replace() troca o próprio destino, mesmo
+    que seja um link, em vez de gravar através dele. Em erro, o temporário só
+    é apagado se ainda for o arquivo que este processo criou.
     """
-    temporario = destino.with_name(f"{destino.name}.{secrets.token_hex(4)}.tmp")
-    descritor = os.open(temporario, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    _conferir_nome(nome)
+    temporario = f"{nome}.{secrets.token_hex(4)}.tmp"
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descritor = os.open(temporario, flags, 0o600, dir_fd=pasta)
     criado = os.fstat(descritor)
     try:
         with os.fdopen(descritor, "wb") as arquivo:
             yield arquivo
-        os.replace(temporario, destino)
+        os.replace(temporario, nome, src_dir_fd=pasta, dst_dir_fd=pasta)
     except BaseException:
         with contextlib.suppress(OSError):
-            atual = os.lstat(temporario)
+            atual = os.lstat(temporario, dir_fd=pasta)
             if (atual.st_dev, atual.st_ino) == (criado.st_dev, criado.st_ino):
-                os.unlink(temporario)
+                os.unlink(temporario, dir_fd=pasta)
         raise

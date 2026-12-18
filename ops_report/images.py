@@ -9,6 +9,7 @@ from PIL import Image, UnidentifiedImageError
 from ops_report.arquivos import (
     MODO_PASTA,
     ArquivoRecusado,
+    abrir_pasta,
     criar_pastas,
     gravacao_atomica,
     ler_arquivo_comum,
@@ -132,7 +133,10 @@ def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
     copia = imagem.copy()
     copia.thumbnail((lado, lado))
     try:
-        with gravacao_atomica(destino) as arquivo:
+        with (
+            abrir_pasta(destino.parent) as pasta,
+            gravacao_atomica(pasta, destino.name) as arquivo,
+        ):
             copia.save(arquivo, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
     except FileExistsError:
         raise ImagemInvalida("temporário da saída já existe") from None

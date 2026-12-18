@@ -22,7 +22,12 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ops_report.arquivos import gravacao_atomica, ler_arquivo_comum
+from ops_report.arquivos import (
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+    ler_arquivo_comum,
+)
 from ops_report.images import ResultadoImagens
 from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
@@ -291,7 +296,10 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
         )
 
     try:
-        with gravacao_atomica(caminho) as arquivo:
+        with (
+            abrir_pasta(caminho.parent) as pasta,
+            gravacao_atomica(pasta, caminho.name) as arquivo,
+        ):
             documento = SimpleDocTemplate(
                 arquivo,
                 pagesize=A4,
@@ -307,4 +315,6 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             )
     except FileExistsError:
         raise ValueError("arquivo temporário do PDF já existe") from None
+    except ArquivoRecusado:
+        raise ValueError("pasta de relatórios com link no caminho") from None
     return caminho

@@ -10,7 +10,12 @@ from pathlib import Path
 
 import psutil
 
-from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
+from ops_report.arquivos import (
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+    ler_arquivo_comum,
+)
 from ops_report.config import (
     CAMINHO_ENV,
     ConfigInvalida,
@@ -115,12 +120,14 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
 
 def _gravar_estado(caminho: Path, alertas: tuple[str, ...], agora: float) -> None:
     try:
-        caminho.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with gravacao_atomica(caminho) as arquivo:
+        with (
+            abrir_pasta(caminho.parent, criar=True) as pasta,
+            gravacao_atomica(pasta, caminho.name) as arquivo,
+        ):
             arquivo.write(
                 json.dumps({"alertas": list(alertas), "enviado_em": agora}).encode()
             )
-    except OSError as erro:
+    except (OSError, ArquivoRecusado) as erro:
         logger.warning("estado do health check não gravado: %s", type(erro).__name__)
 
 

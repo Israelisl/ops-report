@@ -553,6 +553,21 @@ class TesteDestinoDoPdf(unittest.TestCase):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
 
+    def test_pasta_trocada_por_link_depois_da_conferencia_e_recusada(self):
+        abrir_real = report_pdf.abrir_pasta
+
+        def trocar_e_abrir(pasta, **kwargs):
+            os.rename(self.pasta, self.raiz / "movida")
+            os.symlink(self.fora, self.pasta)
+            return abrir_real(pasta, **kwargs)
+
+        with (
+            mock.patch.object(report_pdf, "abrir_pasta", trocar_e_abrir),
+            self.assertRaisesRegex(ValueError, "pasta de relatórios"),
+        ):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(list(self.fora.iterdir()), [])
+
     def test_pdf_sai_com_modo_0600_mesmo_com_umask_zero(self):
         with umask(0):
             caminho = report_pdf.gerar_pdf(preparar(), self.pasta)

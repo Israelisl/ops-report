@@ -14,7 +14,7 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
-from ops_report.arquivos import criar_pastas, gravacao_atomica
+from ops_report.arquivos import abrir_pasta, criar_pastas, gravacao_atomica
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -214,7 +214,10 @@ def criar_png_gigante(lado: int = LADO_GIGANTE) -> bytes:
 
 
 def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
-    with gravacao_atomica(caminho) as binario:
+    with (
+        abrir_pasta(caminho.parent) as pasta,
+        gravacao_atomica(pasta, caminho.name) as binario,
+    ):
         arquivo = io.TextIOWrapper(binario, encoding="utf-8", newline="")
         colunas = [campo.name for campo in fields(Entrega)]
         escritor = csv.DictWriter(arquivo, colunas, lineterminator="\n")
@@ -225,12 +228,18 @@ def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
 
 
 def _gravar_bytes(caminho: Path, conteudo: bytes) -> None:
-    with gravacao_atomica(caminho) as arquivo:
+    with (
+        abrir_pasta(caminho.parent) as pasta,
+        gravacao_atomica(pasta, caminho.name) as arquivo,
+    ):
         arquivo.write(conteudo)
 
 
 def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
-    with gravacao_atomica(caminho) as arquivo:
+    with (
+        abrir_pasta(caminho.parent) as pasta,
+        gravacao_atomica(pasta, caminho.name) as arquivo,
+    ):
         imagem.save(arquivo, "JPEG", quality=80)
 
 

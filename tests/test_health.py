@@ -225,6 +225,16 @@ class TestVerificar(BaseVerificar):
         self.assertEqual(saude.estado, "alerta")
         self.assertIn("FileExistsError", "\n".join(logs.output))
 
+    def test_pasta_do_estado_que_e_link_vira_aviso_sem_gravar_no_alvo(self):
+        fora = self.pasta / "fora"
+        fora.mkdir()
+        self.estado.parent.symlink_to(fora)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            saude = self.rodar(cpu=95.0)
+        self.assertEqual(saude.estado, "alerta")
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+        self.assertEqual(list(fora.iterdir()), [])
+
 
 class TestEstadoHostil(BaseVerificar):
     """Estado ilegível nunca derruba nem silencia o alerta: o e-mail sai."""
