@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import re
 import tempfile
 import unittest
@@ -10,12 +11,12 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import report_pdf
+from ops_report import models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
 
-RUN_ID = "20261217T060000Z-ab12"
+RUN_ID = "20261217T060000Z-ab12cd34"
 DATA = date(2026, 12, 17)
 
 
@@ -47,14 +48,22 @@ def resumo_log(falha=None) -> dict:
     }
 
 
-def preparar(validacao=None, resumo=None, imagens=None):
+SAIDA_IMAGENS = Path("saida-imagens")
+
+
+def preparar(validacao=None, resumo=None, imagens=None, saida=SAIDA_IMAGENS):
     return report_pdf.preparar_dados(
         RUN_ID,
         DATA,
         validacao or ResultadoValidacao(),
         resumo or resumo_log(),
         imagens or ResultadoImagens(),
+        saida,
     )
+
+
+def processada(nome: str, miniatura: Path) -> ImagemProcessada:
+    return ImagemProcessada(nome, miniatura, miniatura)
 
 
 class TestePrepararDados(unittest.TestCase):
@@ -108,16 +117,50 @@ class TestePrepararDados(unittest.TestCase):
         total = report_pdf.MAX_MINIATURAS + 3
         imagens = ResultadoImagens(
             processadas=[
-                ImagemProcessada(f"f{i}.jpg", Path(f"f{i}.jpg"), Path(f"m{i}.jpg"))
+                processada(f"f{i}.jpg", SAIDA_IMAGENS / "miniaturas" / f"m{i}.jpg")
                 for i in range(total)
             ],
             rejeicoes=[RejeicaoImagem("x.png", "imagem corrompida")],
         )
         dados = preparar(imagens=imagens)
         self.assertEqual(len(dados.miniaturas), report_pdf.MAX_MINIATURAS)
-        self.assertEqual(dados.miniaturas[0], ("f0.jpg", Path("m0.jpg")))
+        self.assertEqual(
+            dados.miniaturas[0],
+            ("f0.jpg", SAIDA_IMAGENS.resolve() / "miniaturas" / "m0.jpg"),
+        )
         self.assertEqual(dados.miniaturas_omitidas, 3)
         self.assertEqual(dados.fotos_recusadas, 1)
+
+    def test_miniatura_fora_da_pasta_de_saida_e_descartada_com_aviso(self):
+        imagens = ResultadoImagens(
+            processadas=[
+                processada("ok.jpg", SAIDA_IMAGENS / "miniaturas" / "ok.jpg"),
+                processada("fora.jpg", Path("/etc/passwd")),
+                processada("volta.jpg", SAIDA_IMAGENS / ".." / "segredo.jpg"),
+                processada("relativo.jpg", Path("outra") / "m.jpg"),
+            ]
+        )
+        with self.assertLogs("ops_report.report_pdf", "WARNING") as registro:
+            dados = preparar(imagens=imagens)
+        self.assertEqual([nome for nome, _ in dados.miniaturas], ["ok.jpg"])
+        self.assertEqual(dados.miniaturas_omitidas, 0)
+        self.assertEqual(len(registro.records), 3)
+        self.assertIn("'fora.jpg'", registro.output[0])
+
+    def test_link_simbolico_na_saida_apontando_para_fora_e_descartado(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        raiz = Path(temporaria.name)
+        saida = raiz / "saida"
+        (saida / "miniaturas").mkdir(parents=True)
+        externo = raiz / "externo.jpg"
+        Image.new("RGB", (10, 10), "red").save(externo, "JPEG")
+        link = saida / "miniaturas" / "m.jpg"
+        link.symlink_to(externo)
+        imagens = ResultadoImagens(processadas=[processada("m.jpg", link)])
+        with self.assertLogs("ops_report.report_pdf", "WARNING"):
+            dados = preparar(imagens=imagens, saida=saida)
+        self.assertEqual(dados.miniaturas, [])
 
 
 class TesteNomeArquivo(unittest.TestCase):
@@ -128,10 +171,28 @@ class TesteNomeArquivo(unittest.TestCase):
         )
 
     def test_run_id_que_escaparia_da_pasta_e_recusado(self):
-        for run_id in ("", "../x", "a/b", "a b", "x" * 65, "abc\n", ".."):
+        for run_id in (
+            "",
+            "../x",
+            "a/b",
+            "a b",
+            "x" * 65,
+            "abc\n",
+            "..",
+            f"{RUN_ID}\n",
+        ):
             with self.subTest(run_id=run_id):
                 with self.assertRaises(ValueError):
                     report_pdf.nome_arquivo(run_id, DATA)
+
+    def test_run_id_fora_do_formato_fixo_e_recusado(self):
+        for run_id in ("abc_def", "20261217T060000Z-ab12", RUN_ID.upper()):
+            with self.subTest(run_id=run_id):
+                with self.assertRaises(ValueError):
+                    report_pdf.nome_arquivo(run_id, DATA)
+
+    def test_usa_o_padrao_definido_em_models(self):
+        self.assertIs(report_pdf.RUN_ID, models.RUN_ID)
 
 
 STRING_PDF = re.compile(rb"\(((?:\\.|[^\\()])*)\)\s*Tj|T\*", re.S)
@@ -173,6 +234,7 @@ class TesteGerarPdf(unittest.TestCase):
         self.pasta = Path(temporaria.name)
 
     def gerar(self, **kwargs) -> tuple[Path, bytes]:
+        kwargs.setdefault("saida", self.pasta)
         caminho = report_pdf.gerar_pdf(preparar(**kwargs), self.pasta)
         return caminho, caminho.read_bytes()
 
@@ -210,6 +272,23 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertGreater(len(re.findall(rb"/Type /Page\b", conteudo)), 1)
         self.assertIn("PLACA249", texto)
         self.assertIn("R$ 25.000,00", texto)
+
+    def test_dez_mil_rejeicoes_geram_pdf_de_tamanho_limitado(self):
+        # Sem o teto, 10.000 linhas de 200 caracteres dariam cerca de 1,5 MB.
+        validacao = ResultadoValidacao(
+            rejeicoes=[
+                Rejeicao(i, "motorista", f"V{i:05d}" + "x" * 200, "formato inválido")
+                for i in range(10_000)
+            ]
+        )
+        conteudo = self.gerar(validacao=validacao)[1]
+        self.assertLess(len(conteudo), 300_000)
+        texto = texto_do_pdf(conteudo)
+        ultima = report_pdf.MAX_REJEICOES_PDF - 1
+        self.assertIn(f"V{ultima:05d}", texto)
+        self.assertNotIn(f"V{ultima + 1:05d}", texto)
+        omitidas = 10_000 - report_pdf.MAX_REJEICOES_PDF
+        self.assertIn(f"Mais {omitidas} rejeições fora do PDF.", texto)
 
     def test_script_vira_texto_literal(self):
         payload = "<script>alert(1)</script>"
@@ -283,6 +362,69 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertNotIn(b"/Subtype /Image", conteudo)
         self.assertEqual(len(logs.records), 2)
         self.assertIn("'a.jpg'", logs.output[0])
+
+
+class TesteDestinoDoPdf(unittest.TestCase):
+    """O PDF só é gravado dentro da pasta de relatórios, nunca através de link."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.pasta = self.raiz / "relatorios"
+        self.pasta.mkdir()
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+        self.nome = report_pdf.nome_arquivo(RUN_ID, DATA)
+
+    def arquivos(self) -> list[Path]:
+        return sorted(p for p in self.raiz.rglob("*") if not p.is_dir())
+
+    def test_run_id_com_barra_ponto_ponto_nao_grava_nada_fora_da_pasta(self):
+        for run_id in ("../fora/x", "../../x", "..", "x/../../y"):
+            with self.subTest(run_id=run_id):
+                dados = dataclasses.replace(preparar(), run_id=run_id)
+                with self.assertRaises(ValueError):
+                    report_pdf.gerar_pdf(dados, self.pasta)
+                self.assertEqual(self.arquivos(), [])
+
+    def test_destino_que_e_link_para_fora_e_recusado(self):
+        alvo = self.fora / "alvo.pdf"
+        (self.pasta / self.nome).symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "fora da pasta"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertFalse(alvo.exists())
+
+    def test_temporario_que_ja_e_link_simbolico_e_recusado(self):
+        alvo = self.fora / "alvo.pdf"
+        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "link simbólico"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertFalse(alvo.exists())
+        self.assertFalse((self.pasta / self.nome).exists())
+
+    def test_temporario_que_ja_e_link_para_dentro_da_pasta_tambem_e_recusado(self):
+        alvo = self.pasta / "outro.pdf"
+        alvo.write_bytes(b"original")
+        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "link simbólico"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_temporario_existente_nao_e_sobrescrito(self):
+        # Um hardlink com o nome do .tmp apontaria para um arquivo de fora.
+        alvo = self.fora / "alvo.txt"
+        alvo.write_bytes(b"original")
+        (self.pasta / f"{self.nome}.tmp").hardlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "já existe"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_pdf_valido_fica_so_na_pasta_e_sem_temporario(self):
+        caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(caminho, self.pasta.resolve() / self.nome)
+        self.assertEqual(self.arquivos(), [caminho])
+        self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 import io
 import logging
-import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -23,7 +22,7 @@ from reportlab.platypus import (
 )
 
 from ops_report.images import ResultadoImagens
-from ops_report.models import Rejeicao
+from ops_report.models import RUN_ID, Rejeicao
 from ops_report.validation import ResultadoValidacao
 
 logger = logging.getLogger(__name__)
@@ -31,8 +30,6 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
-# O run_id entra no nome do arquivo: só caracteres que não mudam de pasta.
-RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MARGEM = 2 * cm
 LADO_MINIATURA = 3.5 * cm
 MINIATURAS_POR_LINHA = 4
@@ -76,8 +73,12 @@ def preparar_dados(
     validacao: ResultadoValidacao,
     resumo_log: dict,
     imagens: ResultadoImagens,
+    saida_imagens: Path,
 ) -> DadosRelatorio:
-    """Junta o que o relatório mostra, sem nada de ReportLab."""
+    """Junta o que o relatório mostra, sem nada de ReportLab.
+
+    saida_imagens é a pasta onde processar_imagens gravou as miniaturas.
+    """
     totais = Totais(
         entregas=len(validacao.validas)
         + validacao.linhas_rejeitadas
@@ -88,7 +89,7 @@ def preparar_dados(
         peso_total=sum((e.peso_kg for e in validacao.validas), Decimal("0")),
         frete_total=sum((e.valor_frete for e in validacao.validas), Decimal("0")),
     )
-    miniaturas = [(p.nome, p.miniatura) for p in imagens.processadas]
+    miniaturas = _miniaturas_da_saida(imagens, saida_imagens)
     return DadosRelatorio(
         run_id=run_id,
         data=data,
@@ -100,6 +101,27 @@ def preparar_dados(
         miniaturas_omitidas=max(0, len(miniaturas) - MAX_MINIATURAS),
         fotos_recusadas=len(imagens.rejeicoes),
     )
+
+
+def _miniaturas_da_saida(
+    imagens: ResultadoImagens, saida_imagens: Path
+) -> list[tuple[str, Path]]:
+    """Só aceita miniatura cujo caminho real fica na pasta de saída das imagens.
+
+    O resolve() segue links simbólicos, então um link dentro da saída que
+    aponte para fora também é descartado. O PDF lê o caminho já resolvido.
+    """
+    base = saida_imagens.resolve()
+    aceitas = []
+    for processada in imagens.processadas:
+        caminho = processada.miniatura.resolve()
+        if not caminho.is_relative_to(base):
+            logger.warning(
+                "miniatura %r ignorada: fora da pasta de saída", processada.nome
+            )
+            continue
+        aceitas.append((processada.nome, caminho))
+    return aceitas
 
 
 def nome_arquivo(run_id: str, data: date) -> str:
@@ -228,14 +250,37 @@ def montar_story(dados: DadosRelatorio) -> list:
     ]
 
 
+def destino_pdf(pasta: Path, nome: str) -> tuple[Path, Path]:
+    """Devolve o caminho final e o temporário do PDF, ambos dentro da pasta.
+
+    O resolve() segue links simbólicos: um link com o nome do PDF que aponte
+    para fora da pasta é recusado. O temporário não pode já ser link nenhum,
+    nem para dentro da pasta, porque o ReportLab gravaria através dele.
+    """
+    base = pasta.resolve()
+    caminho = base / nome
+    temporario = caminho.with_name(caminho.name + ".tmp")
+    if temporario.is_symlink():
+        raise ValueError("arquivo temporário do PDF já é um link simbólico")
+    for alvo in (caminho, temporario):
+        if not alvo.resolve().is_relative_to(base):
+            raise ValueError("destino do PDF fora da pasta de relatórios")
+    return caminho, temporario
+
+
 def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     """Grava o relatório em pasta e devolve o caminho do PDF.
 
     O PDF é montado num arquivo temporário e só então renomeado, para nunca
-    deixar um relatório pela metade com o nome final.
+    deixar um relatório pela metade com o nome final. O temporário é criado
+    com "xb" (O_CREAT | O_EXCL): se algo já existe com esse nome, mesmo um
+    link criado depois da conferência ou um hardlink, nada é sobrescrito.
     """
-    caminho = pasta / nome_arquivo(dados.run_id, dados.data)
-    temporario = caminho.with_name(caminho.name + ".tmp")
+    caminho, temporario = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
+    try:
+        arquivo = temporario.open("xb")
+    except FileExistsError:
+        raise ValueError("arquivo temporário do PDF já existe") from None
 
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
@@ -243,18 +288,21 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
         )
 
-    documento = SimpleDocTemplate(
-        str(temporario),
-        pagesize=A4,
-        leftMargin=MARGEM,
-        rightMargin=MARGEM,
-        topMargin=MARGEM,
-        bottomMargin=MARGEM,
-        title=f"Relatório {dados.run_id}",
-        author="ops-report",
-    )
     try:
-        documento.build(montar_story(dados), onFirstPage=rodape, onLaterPages=rodape)
+        with arquivo:
+            documento = SimpleDocTemplate(
+                arquivo,
+                pagesize=A4,
+                leftMargin=MARGEM,
+                rightMargin=MARGEM,
+                topMargin=MARGEM,
+                bottomMargin=MARGEM,
+                title=f"Relatório {dados.run_id}",
+                author="ops-report",
+            )
+            documento.build(
+                montar_story(dados), onFirstPage=rodape, onLaterPages=rodape
+            )
         temporario.replace(caminho)
     finally:
         temporario.unlink(missing_ok=True)

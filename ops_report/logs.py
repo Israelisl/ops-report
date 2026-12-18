@@ -1,8 +1,10 @@
 import logging
 import re
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 logger = logging.getLogger(__name__)
 
@@ -11,21 +13,31 @@ MAX_BYTES_LOG = 5 * 1024 * 1024
 MAX_AMOSTRAS = 5
 TAMANHO_AMOSTRA = 200
 TAMANHO_MAXIMO_LINHA = 500
+TAMANHO_MAXIMO_TIPO = 60
 TIPO_OUTROS = "outros"
 FORMATO_HORARIO = "%Y-%m-%d %H:%M:%S"
 
 # Espelha o f-string de generator.criar_log: "{horario:FORMATO_HORARIO} {nivel} {mensagem}".
 # A mensagem aceita qualquer texto sem caractere de controle.
+# Os regex não têm repetição dentro de repetição e todo grupo tem teto de
+# tamanho: com fullmatch, o retrocesso fica linear mesmo em linha hostil.
 LINHA = re.compile(
     r"(?P<data>[0-9]{4}-[0-9]{2}-[0-9]{2})"
     r" (?P<hora>[0-9]{2}:[0-9]{2}:[0-9]{2})"
     rf" (?P<nivel>{'|'.join(NIVEIS)})"
-    r" (?P<mensagem>[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f])"
+    rf" (?P<mensagem>[^\x00-\x1f\x7f-\x9f]{{0,{TAMANHO_MAXIMO_LINHA}}}"
+    r"[^\s\x00-\x1f\x7f-\x9f])"
 )
 # Nas mensagens de erro do gerador, o tipo vem antes de ": ", só com letras e
-# espaços simples (ex.: "Falha na balança: sem resposta da balança 2").
+# espaços simples (ex.: "Falha na balança: sem resposta da balança 2"). O
+# espaço duplo é recusado em tipo_erro, para o regex não precisar de grupo
+# repetido.
 _LETRA = r"[^\W\d_]"
-TIPO_ERRO = re.compile(rf"(?P<tipo>{_LETRA}+(?: {_LETRA}+)*): .+")
+_LETRA_OU_ESPACO = r"[^\W\d_]|[ ]"
+TIPO_ERRO = re.compile(
+    rf"(?P<tipo>{_LETRA}(?:{_LETRA_OU_ESPACO}){{0,{TAMANHO_MAXIMO_TIPO - 2}}}{_LETRA}"
+    rf"|{_LETRA}): .{{1,{TAMANHO_MAXIMO_LINHA}}}"
+)
 
 
 def interpretar_linha(linha: str) -> dict[str, str] | None:
@@ -45,7 +57,9 @@ def interpretar_linha(linha: str) -> dict[str, str] | None:
 
 def tipo_erro(mensagem: str) -> str:
     encontrado = TIPO_ERRO.fullmatch(mensagem)
-    return encontrado["tipo"] if encontrado else TIPO_OUTROS
+    if not encontrado or "  " in encontrado["tipo"]:
+        return TIPO_OUTROS
+    return encontrado["tipo"]
 
 
 def _resumo_vazio(falha: str | None = None) -> dict:
@@ -65,6 +79,20 @@ def _falha(motivo: str) -> dict:
     return _resumo_vazio(motivo)
 
 
+def _linhas_limitadas(arquivo: TextIO) -> Iterator[str]:
+    """Lê cada linha com teto de caracteres, sem nunca carregá-la inteira.
+
+    Uma linha maior que o teto sai cortada (e por isso fica fora do padrão), e o
+    resto dela é lido em pedaços e descartado, sem virar linhas novas.
+    """
+    limite = TAMANHO_MAXIMO_LINHA + 1
+    while linha := arquivo.readline(limite):
+        yield linha
+        resto = linha
+        while not resto.endswith("\n") and len(resto) == limite:
+            resto = arquivo.readline(limite)
+
+
 def analisar_log(caminho: Path) -> dict:
     """Lê o log linha a linha e devolve o resumo para o relatório.
 
@@ -81,7 +109,7 @@ def analisar_log(caminho: Path) -> dict:
         por_hora: Counter[str] = Counter()
         # errors="replace": um byte inválido vira U+FFFD só naquela linha.
         with caminho.open(encoding="utf-8", errors="replace") as arquivo:
-            for numero, linha in enumerate(arquivo, start=1):
+            for numero, linha in enumerate(_linhas_limitadas(arquivo), start=1):
                 linha = linha.rstrip("\r\n")
                 if not linha:
                     continue
@@ -90,8 +118,10 @@ def analisar_log(caminho: Path) -> dict:
                 if registro is None:
                     resumo["fora_do_padrao"] += 1
                     if len(resumo["amostras_fora_do_padrao"]) < MAX_AMOSTRAS:
+                        # %r: caractere de controle (ex.: escape ANSI) vira texto
+                        # visível em vez de agir no terminal ou no PDF.
                         resumo["amostras_fora_do_padrao"].append(
-                            {"linha": numero, "texto": linha[:TAMANHO_AMOSTRA]}
+                            {"linha": numero, "texto": "%r" % linha[:TAMANHO_AMOSTRA]}
                         )
                     continue
                 resumo["por_nivel"][registro["nivel"]] += 1

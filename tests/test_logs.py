@@ -1,5 +1,7 @@
 import random
 import tempfile
+import time
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -73,6 +75,51 @@ class TesteTipoErro(unittest.TestCase):
             with self.subTest(mensagem=mensagem):
                 self.assertEqual(logs.tipo_erro(mensagem), logs.TIPO_OUTROS)
 
+    def test_tipo_com_espaco_duplo_ou_longo_demais_vira_outros(self):
+        longo = "a" * (logs.TAMANHO_MAXIMO_TIPO + 1)
+        for mensagem in ("Falha  dupla: x", " Falha: x", "Falha : x", f"{longo}: x"):
+            with self.subTest(mensagem=mensagem):
+                self.assertEqual(logs.tipo_erro(mensagem), logs.TIPO_OUTROS)
+
+    def test_tipo_no_tamanho_maximo_e_aceito(self):
+        tipo = "a" * logs.TAMANHO_MAXIMO_TIPO
+        self.assertEqual(logs.tipo_erro(f"{tipo}: x"), tipo)
+        self.assertEqual(logs.tipo_erro("a: x"), "a")
+
+
+class TesteRegexHostil(unittest.TestCase):
+    """Entradas feitas para forçar retrocesso no regex terminam rápido."""
+
+    LIMITE_SEGUNDOS = 0.1
+    HOSTIS = (
+        "a " * 1_000_000,
+        "a" * 2_000_000,
+        "Falha " * 300_000 + "\x01",
+        "2026-12-01 06:00:00 ERROR " + "a " * 1_000_000 + "\x01",
+    )
+
+    def medir(self, funcao, texto: str) -> float:
+        inicio = time.perf_counter()
+        funcao(texto)
+        return time.perf_counter() - inicio
+
+    def test_tipo_erro_com_texto_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                self.assertLess(self.medir(logs.tipo_erro, texto), self.LIMITE_SEGUNDOS)
+
+    def test_regex_da_linha_com_texto_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                duracao = self.medir(logs.LINHA.fullmatch, texto)
+                self.assertLess(duracao, self.LIMITE_SEGUNDOS)
+
+    def test_interpretar_linha_longa_e_hostil_e_rapido(self):
+        for indice, texto in enumerate(self.HOSTIS):
+            with self.subTest(caso=indice):
+                duracao = self.medir(logs.interpretar_linha, texto)
+                self.assertLess(duracao, self.LIMITE_SEGUNDOS)
+
 
 LINHAS_VALIDAS = (
     "2026-12-01 06:05:00 INFO Entrega registrada na doca 1",
@@ -139,8 +186,8 @@ class TesteAnalisarLog(unittest.TestCase):
         self.assertEqual(
             resumo["amostras_fora_do_padrao"],
             [
-                {"linha": 2, "texto": "texto solto"},
-                {"linha": 4, "texto": "\x1b[31mcor"},
+                {"linha": 2, "texto": "'texto solto'"},
+                {"linha": 4, "texto": r"'\x1b[31mcor'"},
             ],
         )
 
@@ -150,7 +197,42 @@ class TesteAnalisarLog(unittest.TestCase):
         self.assertEqual(resumo["fora_do_padrao"], 21)
         amostras = resumo["amostras_fora_do_padrao"]
         self.assertEqual(len(amostras), logs.MAX_AMOSTRAS)
-        self.assertEqual(amostras[0]["texto"], "y" * logs.TAMANHO_AMOSTRA)
+        self.assertEqual(amostras[0]["texto"], repr("y" * logs.TAMANHO_AMOSTRA))
+
+    def test_linha_de_um_milhao_de_caracteres_nao_e_carregada_inteira(self):
+        conteudo = "x" * 1_000_000 + "\n" + LINHAS_VALIDAS[0] + "\n"
+        self.caminho.write_text(conteudo, encoding="utf-8")
+        tracemalloc.start()
+        try:
+            with self.assertLogs("ops_report.logs", "WARNING"):
+                resumo = logs.analisar_log(self.caminho)
+            _, pico = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(pico, 200_000)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 1))
+        self.assertEqual(resumo["por_nivel"]["INFO"], 1)
+        amostra = resumo["amostras_fora_do_padrao"][0]
+        self.assertEqual(amostra["linha"], 1)
+        self.assertLessEqual(len(amostra["texto"]), logs.TAMANHO_AMOSTRA + 2)
+
+    def test_linha_longa_sem_quebra_no_fim_do_arquivo_conta_uma_vez(self):
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar(LINHAS_VALIDAS[0] + "\n" + "y" * 5000)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 1))
+
+    def test_linha_no_limite_exato_ainda_e_interpretada(self):
+        prefixo = "2026-12-01 06:00:00 INFO "
+        linha = prefixo + "m" * (logs.TAMANHO_MAXIMO_LINHA - len(prefixo))
+        resumo = self.analisar(linha + "\n" + linha)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 0))
+
+    def test_amostra_guarda_o_repr_sem_caractere_de_controle(self):
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar("\x1b]0;titulo\x07 \x00 \u202e fim\n")
+        texto = resumo["amostras_fora_do_padrao"][0]["texto"]
+        self.assertEqual(texto, repr("\x1b]0;titulo\x07 \x00 \u202e fim"))
+        self.assertFalse(any(ord(c) < 32 or 127 <= ord(c) < 160 for c in texto))
 
     def test_linhas_em_branco_nao_contam(self):
         resumo = self.analisar("\n" + LINHAS_VALIDAS[0] + "\n\n")
