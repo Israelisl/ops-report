@@ -60,6 +60,28 @@ class TestPainel(unittest.TestCase):
         for estado in ("sucesso", "neutro", "alerta", "erro"):
             self.assertIn(f"cor-{estado}-texto", frentes)
 
+    def test_pares_da_linha_em_foco_do_chip_atual_da_faixa_e_da_barra(self):
+        pares = {
+            (frente, fundo): minimo for frente, fundo, minimo, _ in contraste.PARES
+        }
+        esperados = {
+            ("cor-texto", "cor-linha-hover"): contraste.TEXTO,
+            ("cor-texto-secundario", "cor-linha-hover"): contraste.TEXTO,
+            ("cor-acento", "cor-linha-hover"): contraste.TEXTO,
+            ("cor-foco", "cor-linha-hover"): contraste.NAO_TEXTO,
+            ("cor-superficie", "cor-texto"): contraste.TEXTO,
+            ("cor-texto-secundario", "cor-fundo"): contraste.TEXTO,
+            **{
+                (f"cor-{estado}-texto", fundo): contraste.NAO_TEXTO
+                for estado in contraste.ESTADOS
+                for fundo in ("cor-superficie", "cor-linha-hover")
+            },
+        }
+        for par, minimo in esperados.items():
+            with self.subTest(par=par):
+                self.assertIn(par, pares)
+                self.assertGreaterEqual(pares[par], minimo)
+
     def test_css_do_painel_respeita_os_niveis_de_token(self):
         css = contraste.ler_css(contraste.CSS_PAINEL)
         self.assertEqual(contraste.violacoes_de_tokens(css), [])
