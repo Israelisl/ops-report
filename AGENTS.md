@@ -8,6 +8,7 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 - Segurança: `bandit -r ops_report -ll` e `pip-audit -r requirements.txt`
 - Formato: `ruff format .`
 - Executar: `python -m ops_report gerar` e `python -m ops_report executar`
+- API: `python -m ops_report.web` (escuta em `127.0.0.1:5000`)
 
 ## Regras do projeto
 

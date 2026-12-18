@@ -206,6 +206,45 @@ O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o h
 - ativa o `.venv`, roda o `executar` com os argumentos recebidos, registra o código de saída e termina com esse mesmo código;
 - apaga de `data/output/` as pastas de execução com mais de 30 dias. Só pastas com nome no formato do `run_id` entram; links, arquivos e pastas com outro nome ficam intactos, e nenhum link é seguido.
 
+## API do histórico
+
+API Flask que recebe e guarda o resumo de cada execução no SQLite (`data/ops-report.db`). Escuta só em `127.0.0.1:5000`, com `debug` desligado:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"   # gera o token
+python -m ops_report.web
+```
+
+O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `secrets.token_urlsafe` (letras, dígitos, `-` e `_`). Ausente ou fraco, a API não sobe. Para trocar o token: gere um novo, troque no `.env` e reinicie a API.
+
+| Rota | Token | Resposta |
+|---|---|---|
+| `GET /health` | não | `{"status": "ok"}` |
+| `POST /v1/reports` | sim | `201` com `{"run_id": ...}`; `409` se o `run_id` já existe |
+| `GET /v1/reports?limite=20&pagina=1` | sim | execuções da mais recente para a mais antiga; `limite` de 1 a 100 |
+
+O token só é aceito no cabeçalho `Authorization: Bearer <token>`; na URL ou em outro cabeçalho, a resposta é `401`. Ele é comparado com `hmac.compare_digest` e não aparece em log nem em resposta.
+
+O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exatamente estes campos:
+
+```json
+{
+  "run_id": "20261218T100000Z-0123abcd",
+  "inicio": "2026-12-18T10:00:00Z",
+  "fim": "2026-12-18T10:01:00Z",
+  "status": "concluido_com_rejeicoes",
+  "contagens": {"entregas": 3, "validas": 2, "rejeitadas": 1,
+                "falhas_tecnicas": 0, "fotos_processadas": 2, "fotos_rejeitadas": 0},
+  "avisos": ["e-mail não enviado"],
+  "health": null,
+  "rejeicoes": [{"linha": 4, "campo": "placa", "valor": "ZZZ", "motivo": "placa inválida"}]
+}
+```
+
+São recusados com `400`: campo desconhecido ou faltando, tipo errado, `run_id` fora do padrão, horário fora do formato UTC, mais de 50 avisos ou de 1000 rejeições, e texto acima do limite (200 caracteres; `campo`, 64). Caracteres invisíveis viram escape (`\u202e`) antes de gravar.
+
+Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `404`, `405`, `409`, `413`, `415`, `429`, `500`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
+
 ## Verificações
 
 ```bash
