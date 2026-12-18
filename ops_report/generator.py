@@ -4,6 +4,7 @@ import csv
 import io
 import os
 import random
+import re
 import struct
 import sys
 import zlib
@@ -21,6 +22,7 @@ from ops_report.arquivos import (
     ArquivoRecusado,
     abrir_pasta,
     gravacao_atomica,
+    remover_pasta,
 )
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
@@ -239,6 +241,14 @@ def _gravar_bytes(pasta: int, nome: str, conteudo: bytes) -> None:
 def _gravar_jpeg(pasta: int, nome: str, imagem: Image.Image) -> None:
     with gravacao_atomica(pasta, nome) as arquivo:
         imagem.save(arquivo, "JPEG", quality=80)
+
+
+def limpar_sobras(dados: int, nome: str) -> None:
+    """Apaga, pelo descritor de dados, as pastas antigas que uma troca interrompida deixou."""
+    sobra = re.compile(rf"\.{re.escape(nome)}\.antiga-[0-9a-f]{{8}}")
+    for entrada in os.listdir(dados):
+        if sobra.fullmatch(entrada):
+            remover_pasta(dados, entrada)
 
 
 def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int:

@@ -15,7 +15,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import generator
+from ops_report import arquivos, generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 from tests.apoio import umask
 
@@ -332,6 +332,62 @@ class TesteGravacaoSegura(unittest.TestCase):
         movida = self.gerar_trocando("_gravar_jpeg", self.pasta / "imagens")
         self.assertTrue((movida / "comprovante_001.jpg").is_file())
         self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
+
+
+class TesteLimparSobras(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.dados = self.raiz / "data"
+        self.dados.mkdir()
+        self.fd = os.open(self.dados, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+
+    def sobra(self, nome: str) -> Path:
+        pasta = self.dados / nome
+        (pasta / "imagens").mkdir(parents=True)
+        (pasta / "entregas.csv").write_bytes(b"velho")
+        return pasta
+
+    def test_remove_so_as_sobras_da_pasta_pedida(self):
+        removidas = [
+            self.sobra(".input.antiga-0123abcd"),
+            self.sobra(".input.antiga-ffffffff"),
+        ]
+        mantidas = [
+            self.sobra(nome)
+            for nome in (
+                "input",
+                ".input.antiga-0123ABCD",
+                ".input.antiga-0123abc",
+                ".input.antiga-0123abcde",
+                ".input.antiga-0123abcd\n",
+                "input.antiga-0123abcd",
+                ".output.antiga-0123abcd",
+                ".input.antigaX0123abcd",
+            )
+        ]
+        generator.limpar_sobras(self.fd, "input")
+        for pasta in removidas:
+            with self.subTest(removida=pasta.name):
+                self.assertFalse(pasta.exists())
+        for pasta in mantidas:
+            with self.subTest(mantida=pasta.name):
+                self.assertTrue(pasta.is_dir())
+
+    def test_sobra_que_e_link_e_recusada_sem_tocar_no_alvo(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        (self.dados / ".input.antiga-0123abcd").symlink_to(fora)
+        with self.assertRaises(arquivos.ArquivoRecusado):
+            generator.limpar_sobras(self.fd, "input")
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+
+    def test_sem_sobras_nao_faz_nada(self):
+        generator.limpar_sobras(self.fd, "input")
+        self.assertEqual(list(self.dados.iterdir()), [])
 
 
 if __name__ == "__main__":
