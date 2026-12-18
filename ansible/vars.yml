@@ -1,0 +1,9 @@
+---
+# Sem segredo aqui: token e senha do painel vão só para o .env, gerados lá.
+projeto_dir: "{{ playbook_dir | dirname }}"
+python_sistema: /usr/bin/python3
+pacotes_sistema:
+  - python3-venv
+  - sqlite3
+  - cron
+  - util-linux

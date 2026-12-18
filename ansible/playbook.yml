@@ -1,0 +1,73 @@
+---
+# Estado desejado da máquina do ops-report, aplicado na própria máquina:
+#   ansible-playbook -i ansible/inventario.ini ansible/playbook.yml -K
+# Roda como o usuário comum; só a tarefa de pacotes usa become.
+- name: Preparar a máquina do ops-report
+  hosts: local
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Recusar execução como root
+      ansible.builtin.assert:
+        that: ansible_facts.user_uid | int != 0
+        fail_msg: rode como o usuário comum; o become fica só na tarefa de pacotes
+        quiet: true
+
+    - name: Ler os caminhos do projeto sem seguir link
+      ansible.builtin.stat:
+        path: "{{ projeto_dir }}/{{ item }}"
+        follow: false
+        get_checksum: false
+      loop:
+        - data
+        - data/input
+        - data/output
+        - data/logs
+        - backups
+      register: caminhos
+
+    - name: Recusar link nos caminhos do projeto
+      ansible.builtin.assert:
+        that: not (item.stat.islnk | default(false))
+        fail_msg: "{{ item.item }} é link; nada foi alterado"
+        quiet: true
+      loop: "{{ caminhos.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Instalar os pacotes do sistema
+      become: true
+      ansible.builtin.apt:
+        name: "{{ pacotes_sistema }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      tags: [pacotes]
+
+    - name: Instalar as dependências fixadas no venv
+      ansible.builtin.pip:
+        requirements: "{{ projeto_dir }}/requirements.txt"
+        virtualenv: "{{ projeto_dir }}/.venv"
+        virtualenv_command: "{{ python_sistema }} -m venv"
+
+    - name: Criar data/ só para o dono
+      ansible.builtin.file:
+        path: "{{ projeto_dir }}/data"
+        state: directory
+        mode: "0700"
+
+    - name: Criar as subpastas de data/
+      ansible.builtin.file:
+        path: "{{ projeto_dir }}/data/{{ item }}"
+        state: directory
+        mode: "0750"
+      loop:
+        - input
+        - output
+        - logs
+
+    - name: Criar backups/ só para o dono
+      ansible.builtin.file:
+        path: "{{ projeto_dir }}/backups"
+        state: directory
+        mode: "0700"
