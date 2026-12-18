@@ -378,6 +378,22 @@ class TestEstatico(BasePainel):
         self.assertEqual(resposta.status_code, 200)
         self.assertEqual(resposta.mimetype, "text/css")
 
+    def test_fontes_locais_woff2_com_swap(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertEqual(css.count("font-display: swap"), 4)
+        for arquivo in (
+            "IBMPlexSans-Regular-Latin1.woff2",
+            "IBMPlexSans-Medium-Latin1.woff2",
+            "IBMPlexMono-Regular-Latin1.woff2",
+            "IBMPlexMono-Medium-Latin1.woff2",
+        ):
+            with self.subTest(arquivo=arquivo):
+                self.assertIn(f'url("../fonts/{arquivo}")', css)
+                resposta = self.get(f"/painel/static/fonts/{arquivo}")
+                self.assertEqual(resposta.status_code, 200)
+                self.assertEqual(resposta.mimetype, "font/woff2")
+                self.assertEqual(resposta.data[:4], b"wOF2")
+
     def test_estatico_tambem_exige_senha(self):
         self.assertEqual(
             self.get("/painel/static/favicon.svg", headers={}).status_code, 401

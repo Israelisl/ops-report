@@ -28,6 +28,8 @@ Versões exatas em `requirements.txt`. Diretas:
 | `Flask-Limiter` | limite de requisições da API | MIT |
 | `requests` | envio do resumo à API | Apache-2.0 |
 
+O painel usa as fontes IBM Plex Sans e IBM Plex Mono (pesos 400 e 500, subconjunto Latin-1), servidas de `ops_report/web/static/fonts/` sob a SIL Open Font License 1.1, com o texto em `ops_report/web/static/fonts/OFL.txt`. O painel não tem outra dependência de front-end.
+
 ## Instalação
 
 ```bash
