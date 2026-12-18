@@ -14,6 +14,7 @@ Todos os dados do projeto (entregas, motoristas, placas, notas fiscais, fotos, l
 - Python 3.14 com `venv`
 - Git
 - Docker com Compose, só para testar o e-mail com o Mailpit
+- Ansible, para preparar a máquina e agendar a execução
 
 ## Dependências
 
@@ -221,6 +222,69 @@ O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o h
 - segura `data/.run.lock` com `flock -n`: se outra execução estiver em andamento, sai com código 1 sem fazer nada; se o lock ou `data/` forem link, também;
 - ativa o `.venv`, roda o `executar` com os argumentos recebidos, registra o código de saída e termina com esse mesmo código;
 - apaga de `data/output/` as pastas de execução com mais de 30 dias. Só pastas com nome no formato do `run_id` entram; links, arquivos e pastas com outro nome ficam intactos, e nenhum link é seguido.
+
+## Preparação da máquina com Ansible
+
+`ansible/playbook.yml` descreve o estado desejado da máquina e o aplica nela mesma. Rodar de novo não muda nada que já esteja certo: a segunda execução termina com `changed=0`.
+
+```bash
+sudo apt install ansible ansible-lint
+ansible-playbook -i ansible/inventario.ini ansible/playbook.yml --check -K   # só mostra o que mudaria
+ansible-playbook -i ansible/inventario.ini ansible/playbook.yml -K
+ansible-lint ansible/
+```
+
+O `-K` pede a senha do `sudo`, usada só na tarefa de pacotes. O resto roda como o usuário comum, e o playbook recusa rodar como root. Em ordem, ele:
+
+- confere os horários do `ansible/vars.yml` e recusa seguir se `data/`, alguma subpasta, `backups/`, o `.env` ou o banco forem link;
+- instala `python3-venv`, `sqlite3`, `cron` e `util-linux` (`flock`) com `apt`;
+- instala o `requirements.txt` no `.venv` com o módulo `pip`;
+- cria `data/` em `0700`, `data/input`, `data/output` e `data/logs` em `0750` e `backups/` em `0700`;
+- cria o `.env` a partir do `.env.example` só se ele não existir, mantém o arquivo em `0600` e gera `API_TOKEN` e `PAINEL_SENHA` só quando estão vazios. Um valor já preenchido nunca é trocado, e essas tarefas usam `no_log`;
+- mantém o banco (e os arquivos `-wal` e `-shm`) em `0600`, se ele já existir;
+- confere que o serviço `cron` está habilitado e rodando;
+- agenda no crontab do usuário a execução diária (`run_daily.sh`) e o backup do banco (`backup_db.sh`), com a saída das duas em `data/logs/cron.log`.
+
+O `vars.yml` não guarda segredo, só o caminho do Python, os pacotes e os horários.
+
+### Horários
+
+Os horários do `vars.yml` estão em UTC (padrão: execução às 09:00 e backup às 09:30). O cron do Ubuntu não aceita `CRON_TZ` e lê o horário no fuso do sistema, então o playbook converte pelo deslocamento atual da máquina (09:00 UTC vira `0 6 * * *` em `America/Sao_Paulo`). Num fuso com horário de verão, rode o playbook de novo depois da troca. Cada tarefa roda com `TZ=UTC` e `umask 077`, e a trava `flock` fica dentro dos scripts.
+
+```bash
+crontab -l                         # as duas tarefas, marcadas com "#Ansible: ops-report"
+systemctl status cron              # habilitado e ativo; o systemd o sobe no boot
+tail -n 5 data/logs/cron.log
+```
+
+### Backup do banco
+
+`scripts/backup_db.sh` copia `data/ops-report.db` para `backups/ops-AAAA-MM-DD.db` (data em UTC) com o `.backup` do `sqlite3`, que faz uma cópia consistente mesmo com a API gravando:
+
+- usa `set -euo pipefail` e `umask 077`, recusa rodar como root e segura `backups/.backup.lock` com `flock -n`;
+- sai com código 1 sem criar nada se o banco não existir ou for link, ou se `backups/` for link;
+- grava num temporário de nome aleatório, confere com `PRAGMA quick_check` e só então troca o nome final. Se o nome do dia for um link, o link é trocado e o alvo não é escrito;
+- mantém `backups/` em `0700` e os arquivos em `0600`, e apaga os backups com mais de 14 dias. Só arquivos com o nome `ops-AAAA-MM-DD.db` entram na limpeza.
+
+`backups/` fica fora do Git e guarda só o histórico de execuções, com dados sintéticos. Nenhum segredo vai para o backup.
+
+Para restaurar, pare a API e copie o backup para o lugar do banco:
+
+```bash
+install -m 600 backups/ops-2026-12-18.db data/ops-report.db
+rm -f data/ops-report.db-wal data/ops-report.db-shm
+```
+
+### Rollback
+
+Cada versão publicada recebe uma tag na `main` (`git tag -a v0.12 -m "..."`). Para voltar:
+
+```bash
+git checkout v0.11
+ansible-playbook -i ansible/inventario.ini ansible/playbook.yml -K
+```
+
+O playbook reinstala as dependências fixadas daquela versão e mantém o `.env`, os segredos, o banco e os backups. Para voltar à versão atual, `git checkout main` e o playbook de novo.
 
 ## API do histórico
 
