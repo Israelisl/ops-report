@@ -20,6 +20,7 @@ from werkzeug.exceptions import HTTPException
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
 from ops_report.web import db
+from ops_report.web.painel import criar_painel
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
 logger = logging.getLogger(__name__)
@@ -214,4 +215,12 @@ def create_app(config: ConfigAPI) -> Flask:
         override_defaults=False,
     )(v1)
     app.register_blueprint(v1)
+    if config.senha_painel is not None:
+        painel = criar_painel(config)
+        limiter.limit(
+            config.limite_401_painel,
+            deduct_when=lambda resposta: resposta.status_code == 401,
+            override_defaults=False,
+        )(painel)
+        app.register_blueprint(painel)
     return app

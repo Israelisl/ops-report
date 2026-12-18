@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titulo %}Painel{% endblock %} · ops-report</title>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<p class="marca">ops-report</p>
+<nav aria-label="Principal">
+<a href="{{ url_for('painel.lista') }}">Execuções</a>
+</nav>
+</header>
+<main id="conteudo">
+{% block conteudo %}{% endblock %}
+</main>
+<footer class="rodape">
+<p class="selo-sintetico">Dados sintéticos</p>
+</footer>
+</body>
+</html>
