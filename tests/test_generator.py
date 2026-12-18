@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import os
 import random
 import re
 import stat
@@ -10,6 +11,7 @@ from collections import Counter
 from dataclasses import fields
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -293,6 +295,38 @@ class TesteGravacaoSegura(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pasta de destino"):
             generator.gerar(self.pasta)
         self.assertEqual(self.pasta.read_bytes(), b"original")
+
+    def gerar_trocando(self, funcao: str, pasta: Path) -> Path:
+        """Troca pasta por um link para fora na primeira chamada de funcao."""
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        movida = self.raiz / "movida"
+        real = getattr(generator, funcao)
+        trocada = []
+
+        def trocar_e_gravar(*args, **kwargs):
+            if not trocada:
+                trocada.append(True)
+                os.rename(pasta, movida)
+                os.symlink(fora, pasta)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(generator, funcao, trocar_e_gravar):
+            generator.gerar(self.pasta, maliciosos=True)
+        self.assertEqual(trocada, [True])
+        self.assertEqual(list(fora.iterdir()), [])
+        return movida
+
+    def test_destino_trocado_por_link_depois_de_aberto_nao_desvia_a_gravacao(self):
+        movida = self.gerar_trocando("gravar_csv", self.pasta)
+        for saida in self.SAIDAS:
+            with self.subTest(saida=saida):
+                self.assertTrue((movida / saida).is_file())
+
+    def test_imagens_trocada_por_link_depois_de_aberta_nao_desvia_a_gravacao(self):
+        movida = self.gerar_trocando("_gravar_jpeg", self.pasta / "imagens")
+        self.assertTrue((movida / "comprovante_001.jpg").is_file())
+        self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
 
 
 if __name__ == "__main__":

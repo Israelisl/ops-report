@@ -1,6 +1,8 @@
 import argparse
+import contextlib
 import csv
 import io
+import os
 import random
 import struct
 import sys
@@ -14,7 +16,7 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
-from ops_report.arquivos import abrir_pasta, criar_pastas, gravacao_atomica
+from ops_report.arquivos import ArquivoRecusado, abrir_pasta, gravacao_atomica
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -213,11 +215,8 @@ def criar_png_gigante(lado: int = LADO_GIGANTE) -> bytes:
     )
 
 
-def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
-    with (
-        abrir_pasta(caminho.parent) as pasta,
-        gravacao_atomica(pasta, caminho.name) as binario,
-    ):
+def gravar_csv(pasta: int, nome: str, entregas: list[Entrega]) -> None:
+    with gravacao_atomica(pasta, nome) as binario:
         arquivo = io.TextIOWrapper(binario, encoding="utf-8", newline="")
         colunas = [campo.name for campo in fields(Entrega)]
         escritor = csv.DictWriter(arquivo, colunas, lineterminator="\n")
@@ -227,27 +226,24 @@ def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
         arquivo.detach()
 
 
-def _gravar_bytes(caminho: Path, conteudo: bytes) -> None:
-    with (
-        abrir_pasta(caminho.parent) as pasta,
-        gravacao_atomica(pasta, caminho.name) as arquivo,
-    ):
+def _gravar_bytes(pasta: int, nome: str, conteudo: bytes) -> None:
+    with gravacao_atomica(pasta, nome) as arquivo:
         arquivo.write(conteudo)
 
 
-def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
-    with (
-        abrir_pasta(caminho.parent) as pasta,
-        gravacao_atomica(pasta, caminho.name) as arquivo,
-    ):
+def _gravar_jpeg(pasta: int, nome: str, imagem: Image.Image) -> None:
+    with gravacao_atomica(pasta, nome) as arquivo:
         imagem.save(arquivo, "JPEG", quality=80)
 
 
-def _criar_pastas(pasta: Path, nome: str) -> None:
-    """Cria em 0750 a pasta e as ancestrais que faltam; recusa link no lugar."""
-    criar_pastas(pasta)
-    if pasta.is_symlink() or not pasta.is_dir():
-        raise ValueError(f"a pasta {nome} não pode ser link nem arquivo")
+def _abrir(
+    pilha: contextlib.ExitStack, pasta: Path, nome: str, dentro: int | None = None
+) -> int:
+    """Abre (criando em 0750) a pasta uma única vez; link ou arquivo é recusado."""
+    try:
+        return pilha.enter_context(abrir_pasta(pasta, criar=True, dentro=dentro))
+    except ArquivoRecusado:
+        raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
 
 
 def gerar(
@@ -256,23 +252,25 @@ def gerar(
     proporcao_erros: float = PROPORCAO_ERROS,
     maliciosos: bool = False,
 ) -> None:
+    """Grava os dados sintéticos em pasta, tudo pelo descritor das pastas abertas."""
     rng = random.Random(seed)  # nosec B311
     entregas = inserir_erros(rng, criar_entregas(rng, QTD_ENTREGAS), proporcao_erros)
     log = criar_log(rng, QTD_LINHAS_LOG)
     if maliciosos:
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
-    pasta_imagens = pasta / "imagens"
-    _criar_pastas(pasta, "de destino")
-    _criar_pastas(pasta_imagens, "de imagens")
-    gravar_csv(pasta / "entregas.csv", entregas)
-    _gravar_bytes(pasta / "operacoes.log", ("\n".join(log) + "\n").encode("utf-8"))
-    for numero in range(1, QTD_IMAGENS + 1):
-        _gravar_jpeg(pasta_imagens / _nome_foto(numero), criar_comprovante(rng, numero))
-    if maliciosos:
-        _gravar_bytes(pasta_imagens / FOTO_GIGANTE, criar_png_gigante())
-    else:
-        (pasta_imagens / FOTO_GIGANTE).unlink(missing_ok=True)
+    with contextlib.ExitStack() as pilha:
+        destino = _abrir(pilha, pasta, "de destino")
+        imagens = _abrir(pilha, Path("imagens"), "de imagens", dentro=destino)
+        gravar_csv(destino, "entregas.csv", entregas)
+        _gravar_bytes(destino, "operacoes.log", ("\n".join(log) + "\n").encode())
+        for numero in range(1, QTD_IMAGENS + 1):
+            _gravar_jpeg(imagens, _nome_foto(numero), criar_comprovante(rng, numero))
+        if maliciosos:
+            _gravar_bytes(imagens, FOTO_GIGANTE, criar_png_gigante())
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(FOTO_GIGANTE, dir_fd=imagens)
 
 
 def main(argv: list[str] | None = None) -> int:
