@@ -29,21 +29,18 @@
 <th scope="col">Início</th>
 <th scope="col">Status</th>
 <th scope="col" class="numero">Entregas</th>
-<th scope="col" class="numero">Válidas</th>
-<th scope="col" class="numero">Rejeitadas</th>
-<th scope="col" class="numero">Falhas técnicas</th>
+<th scope="col">Resultado</th>
 </tr>
 </thead>
 <tbody>
 {% for e in execucoes %}
-<tr>
-<th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a></th>
+{% set l = e.contagens|larguras %}
+<tr class="linha-{{ e.status|classe_status }}">
+<th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a><span class="abrir" aria-hidden="true">Abrir →</span></th>
 <td data-rotulo="Início"><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></td>
 <td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>
-<td class="numero" data-rotulo="Válidas">{{ e.contagens.validas }}</td>
-<td class="numero" data-rotulo="Rejeitadas">{{ e.contagens.rejeitadas }}</td>
-<td class="numero" data-rotulo="Falhas técnicas">{{ e.contagens.falhas_tecnicas }}</td>
+<td class="resultado" data-rotulo="Resultado"><span class="resultado-conteudo"><svg class="barra" width="{{ largura_barra }}" height="8" viewBox="0 0 {{ largura_barra }} 8" role="img" aria-label="{{ e.contagens|rotulo_barra }}"><rect class="barra-fundo" width="{{ largura_barra }}" height="8"/><rect class="barra-validas" x="0" width="{{ l.validas }}" height="8"/><rect class="barra-rejeitadas" x="{{ l.validas }}" width="{{ l.rejeitadas }}" height="8"/><rect class="barra-falhas" x="{{ l.validas + l.rejeitadas }}" width="{{ l.falhas }}" height="8"/></svg><span class="resultado-texto">{{ e.contagens|texto_resultado }}</span></span></td>
 </tr>
 {% endfor %}
 </tbody>

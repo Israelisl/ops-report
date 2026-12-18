@@ -31,6 +31,8 @@ from ops_report.web.painel import (
     larguras_barra,
     milhar,
     percentual,
+    rotulo_barra,
+    texto_resultado,
 )
 from ops_report.web.relatorio import MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
@@ -647,6 +649,102 @@ class TestResumoEFiltro(BasePainel):
             )
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 3, selects)
+
+
+class TestLinhaDaLista(BasePainel):
+    def setUp(self):
+        super().setUp()
+        self.gravar(relatorio())
+        self.html = self.get().get_data(as_text=True)
+        self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+
+    def test_run_id_e_o_unico_link_da_linha(self):
+        for linha in self.corpo.split("</tr>")[:-1]:
+            self.assertEqual(linha.count("<a "), 1, linha)
+        self.assertIn(
+            f'<a href="/painel/execucoes/{RUN}">{RUN}</a>'
+            '<span class="abrir" aria-hidden="true">Abrir →</span>',
+            self.corpo,
+        )
+
+    def test_linha_tem_classe_da_faixa_do_status_e_mantem_o_selo(self):
+        self.assertIn('<tr class="linha-alerta">', self.corpo)
+        self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
+
+    def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
+        self.assertIn(
+            '<svg class="barra" width="120" height="8" viewBox="0 0 120 8"'
+            ' role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
+            ' 0 falhas técnicas">',
+            self.corpo,
+        )
+        self.assertIn(
+            '<rect class="barra-validas" x="0" width="80" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<rect class="barra-rejeitadas" x="80" width="40" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<rect class="barra-falhas" x="120" width="0" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<span class="resultado-texto">2 válidas · 1 rejeitada</span>', self.corpo
+        )
+        self.assertIn('<th scope="col">Resultado</th>', self.html)
+
+    def test_css_link_grafite_linha_clicavel_e_foco_na_linha(self):
+        for trecho in (
+            ".tabela-execucoes th a {\n  color: var(--cor-texto);\n  text-decoration: none;",
+            ".tabela-execucoes th a::after {",
+            "position: absolute;\n  inset: 0;",
+            ".tabela-execucoes tbody tr {\n  position: relative;",
+            "background: var(--cor-linha-hover);",
+            ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
+            "box-shadow: inset 4px 0 0 var(--faixa);",
+            ".barra-validas {\n  fill: var(--barra-validas);",
+        ):
+            with self.subTest(trecho=trecho[:40]):
+                self.assertIn(trecho, self.css)
+
+    def test_acento_so_no_hover_e_no_foco(self):
+        regra = re.search(
+            r"([^{}]+)\{\s*color: var\(--cor-acento\);\s*\}",
+            self.css.split(".chip:hover")[0],
+        )
+        self.assertIsNotNone(regra)
+        seletores = regra.group(1)
+        self.assertIn("tr:hover th a", seletores)
+        self.assertIn("th a:focus-visible", seletores)
+
+
+class TestTextoDoResultado(unittest.TestCase):
+    def contagens(self, v, r, f):
+        return {"validas": v, "rejeitadas": r, "falhas_tecnicas": f}
+
+    def test_plural_singular_e_falhas_so_quando_ha(self):
+        self.assertEqual(
+            texto_resultado(self.contagens(196, 4, 0)), "196 válidas · 4 rejeitadas"
+        )
+        self.assertEqual(
+            texto_resultado(self.contagens(1, 1, 1)),
+            "1 válida · 1 rejeitada · 1 falha técnica",
+        )
+        self.assertEqual(
+            texto_resultado(self.contagens(0, 0, 2)),
+            "0 válidas · 0 rejeitadas · 2 falhas técnicas",
+        )
+
+    def test_rotulo_da_barra_traz_as_tres_partes(self):
+        self.assertEqual(
+            rotulo_barra(self.contagens(1200, 0, 0)),
+            "Proporção: 1.200 válidas, 0 rejeitadas, 0 falhas técnicas",
+        )
+
+    def test_contagem_fora_do_tipo_vira_zero(self):
+        self.assertEqual(
+            texto_resultado(self.contagens("<b>", -1, None)), "0 válidas · 0 rejeitadas"
+        )
 
 
 class TestFormatos(unittest.TestCase):

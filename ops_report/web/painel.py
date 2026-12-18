@@ -171,6 +171,39 @@ def milhar(numero: int) -> str:
     return f"{numero:,}".replace(",", ".")
 
 
+def _partes_resultado(contagens: dict) -> list[str]:
+    validas, rejeitadas, falhas = (
+        db.inteiro_lido(contagens.get(nome))
+        for nome in ("validas", "rejeitadas", "falhas_tecnicas")
+    )
+    return [
+        f"{milhar(validas)} {'válida' if validas == 1 else 'válidas'}",
+        f"{milhar(rejeitadas)} {'rejeitada' if rejeitadas == 1 else 'rejeitadas'}",
+        f"{milhar(falhas)} {'falha técnica' if falhas == 1 else 'falhas técnicas'}",
+    ]
+
+
+def texto_resultado(contagens: dict) -> str:
+    """Texto ao lado da barra: válidas e rejeitadas, e as falhas quando há."""
+    partes = _partes_resultado(contagens)
+    if not db.inteiro_lido(contagens.get("falhas_tecnicas")):
+        partes = partes[:2]
+    return " \u00b7 ".join(partes)
+
+
+def rotulo_barra(contagens: dict) -> str:
+    """aria-label do SVG: as três partes, mesmo as que valem zero."""
+    return "Proporção: " + ", ".join(_partes_resultado(contagens))
+
+
+def larguras_da_execucao(contagens: dict) -> dict:
+    return larguras_barra(
+        contagens.get("validas"),
+        contagens.get("rejeitadas"),
+        contagens.get("falhas_tecnicas"),
+    )
+
+
 def status_do_filtro() -> str | None:
     """?status= só vale se for um dos status conhecidos; o resto mostra todas."""
     valor = request.args.get("status")
@@ -250,6 +283,9 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     painel.add_app_template_filter(visivel, "visivel")
     painel.add_app_template_filter(data_por_extenso, "extenso")
     painel.add_app_template_filter(milhar, "milhar")
+    painel.add_app_template_filter(texto_resultado, "texto_resultado")
+    painel.add_app_template_filter(rotulo_barra, "rotulo_barra")
+    painel.add_app_template_filter(larguras_da_execucao, "larguras")
 
     @painel.before_request
     def _exigir_senha():
@@ -278,6 +314,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         ]
         return render_template(
             "lista.html",
+            largura_barra=LARGURA_BARRA,
             execucoes=execucoes[:POR_PAGINA],
             pagina=pagina,
             proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,

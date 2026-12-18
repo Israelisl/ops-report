@@ -8,6 +8,7 @@
   /* Primitivos: claro */
   --areia-50: #FCFBF8;
   --areia-100: #F7F5EF;
+  --areia-200: #EEEBE2;
   --areia-300: #D9D8CD;
   --oliva-600: #62645A;
   --oliva-900: #24251F;
@@ -24,6 +25,7 @@
   /* Primitivos: escuro */
   --noite-900: #1B1C17;
   --noite-800: #23251E;
+  --noite-700: #2D2F27;
   --noite-600: #3A3C31;
   --cinza-400: #A2A495;
   --cinza-100: #E9E8DE;
@@ -43,6 +45,7 @@
   --cor-texto: light-dark(var(--oliva-900), var(--cinza-100));
   --cor-texto-secundario: light-dark(var(--oliva-600), var(--cinza-400));
   --cor-borda: light-dark(var(--areia-300), var(--noite-600));
+  --cor-linha-hover: light-dark(var(--areia-200), var(--noite-700));
   --cor-acento: light-dark(var(--petroleo-700), var(--petroleo-300));
   --cor-foco: light-dark(var(--petroleo-700), var(--petroleo-300));
   --cor-sucesso-texto: light-dark(var(--verde-800), var(--verde-300));
@@ -58,6 +61,14 @@
   --tabela-borda: var(--cor-borda);
   --tabela-cabecalho: var(--cor-texto-secundario);
   --chip-borda: var(--cor-texto-secundario);
+  --faixa-sucesso: var(--cor-sucesso-texto);
+  --faixa-neutro: var(--cor-neutro-texto);
+  --faixa-alerta: var(--cor-alerta-texto);
+  --faixa-erro: var(--cor-erro-texto);
+  --barra-fundo: var(--cor-borda);
+  --barra-validas: var(--cor-sucesso-texto);
+  --barra-rejeitadas: var(--cor-alerta-texto);
+  --barra-falhas: var(--cor-erro-texto);
   --selo-sucesso-texto: var(--cor-sucesso-texto);
   --selo-sucesso-fundo: var(--cor-sucesso-fundo);
   --selo-neutro-texto: var(--cor-neutro-texto);
@@ -220,6 +231,120 @@ h2 {
 
 .tabela td.mono {
   overflow-wrap: anywhere;
+}
+
+/* Lista: a linha inteira abre o detalhe, mas o único link continua sendo o
+   run_id (teclado e leitor de tela); o ::after dele cobre a linha. */
+.tabela-execucoes tbody tr {
+  position: relative;
+}
+
+.tabela-execucoes th a {
+  color: var(--cor-texto);
+  text-decoration: none;
+}
+
+.tabela-execucoes th a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.tabela-execucoes tbody tr:hover th a,
+.tabela-execucoes th a:focus-visible {
+  color: var(--cor-acento);
+}
+
+/* O foco contorna a linha inteira, pela área do ::after. */
+.tabela-execucoes th a:focus-visible {
+  outline: none;
+}
+
+.tabela-execucoes th a:focus-visible::after {
+  outline: 3px solid var(--cor-foco);
+  outline-offset: -3px;
+}
+
+.tabela-execucoes tbody tr:hover,
+.tabela-execucoes tbody tr:focus-within {
+  background: var(--cor-linha-hover);
+}
+
+.abrir {
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  transform: translateY(-50%);
+  color: var(--cor-acento);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 500;
+  opacity: 0;
+}
+
+.tabela-execucoes tbody tr:hover .abrir,
+.tabela-execucoes tbody tr:focus-within .abrir {
+  opacity: 1;
+}
+
+/* Faixa lateral na cor do status; o selo com ícone e texto continua. */
+.linha-sucesso {
+  --faixa: var(--faixa-sucesso);
+}
+
+.linha-neutro {
+  --faixa: var(--faixa-neutro);
+}
+
+.linha-alerta {
+  --faixa: var(--faixa-alerta);
+}
+
+.linha-erro {
+  --faixa: var(--faixa-erro);
+}
+
+.tabela-execucoes th[scope="row"] {
+  padding-left: 1rem;
+  box-shadow: inset 4px 0 0 var(--faixa);
+}
+
+.tabela-execucoes td.resultado {
+  padding-right: 5.5rem;
+}
+
+/* Barra de proporção: SVG com larguras inteiras vindas do servidor. */
+.resultado-conteudo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.barra {
+  display: block;
+  flex: none;
+}
+
+.barra-fundo {
+  fill: var(--barra-fundo);
+}
+
+.barra-validas {
+  fill: var(--barra-validas);
+}
+
+.barra-rejeitadas {
+  fill: var(--barra-rejeitadas);
+}
+
+.barra-falhas {
+  fill: var(--barra-falhas);
+}
+
+.resultado-texto {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .resumo {
@@ -491,8 +616,25 @@ h2 {
 
   .tabela-execucoes tr {
     margin-bottom: 1rem;
+    padding: 0 0 2.5rem 4px;
     border: 1px solid var(--tabela-borda);
     background: var(--cor-superficie);
+    box-shadow: inset 4px 0 0 var(--faixa);
+  }
+
+  .tabela-execucoes th[scope="row"] {
+    box-shadow: none;
+  }
+
+  .tabela-execucoes td.resultado {
+    padding-right: 0.75rem;
+  }
+
+  .abrir {
+    top: auto;
+    bottom: 0.625rem;
+    transform: none;
+    opacity: 1;
   }
 
   .tabela-execucoes th[scope="row"],
