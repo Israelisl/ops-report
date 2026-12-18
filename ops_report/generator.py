@@ -1,5 +1,6 @@
 import argparse
 import csv
+import io
 import random
 import struct
 import zlib
@@ -12,6 +13,7 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
+from ops_report.arquivos import gravacao_atomica
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -23,6 +25,7 @@ QTD_LINHAS_LOG = 300
 QTD_IMAGENS = 20
 PROPORCAO_ERROS = 0.1
 
+MODO_PASTA = 0o750
 LADO_GIGANTE = 20_000
 FOTO_GIGANTE = "comprovante_gigante.png"
 
@@ -211,11 +214,33 @@ def criar_png_gigante(lado: int = LADO_GIGANTE) -> bytes:
 
 
 def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
-    with caminho.open("w", encoding="utf-8", newline="") as arquivo:
+    with gravacao_atomica(caminho) as binario:
+        arquivo = io.TextIOWrapper(binario, encoding="utf-8", newline="")
         colunas = [campo.name for campo in fields(Entrega)]
         escritor = csv.DictWriter(arquivo, colunas, lineterminator="\n")
         escritor.writeheader()
         escritor.writerows(asdict(entrega) for entrega in entregas)
+        arquivo.flush()
+        arquivo.detach()
+
+
+def _gravar_bytes(caminho: Path, conteudo: bytes) -> None:
+    with gravacao_atomica(caminho) as arquivo:
+        arquivo.write(conteudo)
+
+
+def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
+    with gravacao_atomica(caminho) as arquivo:
+        imagem.save(arquivo, "JPEG", quality=80)
+
+
+def _criar_pastas(pasta: Path) -> None:
+    """Cria em 0750 a pasta e as ancestrais que faltam; recusa link no lugar."""
+    for parte in reversed([pasta, *pasta.parents]):
+        if not parte.exists():
+            parte.mkdir(mode=MODO_PASTA, exist_ok=True)
+    if pasta.is_symlink() or not pasta.is_dir():
+        raise ValueError("a pasta de imagens não pode ser link nem arquivo")
 
 
 def gerar(
@@ -231,14 +256,13 @@ def gerar(
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
     pasta_imagens = pasta / "imagens"
-    pasta_imagens.mkdir(parents=True, exist_ok=True)
+    _criar_pastas(pasta_imagens)
     gravar_csv(pasta / "entregas.csv", entregas)
-    (pasta / "operacoes.log").write_text("\n".join(log) + "\n", encoding="utf-8")
+    _gravar_bytes(pasta / "operacoes.log", ("\n".join(log) + "\n").encode("utf-8"))
     for numero in range(1, QTD_IMAGENS + 1):
-        imagem = criar_comprovante(rng, numero)
-        imagem.save(pasta_imagens / _nome_foto(numero), "JPEG", quality=80)
+        _gravar_jpeg(pasta_imagens / _nome_foto(numero), criar_comprovante(rng, numero))
     if maliciosos:
-        (pasta_imagens / FOTO_GIGANTE).write_bytes(criar_png_gigante())
+        _gravar_bytes(pasta_imagens / FOTO_GIGANTE, criar_png_gigante())
     else:
         (pasta_imagens / FOTO_GIGANTE).unlink(missing_ok=True)
 

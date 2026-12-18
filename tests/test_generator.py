@@ -2,6 +2,7 @@ import csv
 import hashlib
 import random
 import re
+import stat
 import tempfile
 import unittest
 import warnings
@@ -14,6 +15,7 @@ from PIL import Image
 
 from ops_report import generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
+from tests.apoio import umask
 
 PLACA = re.compile(r"[A-Z]{3}[0-9][A-Z0-9][0-9]{2}")
 LINHA_LOG = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (INFO|WARNING|ERROR) .+")
@@ -221,6 +223,60 @@ class TesteMaliciosos(unittest.TestCase):
             with Image.open(caminho) as imagem:
                 imagem.load()
                 self.assertEqual((imagem.format, imagem.size), ("PNG", (64, 64)))
+
+
+class TesteGravacaoSegura(unittest.TestCase):
+    """Toda saída do gerador sai em 0600, pastas em 0750 e sem seguir link."""
+
+    SAIDAS = (
+        "entregas.csv",
+        "operacoes.log",
+        "imagens/comprovante_001.jpg",
+        f"imagens/{generator.FOTO_GIGANTE}",
+    )
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.pasta = self.raiz / "data" / "input"
+
+    def modo(self, caminho: Path) -> int:
+        return stat.S_IMODE(caminho.lstat().st_mode)
+
+    def test_com_umask_zero_arquivos_saem_0600_e_pastas_0750(self):
+        with umask(0):
+            generator.gerar(self.pasta, maliciosos=True)
+        for pasta in (self.raiz / "data", self.pasta, self.pasta / "imagens"):
+            with self.subTest(pasta=str(pasta.relative_to(self.raiz))):
+                self.assertEqual(self.modo(pasta), 0o750)
+        arquivos = [p for p in self.pasta.rglob("*") if p.is_file()]
+        self.assertEqual(len(arquivos), 3 + generator.QTD_IMAGENS)
+        for arquivo in arquivos:
+            with self.subTest(arquivo=arquivo.name):
+                self.assertEqual(self.modo(arquivo), 0o600)
+
+    def test_link_com_nome_de_saida_nao_escreve_no_alvo(self):
+        alvo = self.raiz / "alvo.txt"
+        (self.pasta / "imagens").mkdir(parents=True)
+        for nome in self.SAIDAS:
+            with self.subTest(saida=nome):
+                alvo.write_bytes(b"original")
+                link = self.pasta / nome
+                link.unlink(missing_ok=True)
+                link.symlink_to(alvo)
+                generator.gerar(self.pasta, maliciosos=True)
+                self.assertEqual(alvo.read_bytes(), b"original")
+                self.assertFalse(link.is_symlink())
+
+    def test_pasta_de_imagens_que_e_link_e_recusada(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        self.pasta.mkdir(parents=True)
+        (self.pasta / "imagens").symlink_to(fora)
+        with self.assertRaisesRegex(ValueError, "imagens"):
+            generator.gerar(self.pasta)
+        self.assertEqual(list(fora.iterdir()), [])
 
 
 if __name__ == "__main__":
