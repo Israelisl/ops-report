@@ -753,5 +753,78 @@ class TesteAbrirParaAnexar(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "")
 
 
+class TestePrepararArquivoPrivado(unittest.TestCase):
+    """Arquivo que outro programa abre pelo caminho (o banco SQLite)."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.banco = self.raiz / "ops.db"
+        self.fora = self.raiz / "fora.txt"
+        self.fora.write_text("original")
+
+    def preparar(self, nome: str = "ops.db") -> None:
+        with arquivos.abrir_pasta(self.raiz) as pasta:
+            arquivos.preparar_arquivo_privado(pasta, nome)
+
+    def test_cria_vazio_em_0600_mesmo_com_umask_zero(self):
+        with umask(0):
+            self.preparar()
+        self.assertEqual(self.banco.read_bytes(), b"")
+        self.assertEqual(modo(self.banco), 0o600)
+
+    def test_existente_mantem_o_conteudo_e_volta_a_0600(self):
+        self.banco.write_bytes(b"dados")
+        self.banco.chmod(0o644)
+        self.preparar()
+        self.assertEqual(self.banco.read_bytes(), b"dados")
+        self.assertEqual(modo(self.banco), 0o600)
+
+    def test_link_no_nome_e_recusado_sem_tocar_no_alvo(self):
+        self.banco.symlink_to(self.fora)
+        self.fora.chmod(0o644)
+        with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+            self.preparar()
+        self.assertEqual(erro.exception.motivo, arquivos.NAO_COMUM)
+        self.assertEqual(self.fora.read_text(), "original")
+        self.assertEqual(modo(self.fora), 0o644)
+
+    def test_fifo_e_pasta_sao_recusadas_sem_bloquear(self):
+        os.mkfifo(self.raiz / "fifo.db")
+        (self.raiz / "pasta.db").mkdir()
+        for nome in ("fifo.db", "pasta.db"):
+            with (
+                self.subTest(nome=nome),
+                limite_de_tempo(2),
+                self.assertRaises(arquivos.ArquivoRecusado) as erro,
+            ):
+                self.preparar(nome)
+            self.assertEqual(erro.exception.motivo, arquivos.NAO_COMUM)
+
+    def test_arquivo_de_outro_dono_e_recusado_sem_mudar_o_modo(self):
+        self.banco.write_bytes(b"")
+        self.banco.chmod(0o644)
+        fstat = os.fstat
+
+        def de_outro(descritor):
+            campos = list(fstat(descritor))
+            campos[4] = os.geteuid() + 1
+            return os.stat_result(campos)
+
+        with (
+            mock.patch.object(arquivos.os, "fstat", side_effect=de_outro),
+            self.assertRaises(arquivos.ArquivoRecusado) as erro,
+        ):
+            self.preparar()
+        self.assertEqual(erro.exception.motivo, arquivos.OUTRO_DONO)
+        self.assertEqual(modo(self.banco), 0o644)
+
+    def test_nome_com_barra_ou_ponto_ponto_e_recusado(self):
+        for nome in ("../ops.db", "sub/ops.db", "..", ""):
+            with self.subTest(nome=nome), self.assertRaises(ValueError):
+                self.preparar(nome)
+
+
 if __name__ == "__main__":
     unittest.main()
