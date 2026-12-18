@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ops_report import health
+from ops_report import api_client, health
 from ops_report.arquivos import (
     MODO_DATA,
     ArquivoRecusado,
@@ -22,9 +22,11 @@ from ops_report.arquivos import (
 )
 from ops_report.config import (
     CAMINHO_ENV,
+    ConfigClienteAPI,
     ConfigInvalida,
     ConfigSMTP,
     LimitesHealth,
+    carregar_cliente_api,
     carregar_health,
     carregar_smtp,
 )
@@ -38,6 +40,7 @@ from ops_report.models import (
     STATUS_FALHA,
     STATUS_REJEICOES,
     Contagens,
+    Rejeicao,
     ResumoExecucao,
     novo_run_id,
     status_da_execucao,
@@ -65,6 +68,7 @@ AVISO_LOG = "análise do log: falha técnica"
 AVISO_IMAGENS = "imagens: pasta de saída recusada"
 AVISO_PDF = "relatório PDF não gerado"
 AVISO_EMAIL = "e-mail não enviado"
+AVISO_API = "API: relatório não registrado"
 
 
 class _ArquivoDeLog(logging.handlers.RotatingFileHandler):
@@ -151,23 +155,39 @@ class _Execucao:
     contagens: Contagens = dataclasses.field(default_factory=Contagens)
     avisos: list[str] = dataclasses.field(default_factory=list)
     health: dict | None = None
+    rejeicoes: list[Rejeicao] = dataclasses.field(default_factory=list)
+    api: ConfigClienteAPI | None = None
 
     def avisar(self, aviso: str) -> None:
         logger.warning("%s", aviso)
         self.avisos.append(aviso)
 
-    def concluir(self, falhou: bool = False) -> str:
-        """Grava o resumo e devolve o status; resumo não gravado é falha."""
-        status = status_da_execucao(falhou, self.contagens.ocorrencias, self.avisos)
-        resumo = ResumoExecucao(
+    def _resumo(self, falhou: bool, fim: datetime) -> ResumoExecucao:
+        return ResumoExecucao(
             run_id=self.run_id,
             inicio=self.inicio,
-            fim=datetime.now(UTC),
+            fim=fim,
             contagens=self.contagens,
-            status=status,
+            status=status_da_execucao(falhou, self.contagens.ocorrencias, self.avisos),
             avisos=tuple(self.avisos),
             health=self.health,
         )
+
+    def concluir(self, falhou: bool = False) -> str:
+        """Registra na API, grava o resumo e devolve o status.
+
+        A API recebe o resumo de antes do envio; se ela não registrar, o aviso
+        entra só no resumo gravado aqui, que guarda o lote mesmo sem a API.
+        Resumo não gravado é falha.
+        """
+        fim = datetime.now(UTC)
+        resumo = self._resumo(falhou, fim)
+        if self.api is not None:
+            relatorio = api_client.montar_relatorio(resumo, self.rejeicoes)
+            if not api_client.enviar_relatorio(self.api, relatorio):
+                self.avisar(AVISO_API)
+                resumo = self._resumo(falhou, fim)
+        status = resumo.status
         try:
             gravar_resumo(resumo, self.pasta)
         except (OSError, ArquivoRecusado, ValueError) as erro:
@@ -202,10 +222,12 @@ def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
     try:
         config = carregar_smtp(env)
         limites = carregar_health(env)
+        api = carregar_cliente_api(env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
         logger.error("configuração inválida")
         return execucao.concluir(falhou=True)
+    execucao.api = api
     _medir_saude(execucao, limites, config, dados)
     try:
         validacao = validar_csv(entrada / "entregas.csv")
@@ -213,6 +235,7 @@ def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
         print(f"CSV não processado: {erro}", file=sys.stderr)
         logger.error("CSV de entrada não processado")
         return execucao.concluir(falhou=True)
+    execucao.rejeicoes = validacao.rejeicoes
     resumo_log = analisar_log(entrada / "operacoes.log")
     if resumo_log["falha"]:
         execucao.avisar(AVISO_LOG)

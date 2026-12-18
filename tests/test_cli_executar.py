@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from ops_report import arquivos as cli_arquivos
-from ops_report import cli, generator, health, mailer, models
+from ops_report import api_client, cli, generator, health, mailer, models
+from ops_report.web.relatorio import validar_relatorio
 
 SENHA = "senha-de-teste-que-nao-pode-vazar"
 ENV_LOCAL = (
@@ -30,6 +31,7 @@ ENV_COM_SENHA = (
     f"SMTP_SENHA={SENHA}\n"
 )
 SAUDE_OK = health.Saude("ok", 10.0, 20.0, 60.0, ())
+TOKEN_API = "Q7v_x2LmN9-pR4sT8wY1zA6bC3dE5fG0hJkUoIqW"
 
 
 class BaseExecutar(unittest.TestCase):
@@ -52,6 +54,7 @@ class BaseExecutar(unittest.TestCase):
         self.escrever_env(ENV_LOCAL)
         self.enviar = self.patch(cli, "enviar_relatorio", return_value=True)
         self.verificar = self.patch(cli.health, "verificar", return_value=SAUDE_OK)
+        self.registrar = self.patch(api_client, "enviar_relatorio", return_value=True)
 
     def patch(self, alvo, nome, **opcoes):
         remendo = mock.patch.object(alvo, nome, **opcoes)
@@ -242,6 +245,66 @@ class TesteAvisos(BaseExecutar):
         codigo, _ = self.executar()
         self.assertEqual(codigo, 0)
         self.assertEqual(self.resumo()["avisos"], [cli.AVISO_IMAGENS])
+
+
+class TesteEnvioParaApi(BaseExecutar):
+    def relatorio_enviado(self) -> dict:
+        self.registrar.assert_called_once()
+        config, relatorio = self.registrar.call_args.args
+        self.assertEqual(config.token, TOKEN_API)
+        return relatorio
+
+    def test_sem_api_token_nao_envia_nem_avisa(self):
+        self.usar_dados("limpos")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.registrar.assert_not_called()
+        self.assertEqual(self.resumo()["avisos"], [])
+
+    def test_envia_resumo_e_rejeicoes_que_a_api_aceita(self):
+        self.escrever_env(ENV_LOCAL + f"API_TOKEN={TOKEN_API}\n")
+        self.usar_dados("com_erros")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 2)
+        relatorio = self.relatorio_enviado()
+        resumo = self.resumo()
+        self.assertEqual(relatorio["run_id"], resumo["run_id"])
+        self.assertEqual(relatorio["contagens"], resumo["contagens"])
+        self.assertEqual(relatorio["status"], models.STATUS_REJEICOES)
+        self.assertGreater(len(relatorio["rejeicoes"]), 0)
+        self.assertLessEqual(len(relatorio["rejeicoes"]), api_client.MAX_REJEICOES)
+        validar_relatorio(json.loads(api_client.codificar(relatorio)))
+
+    def test_api_que_recusa_ou_esta_fora_vira_aviso_sem_mudar_o_codigo(self):
+        self.escrever_env(ENV_LOCAL + f"API_TOKEN={TOKEN_API}\n")
+        self.usar_dados("limpos")
+        self.registrar.return_value = False
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        resumo = self.resumo()
+        self.assertEqual(resumo["avisos"], [cli.AVISO_API])
+        self.assertEqual(resumo["status"], models.STATUS_AVISOS)
+
+    def test_falha_de_csv_tambem_e_registrada(self):
+        self.escrever_env(ENV_LOCAL + f"API_TOKEN={TOKEN_API}\n")
+        self.dados.mkdir(mode=0o700)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+        relatorio = self.relatorio_enviado()
+        self.assertEqual(relatorio["status"], models.STATUS_FALHA)
+        self.assertEqual(relatorio["rejeicoes"], [])
+
+    def test_api_url_invalida_sai_com_1_sem_medir_nem_enviar(self):
+        self.escrever_env(
+            ENV_LOCAL + f"API_TOKEN={TOKEN_API}\nAPI_URL=http://api.exemplo.test\n"
+        )
+        self.usar_dados("limpos")
+        codigo, saida = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("API_URL inválida", saida)
+        self.assertNotIn(TOKEN_API, saida)
+        self.verificar.assert_not_called()
+        self.registrar.assert_not_called()
 
 
 class TesteSaida(BaseExecutar):
