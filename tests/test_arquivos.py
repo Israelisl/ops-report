@@ -290,6 +290,26 @@ class TesteTrocarPasta(unittest.TestCase):
         self.assertEqual((self.raiz / "destino" / "n.txt").read_bytes(), b"nova")
         self.assertFalse((self.raiz / "antiga").exists())
 
+    def test_se_a_nova_nao_entra_a_atual_volta_para_o_lugar(self):
+        (self.raiz / "destino").mkdir()
+        (self.raiz / "destino" / "v.txt").write_bytes(b"velha")
+        real = os.rename
+        chamadas = []
+
+        def falhar_na_segunda(*args, **kwargs):
+            chamadas.append(args)
+            if len(chamadas) == 2:
+                raise OSError(28, "No space left on device")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(arquivos.os, "rename", falhar_na_segunda):
+            with self.assertRaises(OSError):
+                self.trocar()
+        self.assertEqual(len(chamadas), 3)
+        self.assertEqual((self.raiz / "destino" / "v.txt").read_bytes(), b"velha")
+        self.assertFalse((self.raiz / "antiga").exists())
+        self.assertTrue((self.nova / "n.txt").exists())
+
     def test_nova_que_e_link_e_recusada_sem_mexer_em_nada(self):
         fora = self.raiz / "fora"
         fora.mkdir(mode=0o700)

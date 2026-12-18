@@ -163,7 +163,8 @@ def trocar_pasta(
     A nova, montada fechada (0700), recebe modo pelo próprio descritor e só
     então entra; link no lugar dela é recusado sem mexer em nada. O destino
     atual, se existe, sai antes para antiga, que quem chama apaga depois.
-    Entre as duas trocas destino não existe. Devolve se havia destino.
+    Entre as duas trocas destino não existe; se a nova não entra, a atual
+    volta para o lugar. Devolve se havia destino.
     """
     for nome in (nova, destino, antiga):
         _conferir_nome(nome)
@@ -177,7 +178,13 @@ def trocar_pasta(
         havia = True
     except FileNotFoundError:
         havia = False
-    os.rename(nova, destino, src_dir_fd=pasta, dst_dir_fd=pasta)
+    try:
+        os.rename(nova, destino, src_dir_fd=pasta, dst_dir_fd=pasta)
+    except BaseException:
+        if havia:
+            with contextlib.suppress(OSError):
+                os.rename(antiga, destino, src_dir_fd=pasta, dst_dir_fd=pasta)
+        raise
     return havia
 
 
