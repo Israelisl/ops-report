@@ -166,6 +166,15 @@ def create_app(config: ConfigAPI) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=MAX_CORPO, DEBUG=False)
 
+    # Só o Host local com a porta da API: um site que aponte o próprio domínio
+    # para 127.0.0.1 (DNS rebinding) chega aqui com o Host dele e recebe 400.
+    hosts = {f"127.0.0.1:{config.porta}", f"localhost:{config.porta}"}
+
+    @app.before_request
+    def _conferir_host():
+        if request.host.lower() not in hosts:
+            abort(400)
+
     @app.after_request
     def _cabecalhos(resposta: Response) -> Response:
         resposta.headers.update(CABECALHOS)

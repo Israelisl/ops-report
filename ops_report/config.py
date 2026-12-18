@@ -28,6 +28,7 @@ TOKEN_API = re.compile(r"[A-Za-z0-9_-]{32,256}")
 BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
+PORTA_API_PADRAO = 5000
 
 
 class ConfigInvalida(Exception):
@@ -63,6 +64,7 @@ class ConfigAPI:
     banco: Path = BANCO_PADRAO
     limite_geral: str = LIMITE_GERAL_PADRAO
     limite_401: str = LIMITE_401_PADRAO
+    porta: int = PORTA_API_PADRAO
 
     def __post_init__(self) -> None:
         if not isinstance(self.token, str) or not TOKEN_API.fullmatch(self.token):

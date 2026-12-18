@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from flask import abort
+from flask.testing import FlaskClient
 
 from ops_report.config import ConfigAPI
 from ops_report.web.app import MENSAGENS, create_app
@@ -21,6 +22,14 @@ CABECALHOS = {
 }
 
 
+class ClienteLocal(FlaskClient):
+    """Pedidos com Host localhost:5000, como chegam do servidor real."""
+
+    def open(self, *args, **kwargs):
+        kwargs.setdefault("base_url", "http://localhost:5000")
+        return super().open(*args, **kwargs)
+
+
 class BaseApp(unittest.TestCase):
     limites = {}
 
@@ -29,6 +38,7 @@ class BaseApp(unittest.TestCase):
         self.banco = pasta / "data" / "ops.db"
         self.config = ConfigAPI(token=TOKEN, banco=self.banco, **self.limites)
         self.app = create_app(self.config)
+        self.app.test_client_class = ClienteLocal
         self.cliente = self.app.test_client()
 
     def assertErroGenerico(self, resposta, codigo: int) -> None:
@@ -52,6 +62,48 @@ class TestPartida(unittest.TestCase):
         self.assertFalse(app.debug)
         self.assertNotIn("static", app.view_functions)
         self.assertEqual(app.config["MAX_CONTENT_LENGTH"], 1024 * 1024)
+
+
+class TestHost(BaseApp):
+    def test_host_local_com_a_porta_configurada_e_aceito(self):
+        for host in ("localhost:5000", "127.0.0.1:5000", "LOCALHOST:5000"):
+            with self.subTest(host=host):
+                resposta = self.cliente.get("/health", base_url=f"http://{host}")
+                self.assertEqual(resposta.status_code, 200)
+
+    def test_host_de_outro_dominio_da_400_generico_com_cabecalhos(self):
+        for host in (
+            "mal.test:5000",
+            "127.0.0.1.mal.test:5000",
+            "localhost.mal.test",
+            "localhost",
+            "localhost:5001",
+        ):
+            with self.subTest(host=host):
+                resposta = self.cliente.get("/health", base_url=f"http://{host}")
+                self.assertErroGenerico(resposta, 400)
+                for nome, valor in CABECALHOS.items():
+                    self.assertEqual(resposta.headers.get(nome), valor)
+
+    def test_host_ipv6_da_400(self):
+        for host in ("[::1]:5000", "[::ffff:127.0.0.1]:5000"):
+            with self.subTest(host=host):
+                resposta = self.cliente.get("/health", base_url=f"http://{host}")
+                self.assertErroGenerico(resposta, 400)
+
+    def test_host_e_conferido_antes_do_token(self):
+        resposta = self.cliente.get("/v1/reports", base_url="http://mal.test:5000")
+        self.assertErroGenerico(resposta, 400)
+
+    def test_porta_configurada_muda_o_host_aceito(self):
+        config = ConfigAPI(token=TOKEN, banco=self.banco, porta=8080)
+        cliente = create_app(config).test_client()
+        self.assertEqual(
+            cliente.get("/health", base_url="http://127.0.0.1:8080").status_code, 200
+        )
+        self.assertEqual(
+            cliente.get("/health", base_url="http://127.0.0.1:5000").status_code, 400
+        )
 
 
 class TestHealth(BaseApp):

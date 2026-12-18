@@ -38,7 +38,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(self.main_com(config), 0)
         self.run.assert_called_once_with(
             host="127.0.0.1",
-            port=principal.PORTA,
+            port=config.porta,
             debug=False,
             load_dotenv=False,
             request_handler=principal.Requisicoes,

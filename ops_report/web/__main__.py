@@ -13,8 +13,6 @@ from ops_report.web.db import BancoInvalido
 
 logger = logging.getLogger("ops_report.web.servidor")
 
-PORTA = 5000
-
 
 class Requisicoes(WSGIRequestHandler):
     """Servidor sem versão no cabeçalho Server e log sem query string.
@@ -56,7 +54,7 @@ def main(env: Path = CAMINHO_ENV) -> int:
         return 1
     app.run(
         host="127.0.0.1",
-        port=PORTA,
+        port=config.porta,
         debug=False,
         load_dotenv=False,
         request_handler=Requisicoes,
