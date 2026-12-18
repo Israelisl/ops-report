@@ -26,7 +26,7 @@ from ops_report.models import (
     texto_visivel,
 )
 from ops_report.web import db
-from ops_report.web.relatorio import MAX_REJEICOES
+from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +204,20 @@ def larguras_da_execucao(contagens: dict) -> dict:
     )
 
 
+def campo_filtravel(campo: object) -> bool:
+    """Campo vira link e filtro só se couber no limite que a API aceita."""
+    return isinstance(campo, str) and 0 < len(campo) <= MAX_CAMPO
+
+
+def campo_do_filtro(grupos: list[dict]) -> str | None:
+    """?campo= só vale se for campo filtrável da própria execução."""
+    valor = request.args.get("campo")
+    if not campo_filtravel(valor):
+        return None
+    campos = {g["campo"] for g in grupos if campo_filtravel(g["campo"])}
+    return valor if valor in campos else None
+
+
 def status_do_filtro() -> str | None:
     """?status= só vale se for um dos status conhecidos; o resto mostra todas."""
     valor = request.args.get("status")
@@ -342,11 +356,14 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         if not RUN_ID.fullmatch(run_id):
             abort(404)
         pagina = numero_da_pagina()
+        agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
+        campo = campo_do_filtro(agrupado["grupos"])
         execucao = db.buscar_execucao(
             conexao(),
             run_id,
             REJEICOES_POR_PAGINA,
             (pagina - 1) * REJEICOES_POR_PAGINA,
+            campo,
         )
         if execucao is None:
             abort(404)
@@ -357,8 +374,15 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             pagina=pagina,
             proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
-            limitada=total >= MAX_REJEICOES,
+            limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,
+            campo=campo,
+            grupos=[
+                dict(g, filtravel=campo_filtravel(g["campo"]))
+                for g in agrupado["grupos"]
+            ],
+            total_rejeicoes=agrupado["total_rejeicoes"],
+            outros=agrupado["total_grupos"] - len(agrupado["grupos"]),
         )
 
     return painel

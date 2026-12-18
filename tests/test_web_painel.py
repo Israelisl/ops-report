@@ -25,6 +25,7 @@ from ops_report.web.painel import (
     COMANDO_EXECUTAR,
     MAX_EXIBIDO,
     POR_PAGINA,
+    REJEICOES_POR_PAGINA,
     LARGURA_BARRA,
     USUARIO,
     data_por_extenso,
@@ -34,7 +35,7 @@ from ops_report.web.painel import (
     rotulo_barra,
     texto_resultado,
 )
-from ops_report.web.relatorio import MAX_REJEICOES
+from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
@@ -298,10 +299,14 @@ class TestDetalhe(BasePainel):
 
     def test_rejeicoes_paginadas(self):
         self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(150)]))
+
+        def linhas(html):
+            return html.split("<tbody>", 1)[1].count("placa inválida")
+
         primeira = self.html()
-        self.assertEqual(primeira.count("placa inválida"), 100)
+        self.assertEqual(linhas(primeira), 100)
         self.assertIn(f"{DETALHE}?pagina=2", primeira)
-        self.assertEqual(self.html(f"{DETALHE}?pagina=2").count("placa inválida"), 50)
+        self.assertEqual(linhas(self.html(f"{DETALHE}?pagina=2")), 50)
         self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
 
     def test_xss_gravado_direto_sai_escapado(self):
@@ -352,6 +357,132 @@ class TestDetalhe(BasePainel):
 
         with mock.patch.object(db, "conectar", conectar_rastreado):
             self.html()
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 2, selects)
+
+
+class TestGruposNoDetalhe(BasePainel):
+    def rejeicoes(self, *pares, run=RUN):
+        """Cada par (campo, motivo, quantidade) vira linhas seguidas do CSV."""
+        linhas, numero = [], 2
+        for campo, motivo, quantidade in pares:
+            for _ in range(quantidade):
+                linhas.append(
+                    {"linha": numero, "campo": campo, "valor": "v", "motivo": motivo}
+                )
+                numero += 1
+        self.gravar(relatorio(run, rejeicoes=linhas))
+
+    def html(self, caminho: str = DETALHE, **query) -> str:
+        resposta = self.cliente.get(caminho, query_string=query, headers=CERTA)
+        self.assertEqual(resposta.status_code, 200)
+        return resposta.get_data(as_text=True)
+
+    def grupos(self, html: str) -> str:
+        return html.split('<ul class="grupos"', 1)[1].split("</ul>")[0]
+
+    def test_grupos_por_campo_e_motivo_com_contagem_como_links(self):
+        self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 3))
+        grupos = self.grupos(self.html())
+        self.assertIn(
+            f'<a class="grupo" href="{DETALHE}" aria-current="true">'
+            'Todos os campos <span class="chip-contagem">4</span></a>',
+            grupos,
+        )
+        self.assertIn(
+            f'<a class="grupo" href="{DETALHE}?campo=placa">'
+            '<span class="mono">placa</span> formato inválido'
+            ' <span class="chip-contagem">3</span></a>',
+            grupos,
+        )
+        self.assertLess(grupos.index("campo=placa"), grupos.index("campo=data"))
+
+    def test_campo_filtra_a_tabela_e_marca_os_grupos_do_campo(self):
+        self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 2))
+        html = self.html(campo="placa")
+        tabela = html.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 2)
+        self.assertNotIn("data futura", tabela)
+        self.assertIn("2 rejeições no campo placa", html)
+        self.assertIn(f'href="{DETALHE}?campo=placa" aria-current="true"', html)
+        self.assertNotIn(f'href="{DETALHE}" aria-current', html)
+
+    def test_campo_fora_da_execucao_e_ignorado_e_nao_volta_no_html(self):
+        self.rejeicoes(("placa", "formato inválido", 2))
+        self.rejeicoes(
+            ("nf", "NF duplicada no lote", 1), run="20261218T100001Z-0123abcd"
+        )
+        for valor in (
+            "nf",
+            "<script>alert(1)</script>",
+            "PLACA",
+            "placa ",
+            "p" * 5000,
+            "",
+        ):
+            with self.subTest(valor=valor[:20]):
+                html = self.html(campo=valor)
+                tabela = html.split("<tbody>", 1)[1].split("</tbody>")[0]
+                self.assertEqual(tabela.count("<tr>"), 2)
+                self.assertIn(f'href="{DETALHE}" aria-current="true"', html)
+                if valor not in ("", "placa "):
+                    self.assertNotIn(valor, html)
+                self.assertNotIn("<script>alert", html)
+
+    def test_paginacao_mantem_o_campo(self):
+        self.rejeicoes(("placa", "m", REJEICOES_POR_PAGINA + 3), ("data", "m", 5))
+        primeira = self.html(campo="placa")
+        proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
+        self.assertEqual(
+            sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
+            ["campo=placa", "pagina=2"],
+        )
+        segunda = self.html(campo="placa", pagina="2")
+        tabela = segunda.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 3)
+        self.assertIn(
+            "campo=placa", re.search(r'<a href="([^"]+)" rel="prev">', segunda).group(1)
+        )
+
+    def test_limite_da_lista_vale_para_o_total_mesmo_com_filtro(self):
+        self.rejeicoes(("placa", "m", MAX_REJEICOES - 1), ("data", "m", 1))
+        self.assertIn("Lista limitada a 1000 rejeições", self.html(campo="data"))
+
+    def test_grupos_acima_do_teto_viram_resumo_do_que_ficou_de_fora(self):
+        self.rejeicoes(*((f"c{n:02d}", "m", 1) for n in range(db.MAX_GRUPOS + 4)))
+        html = self.html()
+        self.assertEqual(self.grupos(html).count('class="grupo"'), db.MAX_GRUPOS + 1)
+        self.assertIn("Mais 4 grupos não mostrados.", html)
+
+    def test_campo_longo_gravado_direto_nao_vira_link_nem_filtro(self):
+        longo = "x" * (MAX_CAMPO + 1)
+        self.rejeicoes((longo, "m", 1), ("placa", "m", 1))
+        html = self.html()
+        self.assertNotIn(f"campo={longo}", html)
+        self.assertIn('<span class="grupo grupo-sem-link">', html)
+        tabela = self.html(campo=longo).split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 2)
+
+    def test_campo_hostil_gravado_direto_sai_escapado_e_codificado(self):
+        self.rejeicoes((XSS, "m", 1))
+        html = self.html()
+        self.assertNotIn("<script>alert", html)
+        self.assertIn("campo=%3Cscript%3Ealert(1)%3C/script%3E", html)
+        filtrado = self.html(campo=XSS)
+        self.assertIn("1 rejeição no campo &lt;script&gt;", filtrado)
+
+    def test_detalhe_com_filtro_faz_no_maximo_2_consultas(self):
+        self.rejeicoes(("placa", "m", 30), ("data", "m", 3))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.html(campo="data")
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
 
@@ -902,7 +1033,8 @@ class TestAcessibilidade(BasePainel):
             celular,
             r"\.tabela-execucoes tr \{[^}]*box-shadow: inset 4px 0 0 var\(--faixa\);",
         )
-        self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
         self.assertRegex(self.css, r"\.resultado-conteudo \{[^}]*flex-wrap: wrap;")
 
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):

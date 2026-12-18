@@ -403,7 +403,8 @@ h2 {
 
 /* Filtro por status: chips são links comuns; o atual tem aria-current e
    inverte texto e fundo, então não depende só de matiz. */
-.filtros ul {
+.filtros ul,
+.grupos {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -412,7 +413,8 @@ h2 {
   list-style: none;
 }
 
-.chip {
+.chip,
+.grupo {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -430,19 +432,45 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.chip:hover {
+.chip:hover,
+a.grupo:hover {
   border-color: var(--cor-acento);
   color: var(--cor-acento);
 }
 
-.chip[aria-current="page"] {
+.chip[aria-current="page"],
+.grupo[aria-current="true"] {
   border-color: var(--cor-texto);
   background: var(--cor-texto);
   color: var(--cor-superficie);
 }
 
-.chip[aria-current="page"] .chip-contagem {
+.chip[aria-current="page"] .chip-contagem,
+.grupo[aria-current="true"] .chip-contagem {
   color: inherit;
+}
+
+/* Grupo de rejeições: o texto vem do banco e pode ser longo, então quebra. */
+.grupos {
+  margin-top: 0;
+}
+
+.grupo {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  padding: 0.375rem 0.75rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.grupo-sem-link {
+  border-style: dashed;
+}
+
+h3 {
+  margin: 1.5rem 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 500;
 }
 
 .resumo-geral {

@@ -1499,6 +1499,8 @@ class TestePainelRenderizado(unittest.TestCase):
             "/painel/?status=%3Cscript%3E",
             detalhe,
             f"{detalhe}?pagina=1",
+            f"{detalhe}?campo=placa",
+            f"{detalhe}?campo=%3Cscript%3E",
             "/painel/nada",
         )
 
