@@ -257,7 +257,7 @@ class TesteProcessarImagens(BaseComPastas):
         self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
         self.assertEqual(
             resultado.rejeicoes,
-            [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
+            [images.RejeicaoImagem("a.jpg", images.MOTIVO_ERRO_INESPERADO)],
         )
 
     def test_erro_inesperado_registra_so_o_tipo_sem_a_mensagem(self):
@@ -269,7 +269,8 @@ class TesteProcessarImagens(BaseComPastas):
             ),
             self.assertLogs("ops_report.images", "DEBUG") as logs,
         ):
-            self.processar(["a.jpg"])
+            resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.rejeicoes[0].motivo, "erro inesperado")
         texto = "\n".join(logs.output)
         self.assertIn("RuntimeError", texto)
         for trecho in ("fulano", "segredo", "\u202e", "ERROR falso", "\\u202e"):

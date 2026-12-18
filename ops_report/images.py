@@ -22,6 +22,7 @@ MAX_BYTES_IMAGEM = 10 * 1024 * 1024
 MAX_FOTOS = 1000
 MAX_LINHAS_LOG = 100
 MOTIVO_LIMITE_FOTOS = "limite de fotos por execução"
+MOTIVO_ERRO_INESPERADO = "erro inesperado"
 # Cerca de 24 megapixels, folga para foto de celular. Acima disso o Pillow avisa
 # (DecompressionBombWarning) e, acima do dobro, recusa (DecompressionBombError).
 MAX_PIXELS = 24_000_000
@@ -35,7 +36,11 @@ QUALIDADE_JPEG = 85
 
 
 class ImagemInvalida(Exception):
-    """A imagem não pode ser usada; a mensagem é o motivo da rejeição."""
+    """A imagem não pode ser usada; motivo é o texto constante da rejeição."""
+
+    def __init__(self, motivo: str) -> None:
+        super().__init__(motivo)
+        self.motivo = motivo
 
 
 @dataclass(frozen=True)
@@ -166,9 +171,13 @@ def _processar(
     return ImagemProcessada(nome, destino, miniatura)
 
 
-def _rejeitar(resultado: ResultadoImagens, nome: str, motivo: str) -> None:
+def _rejeitar(
+    resultado: ResultadoImagens, nome: str, motivo: str, tipo: str = ""
+) -> None:
+    """tipo é o nome da classe da exceção inesperada; vai só para o log."""
     if len(resultado.rejeicoes) < MAX_LINHAS_LOG:
-        logger.warning("foto %r rejeitada: %s", nome, motivo)
+        sufixo = f" ({tipo})" if tipo else ""
+        logger.warning("foto %r rejeitada: %s%s", nome, motivo, sufixo)
     resultado.rejeicoes.append(RejeicaoImagem(nome, motivo))
 
 
@@ -211,10 +220,10 @@ def _processar_todas(
         try:
             processada = _processar(base, nome, saida, pastas, saidas_usadas)
         except ImagemInvalida as erro:
-            _rejeitar(resultado, nome, str(erro))
+            _rejeitar(resultado, nome, erro.motivo)
             continue
         except Exception as erro:  # noqa: BLE001 - nenhuma foto derruba o lote
-            _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
+            _rejeitar(resultado, nome, MOTIVO_ERRO_INESPERADO, type(erro).__name__)
             continue
         resultado.processadas.append(processada)
     if (excedente := len(resultado.rejeicoes) - MAX_LINHAS_LOG) > 0:

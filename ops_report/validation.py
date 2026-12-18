@@ -25,6 +25,7 @@ MAX_LINHAS_CSV = 10_000
 MAX_LINHAS_LOG = 100
 MOTIVO_COLUNAS = f"esperadas {len(COLUNAS)} colunas"
 MOTIVO_MALFORMADA = "linha malformada"
+MOTIVO_ERRO_INESPERADO = "erro inesperado"
 
 # Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
 # cada campo fica com a regex.
@@ -234,9 +235,13 @@ def _registrar(resultado: ResultadoValidacao, rejeicoes: list[Rejeicao]) -> None
         resultado.rejeicoes.append(rejeicao)
 
 
-def _registrar_falha(resultado: ResultadoValidacao, linha: int, motivo: str) -> None:
+def _registrar_falha(
+    resultado: ResultadoValidacao, linha: int, motivo: str, tipo: str = ""
+) -> None:
+    """tipo é o nome da classe da exceção inesperada; vai só para o log."""
     if _ocorrencias(resultado) < MAX_LINHAS_LOG:
-        logger.error("linha %d: falha técnica, %s", linha, motivo)
+        sufixo = f" ({tipo})" if tipo else ""
+        logger.error("linha %d: falha técnica, %s%s", linha, motivo, sufixo)
     resultado.falhas.append(FalhaTecnica(linha, motivo))
 
 
@@ -278,7 +283,7 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
             entrega, rejeicoes = validar_linha(linha, campos, hoje, nfs_vistas)
         except Exception as erro:  # noqa: BLE001 - nenhuma linha derruba o lote
             _registrar_falha(
-                resultado, linha, f"erro inesperado: {type(erro).__name__}"
+                resultado, linha, MOTIVO_ERRO_INESPERADO, type(erro).__name__
             )
             continue
         if entrega is not None:

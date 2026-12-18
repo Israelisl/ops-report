@@ -28,6 +28,8 @@ TETOS_DE_LOG = {"MAX_LINHAS_LOG"}
 # Formas aceitas de citar a exceção no log: o tipo, o motivo constante
 # (ArquivoRecusado, MensagemInvalida, ImagemInvalida) e o tipo com o código SMTP.
 DESCRITORES_DE_ERRO = {"_descrever"}
+# Classe -> posição do motivo no construtor.
+MOTIVOS = {"Rejeicao": 3, "RejeicaoImagem": 1, "FalhaTecnica": 1, "ImagemInvalida": 0}
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -236,6 +238,57 @@ def violacoes_erro_no_log(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def _motivo_montado(no: ast.AST) -> bool:
+    if isinstance(no, (ast.JoinedStr, ast.BinOp)):
+        return True
+    if isinstance(no, ast.Call):
+        metodo = no.func.attr if isinstance(no.func, ast.Attribute) else None
+        return _nome(no.func) in ("str", "repr", "format") or metodo in (
+            "format",
+            "join",
+        )
+    return False
+
+
+def _argumento(chamada: ast.Call, posicao: int, nome: str) -> ast.AST | None:
+    if posicao < len(chamada.args):
+        return chamada.args[posicao]
+    chave = _palavra_chave(chamada, nome)
+    return chave.value if chave else None
+
+
+def violacoes_motivo(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Motivo montado em tempo de execução, direto ou por função que o repassa."""
+    posicoes = {classe: (i, "motivo") for classe, i in MOTIVOS.items()}
+    funcoes = [n for n in ast.walk(arvore) if isinstance(n, ast.FunctionDef)]
+    mudou = True
+    while mudou:
+        mudou = False
+        for funcao in funcoes:
+            if funcao.name in posicoes:
+                continue
+            parametros = [a.arg for a in funcao.args.args]
+            for chamada in ast.walk(funcao):
+                if not isinstance(chamada, ast.Call):
+                    continue
+                alvo = posicoes.get(_nome(chamada.func).rpartition(".")[2])
+                valor = alvo and _argumento(chamada, *alvo)
+                if isinstance(valor, ast.Name) and valor.id in parametros:
+                    posicoes[funcao.name] = (parametros.index(valor.id), valor.id)
+                    mudou = True
+                    break
+    achados = []
+    for chamada in ast.walk(arvore):
+        if not isinstance(chamada, ast.Call):
+            continue
+        nome = _nome(chamada.func).rpartition(".")[2]
+        if nome in posicoes:
+            valor = _argumento(chamada, *posicoes[nome])
+            if valor is not None and _motivo_montado(valor):
+                achados.append((chamada, "motivo não constante", nome))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -244,8 +297,10 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         achados.append(f"{arquivo}:{no.lineno}: {regra} ({chamada})")
 
     arvore = ast.parse(fonte)
-    for no, regra, chamada in violacoes_log_em_laco(arvore) + violacoes_erro_no_log(
-        arvore
+    for no, regra, chamada in (
+        violacoes_log_em_laco(arvore)
+        + violacoes_erro_no_log(arvore)
+        + violacoes_motivo(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -452,6 +507,35 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(chamada=chamada):
                 self.nao_acusa(em_except(chamada))
+
+    def test_h_motivo_nao_constante(self):
+        regra = "motivo não constante"
+        for fonte in (
+            "Rejeicao(1, 'placa', v, f'acima de {n}')",
+            "Rejeicao(1, 'placa', v, motivo='acima de ' + str(n))",
+            "RejeicaoImagem(nome, str(erro))",
+            "RejeicaoImagem(nome, 'falha: %s' % tipo)",
+            "FalhaTecnica(3, repr(erro))",
+            "FalhaTecnica(3, '{}'.format(tipo))",
+            "raise ImagemInvalida(f'{nome} inválido')",
+            "raise ImagemInvalida(', '.join(partes))",
+            "def rejeitar(r, nome, motivo):\n    r.append(RejeicaoImagem(nome, motivo))\n"
+            "rejeitar(r, nome, f'erro: {tipo}')",
+            "def falhar(r, linha, motivo):\n    r.append(FalhaTecnica(linha, motivo))\n"
+            "def repassar(r, motivo):\n    falhar(r, 1, motivo)\n"
+            "repassar(r, str(erro))",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "Rejeicao(1, 'placa', f'{v}', 'formato inválido')",
+            "RejeicaoImagem(nome, MOTIVO_LIMITE_FOTOS)",
+            "raise ImagemInvalida(erro.motivo)",
+            "def rejeitar(r, nome, motivo):\n    r.append(RejeicaoImagem(nome, motivo))\n"
+            "rejeitar(r, f'{nome}', MOTIVO_INESPERADO)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
 
 
 if __name__ == "__main__":

@@ -146,9 +146,11 @@ class TesteLoteMisto(ComArquivo):
             resultado = validar_csv(self.gravar(conteudo), HOJE)
         self.assertEqual([e.id for e in resultado.validas], [1, 3])
         self.assertEqual(
-            resultado.falhas, [FalhaTecnica(3, "erro inesperado: RuntimeError")]
+            resultado.falhas, [FalhaTecnica(3, validation.MOTIVO_ERRO_INESPERADO)]
         )
+        self.assertEqual(validation.MOTIVO_ERRO_INESPERADO, "erro inesperado")
         self.assertIn("linha 3", log.output[0])
+        self.assertIn("RuntimeError", log.output[0])
         self.assertNotIn("Traceback", log.output[0])
 
     def test_excecao_inesperada_registra_so_o_tipo_sem_a_mensagem(self):
