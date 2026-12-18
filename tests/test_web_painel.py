@@ -1,13 +1,16 @@
 import base64
+import contextlib
 import tempfile
 import unittest
 from pathlib import Path
 
 from ops_report.config import ConfigAPI
+from ops_report.web import db
 from ops_report.web.app import create_app
-from ops_report.web.painel import USUARIO
+from ops_report.web.painel import COMANDO_EXECUTAR, POR_PAGINA, USUARIO
 from tests.test_config import SENHA_PAINEL, TOKEN
 from tests.test_web_app import ClienteLocal
+from tests.test_web_db import relatorio
 
 
 def basic(usuario: str, senha: str) -> dict:
@@ -36,6 +39,11 @@ class BasePainel(unittest.TestCase):
         self.app = create_app(self.config)
         self.app.test_client_class = ClienteLocal
         self.cliente = self.app.test_client()
+
+    def gravar(self, *relatorios: dict) -> None:
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            for dados in relatorios:
+                db.gravar_relatorio(conexao, dados, "2026-12-18T10:02:00Z")
 
     def get(self, caminho: str = "/painel/", headers=CERTA):
         return self.cliente.get(caminho, headers=headers)
@@ -95,6 +103,66 @@ class TestHttpBasic(BasePainel):
         self.assertEqual(self.get(headers=basic(USUARIO, TOKEN)).status_code, 401)
         resposta = self.cliente.get("/v1/reports", headers=CERTA)
         self.assertEqual(resposta.status_code, 401)
+
+
+def run_id(numero: int) -> str:
+    return f"20261218T{numero:06d}Z-0123abcd"
+
+
+class TestLista(BasePainel):
+    def test_lista_mostra_execucao_com_status_e_totais(self):
+        self.gravar(relatorio())
+        resposta = self.get()
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn("20261218T100000Z-0123abcd", html)
+        self.assertIn("Com rejeições", html)
+        self.assertIn('<th scope="col">Execução</th>', html)
+        self.assertIn("<caption>", html)
+        self.assertNotIn("Nenhuma execução", html)
+
+    def test_lista_vazia_mostra_o_comando_da_cli(self):
+        resposta = self.get()
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn("Nenhuma execução registrada", html)
+        self.assertIn(COMANDO_EXECUTAR, html)
+        self.assertNotIn("<table", html)
+
+    def test_rotulo_de_cada_status_gravado(self):
+        for numero, (status, rotulo) in enumerate(
+            (
+                ("concluido", "Concluído"),
+                ("concluido_com_avisos", "Concluído com avisos"),
+                ("concluido_com_rejeicoes", "Com rejeições"),
+                ("falha", "Falha técnica"),
+            )
+        ):
+            self.gravar(relatorio(run_id(numero), status=status))
+        html = self.get().get_data(as_text=True)
+        for rotulo in ("Concluído com avisos", "Com rejeições", "Falha técnica"):
+            self.assertIn(rotulo, html)
+
+    def test_paginacao_com_proxima_e_anterior(self):
+        total = POR_PAGINA + 5
+        self.gravar(*(relatorio(run_id(n)) for n in range(total)))
+        primeira = self.get().get_data(as_text=True)
+        self.assertEqual(primeira.count('<th scope="row"'), POR_PAGINA)
+        self.assertIn("/painel/?pagina=2", primeira)
+        self.assertNotIn("Página anterior", primeira)
+        self.assertIn(run_id(total - 1), primeira)
+        segunda = self.get("/painel/?pagina=2").get_data(as_text=True)
+        self.assertEqual(segunda.count('<th scope="row"'), 5)
+        self.assertIn("Página anterior", segunda)
+        self.assertNotIn("Próxima página", segunda)
+        self.assertIn(run_id(0), segunda)
+
+    def test_pagina_invalida_ou_alem_do_fim_da_404(self):
+        self.gravar(relatorio())
+        for pagina in ("0", "-1", "abc", "1.5", "9999999", "", "\u0661", "2"):
+            with self.subTest(pagina=pagina):
+                resposta = self.get(f"/painel/?pagina={pagina}")
+                self.assertEqual(resposta.status_code, 404)
 
 
 class TestPainelDesligado(unittest.TestCase):

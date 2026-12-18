@@ -8,10 +8,19 @@ import base64
 import binascii
 import hmac
 import logging
+import re
+import sqlite3
 
-from flask import Blueprint, Response, render_template, request
+from flask import Blueprint, Response, abort, g, render_template, request
 
 from ops_report.config import ConfigAPI
+from ops_report.models import (
+    STATUS_AVISOS,
+    STATUS_CONCLUIDO,
+    STATUS_FALHA,
+    STATUS_REJEICOES,
+)
+from ops_report.web import db
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +34,17 @@ MENSAGENS = {
     429: "Muitas tentativas. Aguarde um minuto e tente de novo.",
     500: "Erro interno",
 }
+POR_PAGINA = 20
+MAX_PAGINA = 100_000
+PAGINA = re.compile(r"[0-9]{1,6}")
+# Pelo valor gravado em STATUS_EXECUCAO, nunca pelo código de saída da CLI.
+ROTULOS_STATUS = {
+    STATUS_CONCLUIDO: "Concluído",
+    STATUS_AVISOS: "Concluído com avisos",
+    STATUS_REJEICOES: "Com rejeições",
+    STATUS_FALHA: "Falha técnica",
+}
+COMANDO_EXECUTAR = "python -m ops_report executar"
 
 
 def ler_basic(cabecalho: str | None) -> tuple[bytes, bytes] | None:
@@ -75,6 +95,14 @@ def pagina_de_erro(codigo: int) -> tuple[Response, int]:
     return resposta, codigo
 
 
+def numero_da_pagina() -> int:
+    """?pagina= de 1 a MAX_PAGINA; qualquer outra coisa é página que não existe."""
+    valor = request.args.get("pagina", "1")
+    if not PAGINA.fullmatch(valor) or not 1 <= int(valor) <= MAX_PAGINA:
+        abort(404)
+    return int(valor)
+
+
 def criar_painel(config: ConfigAPI) -> Blueprint:
     painel = Blueprint(
         "painel",
@@ -83,6 +111,21 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         template_folder="templates",
         static_folder="static",
     )
+
+    def conexao() -> sqlite3.Connection:
+        if "conexao" not in g:
+            g.conexao = db.conectar(config.banco)
+        return g.conexao
+
+    @painel.teardown_request
+    def _fechar_conexao(_erro):
+        conexao_aberta = g.pop("conexao", None)
+        if conexao_aberta is not None:
+            conexao_aberta.close()
+
+    @painel.app_template_filter("rotulo_status")
+    def _rotulo_status(status: str) -> str:
+        return ROTULOS_STATUS.get(status, "Status desconhecido")
 
     @painel.before_request
     def _exigir_senha():
@@ -94,6 +137,19 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     @painel.get("/")
     def lista():
-        return render_template("lista.html")
+        pagina = numero_da_pagina()
+        # Um a mais que a página: se vier, existe a seguinte.
+        execucoes = db.listar_execucoes(
+            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA
+        )
+        if pagina > 1 and not execucoes:
+            abort(404)
+        return render_template(
+            "lista.html",
+            execucoes=execucoes[:POR_PAGINA],
+            pagina=pagina,
+            proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
+            comando=COMANDO_EXECUTAR,
+        )
 
     return painel
