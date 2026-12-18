@@ -168,8 +168,13 @@ class TestVerificar(BaseVerificar):
 
     def test_falha_ao_gravar_estado_vira_aviso(self):
         self.estado.parent.mkdir()
-        self.estado.with_name(self.estado.name + ".tmp").write_text("")
-        with self.assertLogs("ops_report.health", "WARNING") as logs:
+        self.estado.with_name(self.estado.name + ".0badcafe.tmp").write_text("")
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex", return_value="0badcafe"
+            ),
+            self.assertLogs("ops_report.health", "WARNING") as logs,
+        ):
             saude = self.rodar(cpu=95.0)
         self.assertEqual(saude.estado, "alerta")
         self.assertIn("FileExistsError", "\n".join(logs.output))

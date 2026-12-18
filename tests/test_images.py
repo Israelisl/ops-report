@@ -308,9 +308,16 @@ class TesteGravacaoDasSaidas(BaseComPastas):
 
     def test_temporario_existente_recusa_a_foto_e_o_lote_segue(self):
         self.saida.mkdir()
-        temporario = self.saida / "a.jpg.tmp"
+        temporario = self.saida / "a.jpg.0badcafe.tmp"
         temporario.symlink_to(self.fora)
-        with self.assertLogs("ops_report.images", "WARNING"):
+        sorteios = iter(["0badcafe", "1", "2", "3"])
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex",
+                side_effect=lambda _: next(sorteios),
+            ),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
             resultado = self.processar()
         self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
         [rejeicao] = resultado.rejeicoes

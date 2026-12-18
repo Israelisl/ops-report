@@ -530,8 +530,13 @@ class TesteDestinoDoPdf(unittest.TestCase):
         # Um hardlink com o nome do .tmp apontaria para um arquivo de fora.
         alvo = self.fora / "alvo.txt"
         alvo.write_bytes(b"original")
-        (self.pasta / f"{self.nome}.tmp").hardlink_to(alvo)
-        with self.assertRaisesRegex(ValueError, "já existe"):
+        (self.pasta / f"{self.nome}.0badcafe.tmp").hardlink_to(alvo)
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex", return_value="0badcafe"
+            ),
+            self.assertRaisesRegex(ValueError, "já existe"),
+        ):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
 
