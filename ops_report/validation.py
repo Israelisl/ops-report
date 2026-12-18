@@ -1,9 +1,18 @@
+import csv
+import logging
 import re
-from datetime import date
+from dataclasses import dataclass, field, fields
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 from ops_report.models import STATUS_PERMITIDOS, Entrega, Rejeicao
 
+logger = logging.getLogger(__name__)
+
+COLUNAS = tuple(campo.name for campo in fields(Entrega))
+MAX_BYTES_CSV = 5 * 1024 * 1024
+MAX_LINHAS_CSV = 10_000
 TAMANHO_VALOR_REJEICAO = 200
 
 # Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
@@ -35,6 +44,30 @@ FOTO = re.compile(r"[A-Za-z0-9_-]{1,63}\.(?:jpg|jpeg|png)")
 _LETRA = r"[^\W\d_]"
 MOTORISTA = re.compile(rf"{_LETRA}+(?:(?:[.'-]|\.? ){_LETRA}+)*\.?")
 CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Com errors="surrogateescape", cada byte que não é UTF-8 válido vira um
+# caractere entre U+DC80 e U+DCFF, e a leitura segue até o fim do arquivo.
+BYTE_INVALIDO = re.compile("[\udc80-\udcff]")
+
+
+class ArquivoInvalido(Exception):
+    """O arquivo inteiro não pode ser processado (tamanho, linhas ou cabeçalho)."""
+
+
+@dataclass(frozen=True)
+class FalhaTecnica:
+    linha: int
+    motivo: str
+
+
+@dataclass
+class ResultadoValidacao:
+    validas: list[Entrega] = field(default_factory=list)
+    rejeicoes: list[Rejeicao] = field(default_factory=list)
+    falhas: list[FalhaTecnica] = field(default_factory=list)
+
+    @property
+    def linhas_rejeitadas(self) -> int:
+        return len({rejeicao.linha for rejeicao in self.rejeicoes})
 
 
 def _data_existe(valor: str) -> bool:
@@ -134,3 +167,115 @@ def validar_negocio(
             Rejeicao(linha, "foto_comprovante", "", "foto obrigatória para entregue")
         )
     return rejeicoes
+
+
+def validar_linha(
+    linha: int, campos: list[str], hoje: date, nfs_vistas: set[str]
+) -> tuple[Entrega | None, list[Rejeicao]]:
+    """Aplica as três camadas em ordem e registra a NF da linha em nfs_vistas.
+
+    Cada camada só roda se a anterior passou. A primeira ocorrência de uma NF no
+    arquivo é a que vale; as seguintes são rejeitadas como duplicadas.
+    """
+    if len(campos) != len(COLUNAS):
+        valor = ",".join(campos)[:TAMANHO_VALOR_REJEICAO]
+        motivo = f"esperadas {len(COLUNAS)} colunas, encontradas {len(campos)}"
+        return None, [Rejeicao(linha, "linha", valor, motivo)]
+    registro = dict(zip(COLUNAS, campos))
+    rejeicoes = validar_sintaxe(linha, registro)
+    if rejeicoes:
+        return None, rejeicoes
+    entrega = converter(registro)
+    rejeicoes = validar_semantica(linha, entrega, hoje) or validar_negocio(
+        linha, entrega, nfs_vistas
+    )
+    nfs_vistas.add(entrega.nf)
+    return (None if rejeicoes else entrega), rejeicoes
+
+
+def _falha_de_leitura(campos: list[str]) -> str | None:
+    texto = "".join(campos)
+    if "\x00" in texto:
+        return "caractere NUL"
+    if BYTE_INVALIDO.search(texto):
+        return "byte inválido em UTF-8"
+    return None
+
+
+def _registrar(resultado: ResultadoValidacao, rejeicoes: list[Rejeicao]) -> None:
+    for rejeicao in rejeicoes:
+        logger.warning(
+            "linha %d rejeitada: campo %s, %s, valor %r",
+            rejeicao.linha,
+            rejeicao.campo,
+            rejeicao.motivo,
+            rejeicao.valor,
+        )
+    resultado.rejeicoes.extend(rejeicoes)
+
+
+def _registrar_falha(resultado: ResultadoValidacao, linha: int, motivo: str) -> None:
+    logger.error("linha %d: falha técnica, %s", linha, motivo)
+    resultado.falhas.append(FalhaTecnica(linha, motivo))
+
+
+def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
+    try:
+        cabecalho = next(leitor, None)
+    except csv.Error as erro:
+        raise ArquivoInvalido("cabeçalho malformado") from erro
+    if cabecalho is None or tuple(cabecalho) != COLUNAS:
+        raise ArquivoInvalido("cabeçalho diferente do contrato")
+
+    resultado = ResultadoValidacao()
+    nfs_vistas: set[str] = set()
+    while True:
+        try:
+            campos = next(leitor)
+        except StopIteration:
+            break
+        except csv.Error as erro:
+            motivo = f"linha malformada: {erro}"
+            _registrar(resultado, [Rejeicao(leitor.line_num, "linha", "", motivo)])
+            continue
+        linha = leitor.line_num
+        if not campos:
+            continue
+        if motivo := _falha_de_leitura(campos):
+            _registrar_falha(resultado, linha, motivo)
+            continue
+        try:
+            entrega, rejeicoes = validar_linha(linha, campos, hoje, nfs_vistas)
+        except Exception as erro:  # noqa: BLE001 - nenhuma linha derruba o lote
+            # Sem traceback: a mensagem pode trazer texto do CSV, e vai com %r.
+            logger.error("linha %d: detalhe da falha %r", linha, str(erro))
+            _registrar_falha(
+                resultado, linha, f"erro inesperado: {type(erro).__name__}"
+            )
+            continue
+        if entrega is not None:
+            resultado.validas.append(entrega)
+        _registrar(resultado, rejeicoes)
+    return resultado
+
+
+def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
+    """Lê o CSV em streaming e separa válidas, rejeições e falhas técnicas.
+
+    Levanta ArquivoInvalido quando o arquivo passa dos limites ou o cabeçalho
+    não segue o contrato; qualquer problema numa linha fica só naquela linha.
+    """
+    hoje = hoje or datetime.now(UTC).date()
+    tamanho = caminho.stat().st_size
+    if tamanho > MAX_BYTES_CSV:
+        raise ArquivoInvalido(f"CSV com {tamanho} bytes, acima de {MAX_BYTES_CSV}")
+    with caminho.open(
+        encoding="utf-8", errors="surrogateescape", newline=""
+    ) as arquivo:
+        total = sum(1 for _ in arquivo)
+        if total > MAX_LINHAS_CSV + 1:
+            raise ArquivoInvalido(
+                f"CSV com {total} linhas, acima de {MAX_LINHAS_CSV} mais o cabeçalho"
+            )
+        arquivo.seek(0)
+        return _validar_linhas(csv.reader(arquivo, strict=True), hoje)
