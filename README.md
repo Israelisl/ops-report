@@ -67,7 +67,7 @@ AAAA-MM-DD HH:MM:SS NÍVEL mensagem
 
 `NÍVEL` é `INFO`, `WARNING` ou `ERROR`. Nas linhas `ERROR`, a mensagem tem a forma `tipo: detalhe`.
 
-Na análise, o log é lido linha a linha e resumido em contagem por nível, erros por tipo e erros por hora. Uma linha que foge do formato (data ou hora inexistente, nível desconhecido, caractere de controle, mais de 500 caracteres) é contada e entra entre as 5 amostras, sem interromper a leitura. Erro sem `tipo: detalhe` reconhecível é contado como `outros`. Arquivo ausente, ilegível ou acima de 5 MiB vira falha técnica no resumo, sem derrubar a execução.
+Na análise, o log é lido linha a linha e resumido em contagem por nível, erros por tipo (os 20 mais frequentes; o resto, e todo tipo novo depois de 1.000 distintos, soma em `outros`) e erros por hora. Uma linha que foge do formato (data ou hora inexistente, nível desconhecido, caractere de controle, mais de 500 caracteres) é contada e entra entre as 5 amostras, sem interromper a leitura. Erro sem `tipo: detalhe` reconhecível é contado como `outros`. Arquivo ausente, ilegível ou acima de 5 MiB vira falha técnica no resumo, sem derrubar a execução.
 
 ### Fotos de comprovante
 

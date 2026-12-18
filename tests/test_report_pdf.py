@@ -1,7 +1,10 @@
 import base64
 import dataclasses
+import os
 import re
+import stat
 import tempfile
+import time
 import unittest
 import zlib
 from datetime import date
@@ -10,11 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
+from reportlab.platypus import Paragraph
 
-from ops_report import models, report_pdf
+from ops_report import logs, models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
+from tests.apoio import escrever_log_de_tipos_distintos, limite_de_tempo, umask
 
 RUN_ID = "20261217T060000Z-ab12cd34"
 DATA = date(2026, 12, 17)
@@ -331,6 +336,30 @@ class TesteGerarPdf(unittest.TestCase):
         )
         self.assertIn("arquivo de log n", texto)
 
+    def test_paragrafo_nunca_recebe_caractere_invisivel_cru(self):
+        # Rede de segurança: texto que não passou pela Rejeicao (como o tipo de
+        # erro do log) também é neutralizado antes do escape.
+        for cru in ("\u202e", "\u200b", "\u2028", "\ufeff", "\x1b"):
+            with self.subTest(cru=repr(cru)):
+                paragrafo = report_pdf._p(f"<b>a{cru}b</b>")
+                self.assertNotIn(cru, paragrafo.text)
+                self.assertIn(f"\\u{ord(cru):04x}", paragrafo.text)
+                self.assertIn("&lt;b&gt;", paragrafo.text)
+
+    def test_texto_do_log_com_invisivel_nao_chega_cru_ao_pdf(self):
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {"Falha\u202eanalab": 1}
+        dados = preparar(resumo=resumo, saida=self.pasta)
+        textos = [
+            p.text for p in report_pdf.montar_story(dados) if isinstance(p, Paragraph)
+        ]
+        celulas = linhas_da_tabela_de_tipos(report_pdf.montar_story(dados))
+        self.assertTrue(all("\u202e" not in t for t in textos))
+        self.assertEqual(celulas[0][0].text, "Falha\\u202eanalab")
+        texto = texto_do_pdf(report_pdf.gerar_pdf(dados, self.pasta).read_bytes())
+        self.assertNotIn("\u202e", texto)
+        self.assertIn("Falha\\u202eanalab", texto)
+
     def test_caracteres_fora_do_latin1_nao_quebram(self):
         validacao = self.rejeicao_de_motorista("Ana 😀 漢字 \u200b\x07")
         self.assertTrue(self.gerar(validacao=validacao)[1].startswith(b"%PDF"))
@@ -362,6 +391,92 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertNotIn(b"/Subtype /Image", conteudo)
         self.assertEqual(len(logs.records), 2)
         self.assertIn("'a.jpg'", logs.output[0])
+
+
+def linhas_da_tabela_de_tipos(story: list) -> list[list]:
+    for item in story:
+        celulas = getattr(item, "_cellvalues", None)
+        if celulas and celulas[0][0] == "Tipo de erro":
+            return celulas[1:]
+    raise AssertionError("tabela de tipos de erro ausente")
+
+
+class TesteTetoDeTiposNoPdf(unittest.TestCase):
+    """Log hostil com tipos distintos não trava nem incha o PDF."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def test_log_no_maximo_com_tipos_distintos_gera_pdf_pequeno_e_rapido(self):
+        caminho_log = self.pasta / "operacoes.log"
+        escrever_log_de_tipos_distintos(caminho_log, logs.MAX_BYTES_LOG)
+        inicio = time.perf_counter()
+        with limite_de_tempo(30):
+            resumo = logs.analisar_log(caminho_log)
+            dados = preparar(resumo=resumo, saida=self.pasta)
+            pdf = report_pdf.gerar_pdf(dados, self.pasta)
+        self.assertLess(time.perf_counter() - inicio, 10)
+        self.assertLess(pdf.stat().st_size, 300_000)
+        tipos = linhas_da_tabela_de_tipos(report_pdf.montar_story(dados))
+        self.assertLessEqual(len(tipos), 21)
+
+    def test_resumo_sem_teto_e_cortado_no_pdf_com_aviso(self):
+        # Defesa em profundidade: o PDF não confia que o resumo já veio cortado.
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {f"Tipo {i}": 1 for i in range(100_000)}
+        with limite_de_tempo(30):
+            story = report_pdf.montar_story(preparar(resumo=resumo))
+        tipos = linhas_da_tabela_de_tipos(story)
+        self.assertEqual(len(tipos), report_pdf.MAX_TIPOS_PDF)
+        self.assertLessEqual(report_pdf.MAX_TIPOS_PDF, 21)
+        omitidos = 100_000 - report_pdf.MAX_TIPOS_PDF
+        textos = [p.text for p in story if isinstance(p, Paragraph)]
+        self.assertIn(f"Mais {omitidos} tipos fora do PDF.", textos)
+
+    def test_poucos_tipos_aparecem_todos_sem_aviso(self):
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {"Falha na balança": 2, "outros": 1}
+        story = report_pdf.montar_story(preparar(resumo=resumo))
+        tipos = linhas_da_tabela_de_tipos(story)
+        self.assertEqual([t[1] for t in tipos], ["2", "1"])
+        textos = [p.text for p in story if isinstance(p, Paragraph)]
+        self.assertFalse(any("tipos fora do PDF" in t for t in textos))
+
+
+class TesteLeituraDasMiniaturas(unittest.TestCase):
+    """A miniatura é relida do disco: FIFO ou arquivo enorme não trava o PDF."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def gerar_com_miniatura(self, miniatura: Path) -> tuple[bytes, list[str]]:
+        imagens = ResultadoImagens(processadas=[processada("a.jpg", miniatura)])
+        dados = preparar(imagens=imagens, saida=self.pasta)
+        with (
+            limite_de_tempo(10),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as registro,
+        ):
+            caminho = report_pdf.gerar_pdf(dados, self.pasta)
+        return caminho.read_bytes(), registro.output
+
+    def test_fifo_no_lugar_da_miniatura_vira_aviso_sem_bloquear(self):
+        fifo = self.pasta / "a.jpg"
+        os.mkfifo(fifo)
+        conteudo, avisos = self.gerar_com_miniatura(fifo)
+        self.assertNotIn(b"/Subtype /Image", conteudo)
+        self.assertIn("ArquivoRecusado", avisos[0])
+
+    def test_miniatura_acima_do_teto_vira_aviso(self):
+        grande = self.pasta / "a.jpg"
+        with grande.open("wb") as arquivo:
+            arquivo.truncate(report_pdf.MAX_BYTES_MINIATURA + 1)
+        conteudo, avisos = self.gerar_com_miniatura(grande)
+        self.assertNotIn(b"/Subtype /Image", conteudo)
+        self.assertIn("ArquivoRecusado", avisos[0])
 
 
 class TesteDestinoDoPdf(unittest.TestCase):
@@ -419,6 +534,11 @@ class TesteDestinoDoPdf(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "já existe"):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_pdf_sai_com_modo_0600_mesmo_com_umask_zero(self):
+        with umask(0):
+            caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(stat.S_IMODE(caminho.stat().st_mode), 0o600)
 
     def test_pdf_valido_fica_so_na_pasta_e_sem_temporario(self):
         caminho = report_pdf.gerar_pdf(preparar(), self.pasta)

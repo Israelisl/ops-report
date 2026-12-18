@@ -3,6 +3,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -21,8 +22,9 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from ops_report.arquivos import gravacao_atomica, ler_arquivo_comum
 from ops_report.images import ResultadoImagens
-from ops_report.models import RUN_ID, Rejeicao
+from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,10 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
+# A miniatura gravada tem 200 px de lado e poucos KB; o teto é folgado.
+MAX_BYTES_MINIATURA = 1024 * 1024
+# O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
+MAX_TIPOS_PDF = 21
 MARGEM = 2 * cm
 LADO_MINIATURA = 3.5 * cm
 MINIATURAS_POR_LINHA = 4
@@ -135,9 +141,10 @@ def _p(texto: object, estilo: str = "BodyText") -> Paragraph:
 
     O Paragraph interpreta marcação parecida com HTML (<b>, <font>, <img src>,
     <a href>). Sem o escape, um valor do CSV ou do log viraria marcação, e um
-    <img src="file:..."> faria o ReportLab abrir o arquivo.
+    <img src="file:..."> faria o ReportLab abrir o arquivo. Antes do escape,
+    caractere não imprimível vira \\uXXXX, mesmo que já devesse vir assim.
     """
-    return Paragraph(escape(str(texto)), ESTILOS[estilo])
+    return Paragraph(escape(texto_visivel(str(texto))), ESTILOS[estilo])
 
 
 def _numero(valor: Decimal) -> str:
@@ -186,9 +193,12 @@ def _secao_log(resumo: dict) -> list:
     niveis += [[_p(n), str(q)] for n, q in resumo["por_nivel"].items()]
     story.append(_tabela(niveis, [8 * cm, 6 * cm]))
     if resumo["erros_por_tipo"]:
+        por_tipo = resumo["erros_por_tipo"]
         tipos = [["Tipo de erro", "Ocorrências"]]
-        tipos += [[_p(t), str(q)] for t, q in resumo["erros_por_tipo"].items()]
+        tipos += [[_p(t), str(q)] for t, q in islice(por_tipo.items(), MAX_TIPOS_PDF)]
         story += [Spacer(0, 0.3 * cm), _tabela(tipos, [8 * cm, 6 * cm])]
+        if len(por_tipo) > MAX_TIPOS_PDF:
+            story.append(_p(f"Mais {len(por_tipo) - MAX_TIPOS_PDF} tipos fora do PDF."))
     if resumo["erros_por_hora"]:
         horas = [["Hora", "Erros"]]
         horas += [[_p(f"{h}h"), str(q)] for h, q in resumo["erros_por_hora"].items()]
@@ -204,7 +214,7 @@ def _secao_log(resumo: dict) -> list:
 
 def _miniatura(nome: str, caminho: Path) -> list | None:
     try:
-        conteudo = caminho.read_bytes()
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_MINIATURA)
         largura, altura = ImageReader(io.BytesIO(conteudo)).getSize()
     except Exception as erro:  # noqa: BLE001 - foto ilegível não derruba o PDF
         logger.warning("miniatura %r ignorada: %s", nome, type(erro).__name__)
@@ -271,16 +281,12 @@ def destino_pdf(pasta: Path, nome: str) -> tuple[Path, Path]:
 def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     """Grava o relatório em pasta e devolve o caminho do PDF.
 
-    O PDF é montado num arquivo temporário e só então renomeado, para nunca
+    O PDF é montado num temporário em 0600 e só então renomeado, para nunca
     deixar um relatório pela metade com o nome final. O temporário é criado
-    com "xb" (O_CREAT | O_EXCL): se algo já existe com esse nome, mesmo um
-    link criado depois da conferência ou um hardlink, nada é sobrescrito.
+    com O_CREAT | O_EXCL: se algo já existe com esse nome, mesmo um link
+    criado depois da conferência ou um hardlink, nada é sobrescrito.
     """
-    caminho, temporario = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
-    try:
-        arquivo = temporario.open("xb")
-    except FileExistsError:
-        raise ValueError("arquivo temporário do PDF já existe") from None
+    caminho, _ = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
 
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
@@ -289,7 +295,7 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
         )
 
     try:
-        with arquivo:
+        with gravacao_atomica(caminho) as arquivo:
             documento = SimpleDocTemplate(
                 arquivo,
                 pagesize=A4,
@@ -303,7 +309,6 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             documento.build(
                 montar_story(dados), onFirstPage=rodape, onLaterPages=rodape
             )
-        temporario.replace(caminho)
-    finally:
-        temporario.unlink(missing_ok=True)
+    except FileExistsError:
+        raise ValueError("arquivo temporário do PDF já existe") from None
     return caminho

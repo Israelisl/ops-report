@@ -1,12 +1,14 @@
+import os
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from ops_report import generator, validation
+from ops_report import arquivos, generator, validation
 from ops_report.models import Rejeicao
 from ops_report.validation import ArquivoInvalido, FalhaTecnica, validar_csv
+from tests.apoio import limite_de_tempo, stat_falso
 
 HOJE = date(2026, 12, 17)
 CABECALHO = ",".join(validation.COLUNAS)
@@ -123,7 +125,8 @@ class TesteLoteMisto(ComArquivo):
             validar_csv(caminho, HOJE)
         [mensagem] = log.output
         self.assertNotIn("\n", mensagem)
-        self.assertIn(repr("Ana\nSouza"), mensagem)
+        # O valor já chega neutralizado da Rejeicao, e o %r ainda o põe entre aspas.
+        self.assertIn(repr("Ana\\u000aSouza"), mensagem)
 
     def test_excecao_inesperada_vira_falha_tecnica_e_o_lote_segue(self):
         original = validation.validar_semantica
@@ -160,7 +163,9 @@ class TesteArquivo(ComArquivo):
         with caminho.open("wb") as arquivo:
             arquivo.truncate(validation.MAX_BYTES_CSV + 1)
         with (
-            mock.patch.object(Path, "open", side_effect=AssertionError("aberto")),
+            mock.patch.object(
+                arquivos.os, "open", side_effect=AssertionError("aberto")
+            ),
             self.assertRaisesRegex(ArquivoInvalido, "bytes"),
         ):
             validar_csv(caminho, HOJE)
@@ -174,6 +179,73 @@ class TesteArquivo(ComArquivo):
         ):
             validar_csv(self.gravar(conteudo), HOJE)
         validar_linha.assert_not_called()
+
+    def test_fifo_e_recusada_sem_bloquear(self):
+        caminho = self.pasta / "entregas.csv"
+        os.mkfifo(caminho)
+        with limite_de_tempo(5), self.assertRaisesRegex(ArquivoInvalido, "comum"):
+            validar_csv(caminho, HOJE)
+
+    def test_dispositivo_e_recusado_sem_ler(self):
+        with limite_de_tempo(5), self.assertRaisesRegex(ArquivoInvalido, "comum"):
+            validar_csv(Path("/dev/zero"), HOJE)
+
+    def test_fifo_trocada_depois_do_stat_e_recusada_sem_bloquear(self):
+        caminho = self.pasta / "entregas.csv"
+        os.mkfifo(caminho)
+        falso = stat_falso(caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            limite_de_tempo(5),
+            self.assertRaisesRegex(ArquivoInvalido, "comum"),
+        ):
+            validar_csv(caminho, HOJE)
+
+    def test_arquivo_maior_que_o_stat_dizia_e_recusado_no_fstat(self):
+        caminho = self.gravar("x" * (validation.MAX_BYTES_CSV + 1))
+        falso = stat_falso(caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            self.assertRaisesRegex(ArquivoInvalido, "bytes"),
+        ):
+            validar_csv(caminho, HOJE)
+
+    def test_leitura_para_no_teto_mesmo_se_stat_e_fstat_enganarem(self):
+        uma = linha() + "\n"
+        quantas = validation.MAX_BYTES_CSV // len(uma) + 10
+        self.assertLess(quantas, validation.MAX_LINHAS_CSV * 10)
+        caminho = self.gravar(CABECALHO + "\n" + uma * quantas)
+        falso = stat_falso(caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "fstat", return_value=falso),
+            mock.patch.object(validation, "MAX_LINHAS_CSV", quantas + 10),
+            mock.patch.object(validation, "validar_linha") as validar_linha,
+            self.assertRaisesRegex(ArquivoInvalido, "durante a leitura"),
+        ):
+            validar_csv(caminho, HOJE)
+        validar_linha.assert_not_called()
+
+    def test_arquivo_que_cresce_entre_os_passes_e_recusado(self):
+        crescimentos = {
+            "linha nova": "\n" + linha(id="2", nf="100000002"),
+            "linha mais longa": "xxxx",
+        }
+        leitor_real = validation.csv.reader
+        for nome, acrescimo in crescimentos.items():
+            with self.subTest(nome):
+                caminho = self.gravar(CABECALHO + "\n" + linha())
+
+                def crescer_e_ler(arquivo, **opcoes):
+                    with caminho.open("a", encoding="utf-8") as saida:
+                        saida.write(acrescimo)
+                    return leitor_real(arquivo, **opcoes)
+
+                with (
+                    mock.patch.object(validation.csv, "reader", crescer_e_ler),
+                    self.assertRaisesRegex(ArquivoInvalido, "mudou"),
+                ):
+                    validar_csv(caminho, HOJE)
 
     def test_arquivo_no_limite_de_linhas_e_processado(self):
         conteudo = "\n".join([CABECALHO] + [linha(id="1")])

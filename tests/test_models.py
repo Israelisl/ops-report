@@ -20,6 +20,43 @@ class TesteRejeicao(unittest.TestCase):
             rejeicao.valor = "outro"
 
 
+INVISIVEIS = {
+    "\u202e": "\\u202e",
+    "\u200b": "\\u200b",
+    "\u2028": "\\u2028",
+    "\ufeff": "\\ufeff",
+    "\x1b": "\\u001b",
+    "\U000e0001": "\\U000e0001",
+}
+
+
+class TesteTextoVisivel(unittest.TestCase):
+    def test_caractere_nao_imprimivel_vira_escape_visivel(self):
+        for cru, visivel in INVISIVEIS.items():
+            with self.subTest(cru=repr(cru)):
+                self.assertEqual(models.texto_visivel(f"a{cru}b"), f"a{visivel}b")
+
+    def test_texto_imprimivel_com_acento_fica_igual(self):
+        for texto in ("São João", "D'Ávila", "<b>x</b>", "a b", ""):
+            with self.subTest(texto=texto):
+                self.assertEqual(models.texto_visivel(texto), texto)
+
+
+class TesteRejeicaoNeutralizada(unittest.TestCase):
+    def test_valor_guardado_nao_tem_caractere_cru(self):
+        cru = "".join(INVISIVEIS)
+        rejeicao = Rejeicao(1, "origem", f"Santos{cru}fim", "caractere de controle")
+        self.assertEqual(
+            rejeicao.valor, "Santos" + "".join(INVISIVEIS.values()) + "fim"
+        )
+        self.assertTrue(rejeicao.valor.isprintable())
+
+    def test_valor_neutralizado_continua_com_teto(self):
+        rejeicao = Rejeicao(1, "origem", "\u202e" * 200, "caractere de controle")
+        self.assertEqual(len(rejeicao.valor), models.TAMANHO_VALOR_REJEICAO)
+        self.assertTrue(rejeicao.valor.isprintable())
+
+
 class TesteRunId(unittest.TestCase):
     def test_padrao_aceita_o_formato_fixo(self):
         self.assertTrue(models.RUN_ID.fullmatch("20261217T060000Z-ab12cd34"))

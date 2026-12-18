@@ -1,11 +1,18 @@
+import os
 import random
 import tempfile
 import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from ops_report import generator, logs
+from ops_report import arquivos, generator, logs
+from tests.apoio import (
+    escrever_log_de_tipos_distintos,
+    limite_de_tempo,
+    stat_falso,
+)
 
 
 class TesteInterpretarLinha(unittest.TestCase):
@@ -266,7 +273,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.caminho.mkdir()
         with self.assertLogs("ops_report.logs", "ERROR"):
             resumo = logs.analisar_log(self.caminho)
-        self.assertEqual(resumo["falha"], "arquivo de log ilegível: IsADirectoryError")
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
 
     def test_arquivo_acima_do_limite_nem_e_lido(self):
         self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
@@ -287,6 +294,66 @@ class TesteAnalisarLog(unittest.TestCase):
             ["WARNING:ops_report.logs:log com 1 linha(s) fora do padrão"],
         )
 
+    def test_fifo_vira_falha_sem_bloquear(self):
+        os.mkfifo(self.caminho)
+        with limite_de_tempo(5), self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_dispositivo_vira_falha_sem_ler(self):
+        with limite_de_tempo(5), self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(Path("/dev/zero"))
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_fifo_trocada_depois_do_stat_e_recusada_sem_bloquear(self):
+        # Simula a troca entre a conferência e a abertura: o stat diz arquivo
+        # comum, mas o que se abre é uma FIFO sem ninguém escrevendo.
+        os.mkfifo(self.caminho)
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            limite_de_tempo(5),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_arquivo_maior_que_o_stat_dizia_e_recusado_no_fstat(self):
+        self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(
+            resumo["falha"],
+            f"log com {logs.MAX_BYTES_LOG + 1} bytes, acima de {logs.MAX_BYTES_LOG}",
+        )
+
+    def test_leitura_para_no_teto_mesmo_se_stat_e_fstat_enganarem(self):
+        linha = b"2026-12-01 06:00:00 INFO ok\n"
+        self.caminho.write_bytes(linha * (logs.MAX_BYTES_LOG // len(linha) + 10))
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "fstat", return_value=falso),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(
+            resumo["falha"],
+            f"log passou de {logs.MAX_BYTES_LOG} bytes durante a leitura",
+        )
+        self.assertEqual(resumo["linhas"], 0)
+
+    def test_poucos_tipos_aparecem_todos_e_sem_tipo_vira_outros(self):
+        resumo = self.analisar("\n".join(LINHAS_VALIDAS))
+        self.assertEqual(
+            resumo["erros_por_tipo"],
+            {"Falha na balança": 2, "Falha de conexão": 1, "outros": 1},
+        )
+
     def test_log_do_gerador_nao_tem_linha_fora_do_padrao(self):
         linhas = generator.criar_log(random.Random(generator.SEED), 300)
         resumo = self.analisar("\n".join(linhas) + "\n")
@@ -297,6 +364,49 @@ class TesteAnalisarLog(unittest.TestCase):
             set(resumo["erros_por_tipo"]),
             {"Falha na balança", "Falha de conexão", "Falha na impressão"},
         )
+
+
+class TesteTetoDeTipos(unittest.TestCase):
+    """Log hostil com milhares de tipos distintos não gera resumo sem fim."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.caminho = Path(temporaria.name) / "operacoes.log"
+
+    def test_log_no_tamanho_maximo_com_tipos_distintos_tem_resumo_limitado(self):
+        erros = escrever_log_de_tipos_distintos(self.caminho, logs.MAX_BYTES_LOG)
+        self.assertEqual(self.caminho.stat().st_size, logs.MAX_BYTES_LOG)
+        resumo = logs.analisar_log(self.caminho)
+        self.assertIsNone(resumo["falha"])
+        self.assertLessEqual(len(resumo["erros_por_tipo"]), logs.MAX_TIPOS_ERRO + 1)
+        self.assertEqual(sum(resumo["erros_por_tipo"].values()), erros)
+        self.assertEqual(resumo["por_nivel"]["ERROR"], erros)
+
+    def test_restante_dos_tipos_soma_em_outros(self):
+        linhas = [
+            f"2026-12-01 06:00:00 ERROR Tipo {letra}: x"
+            for indice, letra in enumerate("abcdefghijklmnopqrstuvwxy")
+            for _ in range(indice + 1)
+        ]
+        self.caminho.write_text("\n".join(linhas), encoding="utf-8")
+        tipos = logs.analisar_log(self.caminho)["erros_por_tipo"]
+        self.assertEqual(logs.MAX_TIPOS_ERRO, 20)
+        self.assertEqual(len(tipos), 21)
+        self.assertEqual(tipos["Tipo y"], 25)
+        self.assertNotIn("Tipo e", tipos)
+        self.assertEqual(tipos["outros"], 1 + 2 + 3 + 4 + 5)
+
+    def test_tipo_novo_depois_do_teto_de_distintos_conta_em_outros(self):
+        # Prova o teto durante a leitura: "Tardio" é o mais frequente, mas chega
+        # depois de MAX_TIPOS_DISTINTOS tipos e não ganha contador próprio.
+        erros = escrever_log_de_tipos_distintos(self.caminho, 60_000)
+        self.assertGreater(erros, logs.MAX_TIPOS_DISTINTOS)
+        with self.caminho.open("a", encoding="utf-8") as arquivo:
+            arquivo.write("2026-12-01 06:00:00 ERROR Tardio: x\n" * 50)
+        tipos = logs.analisar_log(self.caminho)["erros_por_tipo"]
+        self.assertNotIn("Tardio", tipos)
+        self.assertGreaterEqual(tipos["outros"], 50)
 
 
 if __name__ == "__main__":

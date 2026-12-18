@@ -1,19 +1,27 @@
 import csv
 import logging
 import re
+import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import TextIO
 
-from ops_report.models import STATUS_PERMITIDOS, Entrega, Rejeicao
+from ops_report.arquivos import ArquivoRecusado, abrir_arquivo_comum
+from ops_report.models import (
+    STATUS_PERMITIDOS,
+    TAMANHO_VALOR_REJEICAO,
+    Entrega,
+    Rejeicao,
+)
 
 logger = logging.getLogger(__name__)
 
 COLUNAS = tuple(campo.name for campo in fields(Entrega))
 MAX_BYTES_CSV = 5 * 1024 * 1024
 MAX_LINHAS_CSV = 10_000
-TAMANHO_VALOR_REJEICAO = 200
 
 # Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
 # cada campo fica com a regex.
@@ -44,6 +52,9 @@ FOTO = re.compile(r"[A-Za-z0-9_-]{1,63}\.(?:jpg|jpeg|png)")
 _LETRA = r"[^\W\d_]"
 MOTORISTA = re.compile(rf"{_LETRA}+(?:(?:[.'-]|\.? ){_LETRA}+)*\.?")
 CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Controle, formatação (U+202E inverte a direção do texto, U+200B tem largura
+# zero), separador de linha e de parágrafo, uso privado e não atribuído.
+CATEGORIAS_INVISIVEIS = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn"})
 # Com errors="surrogateescape", cada byte que não é UTF-8 válido vira um
 # caractere entre U+DC80 e U+DCFF, e a leitura segue até o fim do arquivo.
 BYTE_INVALIDO = re.compile("[\udc80-\udcff]")
@@ -108,7 +119,9 @@ def checar_campo(campo: str, valor: str) -> str | None:
     """Devolve o motivo da rejeição sintática, ou None se o campo for válido."""
     if len(valor) > TAMANHO_MAXIMO[campo]:
         return f"tamanho acima de {TAMANHO_MAXIMO[campo]}"
-    if CONTROLE.search(valor):
+    if CONTROLE.search(valor) or any(
+        unicodedata.category(c) in CATEGORIAS_INVISIVEIS for c in valor
+    ):
         return "caractere de controle"
     if not _formato_valido(campo, valor):
         return "formato inválido"
@@ -259,23 +272,51 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
     return resultado
 
 
+def _linhas_com_teto(
+    arquivo: TextIO, max_caracteres: int, max_linhas: int, motivo: str
+) -> Iterator[str]:
+    """Entrega as linhas e levanta ArquivoInvalido(motivo) ao passar de um teto.
+
+    O readline nunca lê mais que o que falta do teto, então nem uma linha sem
+    fim carrega o arquivo inteiro na memória.
+    """
+    caracteres = linhas = 0
+    while linha := arquivo.readline(max_caracteres - caracteres + 1):
+        caracteres += len(linha)
+        linhas += 1
+        if caracteres > max_caracteres or linhas > max_linhas:
+            raise ArquivoInvalido(motivo)
+        yield linha
+
+
 def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
     """Lê o CSV em streaming e separa válidas, rejeições e falhas técnicas.
 
     Levanta ArquivoInvalido quando o arquivo passa dos limites ou o cabeçalho
     não segue o contrato; qualquer problema numa linha fica só naquela linha.
+    O primeiro passe mede linhas e caracteres; o segundo não aceita ler mais
+    que isso, o que recusa um arquivo que cresceu entre os dois passes.
     """
     hoje = hoje or datetime.now(UTC).date()
-    tamanho = caminho.stat().st_size
-    if tamanho > MAX_BYTES_CSV:
-        raise ArquivoInvalido(f"CSV com {tamanho} bytes, acima de {MAX_BYTES_CSV}")
-    with caminho.open(
-        encoding="utf-8", errors="surrogateescape", newline=""
-    ) as arquivo:
-        total = sum(1 for _ in arquivo)
-        if total > MAX_LINHAS_CSV + 1:
-            raise ArquivoInvalido(
-                f"CSV com {total} linhas, acima de {MAX_LINHAS_CSV} mais o cabeçalho"
-            )
+    try:
+        arquivo = abrir_arquivo_comum(
+            caminho, MAX_BYTES_CSV, errors="surrogateescape", newline=""
+        )
+    except ArquivoRecusado as erro:
+        raise ArquivoInvalido(f"CSV {erro}") from None
+    with arquivo:
+        linhas = caracteres = 0
+        for linha in _linhas_com_teto(
+            arquivo,
+            MAX_BYTES_CSV,
+            MAX_LINHAS_CSV + 1,
+            f"CSV acima de {MAX_BYTES_CSV} bytes ou de {MAX_LINHAS_CSV} linhas "
+            "mais o cabeçalho durante a leitura",
+        ):
+            linhas += 1
+            caracteres += len(linha)
         arquivo.seek(0)
-        return _validar_linhas(csv.reader(arquivo, strict=True), hoje)
+        segundo_passe = _linhas_com_teto(
+            arquivo, caracteres, linhas, "CSV mudou entre os dois passes da leitura"
+        )
+        return _validar_linhas(csv.reader(segundo_passe, strict=True), hoje)

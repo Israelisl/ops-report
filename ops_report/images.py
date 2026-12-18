@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from ops_report.arquivos import gravacao_atomica, sem_bloquear
 from ops_report.validation import FOTO
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ FORMATOS_ACEITOS = ("JPEG", "PNG")
 LADO_MAXIMO = 1600
 LADO_MINIATURA = 200
 QUALIDADE_JPEG = 85
+MODO_PASTA = 0o750
 
 
 class ImagemInvalida(Exception):
@@ -82,9 +84,10 @@ def abrir_imagem(caminho: Path) -> Image.Image:
     """Abre a foto e devolve a imagem com os pixels já carregados em memória.
 
     Antes de decodificar qualquer pixel confere, nesta ordem: tamanho em bytes,
-    formato real pelo conteúdo, extensão compatível e número de pixels.
+    formato real pelo conteúdo, extensão compatível e número de pixels. Abre
+    sem bloquear: se a foto virou FIFO depois do is_file(), o fstat recusa.
     """
-    with caminho.open("rb") as arquivo:
+    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
         info = os.fstat(arquivo.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ImagemInvalida("não é um arquivo comum")
@@ -126,7 +129,11 @@ def para_rgb(imagem: Image.Image) -> Image.Image:
 def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
     copia = imagem.copy()
     copia.thumbnail((lado, lado))
-    copia.save(destino, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
+    try:
+        with gravacao_atomica(destino) as arquivo:
+            copia.save(arquivo, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
+    except FileExistsError:
+        raise ImagemInvalida(f"temporário de {destino.name} já existe") from None
 
 
 def _processar(
@@ -159,7 +166,11 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
     base, saida = origem.resolve(), saida.resolve()
     if base.is_relative_to(saida) or saida.is_relative_to(base):
         raise ValueError("a pasta de saída não pode conter nem estar na de origem")
-    (saida / "miniaturas").mkdir(parents=True, exist_ok=True)
+    miniaturas = saida / "miniaturas"
+    saida.mkdir(mode=MODO_PASTA, parents=True, exist_ok=True)
+    miniaturas.mkdir(mode=MODO_PASTA, exist_ok=True)
+    if miniaturas.is_symlink() or not miniaturas.is_dir():
+        raise ValueError("a pasta de miniaturas não pode ser link nem arquivo")
 
     resultado = ResultadoImagens()
     saidas_usadas: set[str] = set()
