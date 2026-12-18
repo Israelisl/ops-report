@@ -47,6 +47,13 @@ CABECALHOS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'",
 }
+# Painel: CSS, fontes e imagens só do próprio servidor; nenhum script, nem
+# inline. Sem 'unsafe-inline', um HTML injetado não executa nem estiliza.
+CSP_PAINEL = (
+    "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+    "script-src 'none'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
 
 
 def _erro(codigo: int) -> tuple[Response, int]:
@@ -179,17 +186,20 @@ def create_app(config: ConfigAPI) -> Flask:
     @app.after_request
     def _cabecalhos(resposta: Response) -> Response:
         resposta.headers.update(CABECALHOS)
+        if _no_painel():
+            resposta.headers["Content-Security-Policy"] = CSP_PAINEL
         return resposta
 
     painel_ligado = config.senha_painel is not None
 
+    def _no_painel() -> bool:
+        return painel_ligado and (
+            request.path == "/painel" or request.path.startswith("/painel/")
+        )
+
     def _resposta_de_erro(codigo: int) -> tuple[Response, int]:
         """No painel, página HTML genérica; no resto, o JSON da API."""
-        if painel_ligado and (
-            request.path == "/painel" or request.path.startswith("/painel/")
-        ):
-            return pagina_de_erro(codigo)
-        return _erro(codigo)
+        return pagina_de_erro(codigo) if _no_painel() else _erro(codigo)
 
     @app.errorhandler(HTTPException)
     def _erro_http(erro: HTTPException):

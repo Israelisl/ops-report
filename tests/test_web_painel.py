@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 from ops_report.config import ConfigAPI
 from ops_report.web import db
@@ -330,6 +331,76 @@ class TestErros(BasePainel):
     def test_erros_da_api_seguem_em_json(self):
         resposta = self.cliente.get("/v1/nada", headers={"Authorization": "x"})
         self.assertEqual(resposta.mimetype, "application/json")
+
+
+class TestCabecalhos(BasePainel):
+    def test_csp_restritiva_em_pagina_erro_e_estatico(self):
+        for resposta in (
+            self.get(),
+            self.get("/painel/nada"),
+            self.get(headers={}),
+            self.get("/painel/static/favicon.svg"),
+        ):
+            with self.subTest(codigo=resposta.status_code):
+                csp = resposta.headers["Content-Security-Policy"]
+                for diretiva in (
+                    "default-src 'self'",
+                    "style-src 'self'",
+                    "font-src 'self'",
+                    "img-src 'self'",
+                    "script-src 'none'",
+                    "frame-ancestors 'none'",
+                ):
+                    self.assertIn(diretiva, csp)
+                self.assertNotIn("unsafe-inline", csp)
+                self.assertNotIn("unsafe-eval", csp)
+                self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(resposta.headers["X-Frame-Options"], "DENY")
+
+    def test_api_mantem_a_csp_dela(self):
+        resposta = self.cliente.get("/health")
+        self.assertEqual(
+            resposta.headers["Content-Security-Policy"], "default-src 'none'"
+        )
+
+
+class TestEstatico(BasePainel):
+    def test_arquivo_estatico_sai_com_tipo_certo_e_nosniff(self):
+        resposta = self.get("/painel/static/favicon.svg")
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "image/svg+xml")
+        self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+
+    def test_estatico_tambem_exige_senha(self):
+        self.assertEqual(
+            self.get("/painel/static/favicon.svg", headers={}).status_code, 401
+        )
+
+    def test_caminho_fora_da_pasta_estatica_da_404(self):
+        for caminho in (
+            "/painel/static/../painel.py",
+            "/painel/static/%2e%2e/painel.py",
+            "/painel/static/..%2fpainel.py",
+            "/painel/static/%2e%2e%2fpainel.py",
+            "/painel/static/css/../../painel.py",
+            "/painel/static//etc/passwd",
+            "/painel/static/%2fetc%2fpasswd",
+            "/painel/static/..%5cpainel.py",
+            "/painel/static/nada.css",
+        ):
+            with self.subTest(caminho=caminho):
+                # Barra dupla recebe 308 para o caminho com uma barra só,
+                # ainda dentro de /painel/static/, que então dá 404.
+                resposta = self.cliente.get(
+                    caminho, headers=CERTA, follow_redirects=True
+                )
+                self.assertEqual(resposta.status_code, 404)
+                for anterior in resposta.history:
+                    destino = urlsplit(anterior.headers["Location"])
+                    self.assertIn(destino.netloc, ("", "localhost:5000"))
+                    self.assertTrue(destino.path.startswith("/painel/static/"))
+                self.assertNotIn(b"import", resposta.data)
+                self.assertNotIn(b"root:", resposta.data)
 
 
 class TestPainelDesligado(unittest.TestCase):
