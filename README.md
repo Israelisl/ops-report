@@ -39,6 +39,8 @@ python -m ops_report.generator
 | `--proporcao-erros P` | `0.1` | Fração das entregas com um erro proposital (de `0` até menos de `1`) |
 | `--maliciosos` | desligado | Acrescenta 5 entregas com entradas hostis, usadas para testar as defesas |
 
+A cada execução, `data/input/` é substituída por inteiro: o conjunto novo é montado numa pasta ao lado e só entra no lugar no fim. Se a geração falhar, o conjunto anterior fica intacto. Arquivos colocados à mão em `data/input/` são apagados na geração seguinte. Se o processo for encerrado à força, as pastas temporárias `.input.antiga-*` e `.input.nova-*` ficam para trás e a próxima geração as apaga; se isso acontecer no instante da troca, `data/input/` pode ficar ausente até lá.
+
 São gerados `entregas.csv` (200 entregas), `operacoes.log` (300 linhas) e `imagens/` (20 comprovantes em JPEG). Uma mesma foto pode comprovar mais de uma entrega.
 
 ### Contrato do `entregas.csv`
