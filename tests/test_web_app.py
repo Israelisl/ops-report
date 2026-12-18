@@ -279,5 +279,33 @@ class TestGetReports(BaseReports):
                 self.assertEqual(resposta.headers.get(nome), valor)
 
 
+class TestLimiteGeral(BaseReports):
+    limites = {"limite_geral": "3 per minute"}
+
+    def test_passar_do_limite_devolve_429_generico_com_cabecalhos(self):
+        for _ in range(3):
+            self.assertEqual(self.cliente.get("/health").status_code, 200)
+        resposta = self.cliente.get("/health")
+        self.assertErroGenerico(resposta, 429)
+        self.assertEqual(resposta.headers["X-Frame-Options"], "DENY")
+
+    def test_limite_vale_tambem_para_a_api(self):
+        for _ in range(3):
+            self.assertEqual(self.listar().status_code, 200)
+        self.assertErroGenerico(self.listar(), 429)
+
+
+class TestLimite401(BaseReports):
+    limites = {"limite_geral": "100 per minute", "limite_401": "2 per minute"}
+
+    def test_respostas_401_tem_limite_menor(self):
+        errado = {"Authorization": f"Bearer {TOKEN[:-1]}Z"}
+        for _ in range(5):
+            self.assertEqual(self.listar().status_code, 200)
+        for _ in range(2):
+            self.assertErroGenerico(self.listar(headers=errado), 401)
+        self.assertErroGenerico(self.listar(headers=errado), 429)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,8 @@ import sqlite3
 from datetime import UTC, datetime
 
 from flask import Blueprint, Flask, Response, abort, g, jsonify, request
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from werkzeug.exceptions import HTTPException
 
 from ops_report.config import ConfigAPI
@@ -187,5 +189,20 @@ def create_app(config: ConfigAPI) -> Flask:
     def health():
         return {"status": "ok"}
 
-    app.register_blueprint(_rotas_v1(config))
+    # Limite por IP, guardado na memória do processo. O limite de 401 só conta
+    # respostas 401, mas quando estoura vale para todo pedido daquele IP.
+    limiter = Limiter(
+        get_remote_address,
+        app=app,
+        default_limits=[config.limite_geral],
+        storage_uri="memory://",
+        headers_enabled=False,
+    )
+    v1 = _rotas_v1(config)
+    limiter.limit(
+        config.limite_401,
+        deduct_when=lambda resposta: resposta.status_code == 401,
+        override_defaults=False,
+    )(v1)
+    app.register_blueprint(v1)
     return app
