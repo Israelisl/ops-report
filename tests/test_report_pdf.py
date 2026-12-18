@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import re
 import tempfile
 import unittest
@@ -301,6 +302,69 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertNotIn(b"/Subtype /Image", conteudo)
         self.assertEqual(len(logs.records), 2)
         self.assertIn("'a.jpg'", logs.output[0])
+
+
+class TesteDestinoDoPdf(unittest.TestCase):
+    """O PDF só é gravado dentro da pasta de relatórios, nunca através de link."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.pasta = self.raiz / "relatorios"
+        self.pasta.mkdir()
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+        self.nome = report_pdf.nome_arquivo(RUN_ID, DATA)
+
+    def arquivos(self) -> list[Path]:
+        return sorted(p for p in self.raiz.rglob("*") if not p.is_dir())
+
+    def test_run_id_com_barra_ponto_ponto_nao_grava_nada_fora_da_pasta(self):
+        for run_id in ("../fora/x", "../../x", "..", "x/../../y"):
+            with self.subTest(run_id=run_id):
+                dados = dataclasses.replace(preparar(), run_id=run_id)
+                with self.assertRaises(ValueError):
+                    report_pdf.gerar_pdf(dados, self.pasta)
+                self.assertEqual(self.arquivos(), [])
+
+    def test_destino_que_e_link_para_fora_e_recusado(self):
+        alvo = self.fora / "alvo.pdf"
+        (self.pasta / self.nome).symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "fora da pasta"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertFalse(alvo.exists())
+
+    def test_temporario_que_ja_e_link_simbolico_e_recusado(self):
+        alvo = self.fora / "alvo.pdf"
+        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "link simbólico"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertFalse(alvo.exists())
+        self.assertFalse((self.pasta / self.nome).exists())
+
+    def test_temporario_que_ja_e_link_para_dentro_da_pasta_tambem_e_recusado(self):
+        alvo = self.pasta / "outro.pdf"
+        alvo.write_bytes(b"original")
+        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "link simbólico"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_temporario_existente_nao_e_sobrescrito(self):
+        # Um hardlink com o nome do .tmp apontaria para um arquivo de fora.
+        alvo = self.fora / "alvo.txt"
+        alvo.write_bytes(b"original")
+        (self.pasta / f"{self.nome}.tmp").hardlink_to(alvo)
+        with self.assertRaisesRegex(ValueError, "já existe"):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_pdf_valido_fica_so_na_pasta_e_sem_temporario(self):
+        caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(caminho, self.pasta.resolve() / self.nome)
+        self.assertEqual(self.arquivos(), [caminho])
+        self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
 
 
 if __name__ == "__main__":

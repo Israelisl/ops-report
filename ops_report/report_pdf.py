@@ -225,14 +225,37 @@ def montar_story(dados: DadosRelatorio) -> list:
     ]
 
 
+def destino_pdf(pasta: Path, nome: str) -> tuple[Path, Path]:
+    """Devolve o caminho final e o temporário do PDF, ambos dentro da pasta.
+
+    O resolve() segue links simbólicos: um link com o nome do PDF que aponte
+    para fora da pasta é recusado. O temporário não pode já ser link nenhum,
+    nem para dentro da pasta, porque o ReportLab gravaria através dele.
+    """
+    base = pasta.resolve()
+    caminho = base / nome
+    temporario = caminho.with_name(caminho.name + ".tmp")
+    if temporario.is_symlink():
+        raise ValueError("arquivo temporário do PDF já é um link simbólico")
+    for alvo in (caminho, temporario):
+        if not alvo.resolve().is_relative_to(base):
+            raise ValueError("destino do PDF fora da pasta de relatórios")
+    return caminho, temporario
+
+
 def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     """Grava o relatório em pasta e devolve o caminho do PDF.
 
     O PDF é montado num arquivo temporário e só então renomeado, para nunca
-    deixar um relatório pela metade com o nome final.
+    deixar um relatório pela metade com o nome final. O temporário é criado
+    com "xb" (O_CREAT | O_EXCL): se algo já existe com esse nome, mesmo um
+    link criado depois da conferência ou um hardlink, nada é sobrescrito.
     """
-    caminho = pasta / nome_arquivo(dados.run_id, dados.data)
-    temporario = caminho.with_name(caminho.name + ".tmp")
+    caminho, temporario = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
+    try:
+        arquivo = temporario.open("xb")
+    except FileExistsError:
+        raise ValueError("arquivo temporário do PDF já existe") from None
 
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
@@ -240,18 +263,21 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
         )
 
-    documento = SimpleDocTemplate(
-        str(temporario),
-        pagesize=A4,
-        leftMargin=MARGEM,
-        rightMargin=MARGEM,
-        topMargin=MARGEM,
-        bottomMargin=MARGEM,
-        title=f"Relatório {dados.run_id}",
-        author="ops-report",
-    )
     try:
-        documento.build(montar_story(dados), onFirstPage=rodape, onLaterPages=rodape)
+        with arquivo:
+            documento = SimpleDocTemplate(
+                arquivo,
+                pagesize=A4,
+                leftMargin=MARGEM,
+                rightMargin=MARGEM,
+                topMargin=MARGEM,
+                bottomMargin=MARGEM,
+                title=f"Relatório {dados.run_id}",
+                author="ops-report",
+            )
+            documento.build(
+                montar_story(dados), onFirstPage=rodape, onLaterPages=rodape
+            )
         temporario.replace(caminho)
     finally:
         temporario.unlink(missing_ok=True)
