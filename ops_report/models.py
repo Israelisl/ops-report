@@ -18,3 +18,11 @@ class Entrega:
     valor_frete: Decimal
     status: str
     foto_comprovante: str
+
+
+@dataclass(frozen=True)
+class Rejeicao:
+    linha: int
+    campo: str
+    valor: str
+    motivo: str
