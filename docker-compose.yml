@@ -1,0 +1,9 @@
+# Só para teste manual do e-mail: o Mailpit recebe as mensagens e as mostra em
+# http://localhost:8025 sem entregar a ninguém. As portas ficam só em loopback.
+services:
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: "no"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"

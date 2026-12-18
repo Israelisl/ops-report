@@ -4,13 +4,14 @@ Aplicação prática de automação Python, administração de sistemas e servid
 
 O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
 
-**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos e o relatório em PDF.
+**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos, o relatório em PDF e o envio por e-mail.
 
 ## Requisitos
 
 - Linux (desenvolvido no Ubuntu 26.04)
 - Python 3.14 com `venv`
 - Git
+- Docker com Compose, só para testar o e-mail com o Mailpit
 
 ## Instalação
 
@@ -21,6 +22,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env
+chmod 600 .env
 ```
 
 ## Dados de entrada
@@ -93,6 +95,37 @@ O relatório de cada execução se chama `relatorio-AAAA-MM-DD-<run_id>.pdf`. O 
 - miniaturas dos comprovantes (até 40) e o número de fotos recusadas.
 
 Todo texto que vem do CSV ou do log é escapado antes de virar parágrafo, então marcação como `<script>`, `<img src="file:...">` ou `<a href>` aparece como texto e nunca é interpretada. Uma miniatura ilegível é pulada com um aviso no log, sem impedir o relatório. O arquivo é gravado primeiro com o sufixo `.tmp` e só depois renomeado, para que um PDF pela metade nunca fique com o nome final.
+
+## E-mail
+
+O relatório é enviado por SMTP para os destinatários do `.env`. Nenhum endereço vem do CSV. Para testar sem entregar a ninguém, o `docker-compose.yml` sobe o Mailpit, que recebe as mensagens e as mostra numa página local:
+
+```bash
+docker compose up -d
+python -m ops_report.mailer caminho/relatorio-AAAA-MM-DD-<run_id>.pdf
+```
+
+A mensagem aparece em http://localhost:8025. As portas 1025 (SMTP) e 8025 (página) ficam só em `127.0.0.1`.
+
+| Variável | Regra |
+|---|---|
+| `SMTP_HOST` | Nome ou IPv4 do servidor. `localhost` e `127.0.0.0/8` não usam TLS; qualquer outro exige STARTTLS com certificado verificado |
+| `SMTP_PORTA` | De 1 a 65535 |
+| `SMTP_REMETENTE` | Um endereço, sem nome de exibição |
+| `SMTP_DESTINATARIOS` | Até 10 endereços separados por vírgula |
+| `SMTP_USUARIO` e `SMTP_SENHA` | Opcionais, mas vão juntos e só com TLS |
+
+A configuração é conferida antes de qualquer envio: o `.env` precisa ser um arquivo comum do próprio usuário, com permissão `0600` (ou mais fechada), até 16 KiB, e ter todas as variáveis obrigatórias válidas. Um erro cita só o nome da variável, nunca o valor.
+
+No envio:
+
+- cada conexão tem timeout de 10 s;
+- timeout, conexão recusada ou caída e resposta `4xx` são repetidos até 3 tentativas, com espera de 1 s e depois 2 s; autenticação recusada, certificado inválido e resposta `5xx` não são repetidos;
+- o PDF passa de 10 MiB ou não é um arquivo comum: não é enviado;
+- assunto com quebra de linha ou outro caractere de controle é recusado, para não abrir um cabeçalho novo;
+- o log registra só o tipo do erro e o código SMTP, nunca a senha nem o texto da resposta do servidor.
+
+Uma falha vira aviso no log e o comando termina com código 1, sem levantar exceção; configuração inválida termina com código 2.
 
 ## Verificações
 
