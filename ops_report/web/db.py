@@ -10,6 +10,7 @@ import sqlite3
 from pathlib import Path
 
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
+from ops_report.models import STATUS_FALHA
 
 VERSAO_SCHEMA = 1
 BUSY_TIMEOUT_MS = 5000
@@ -73,6 +74,15 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
+# Sobre todas as execuções; o status de falha entra por parâmetro.
+SQL_RESUMO = """
+SELECT COUNT(*) AS total,
+    TOTAL(status = ?) AS falhas,
+    TOTAL(rejeitadas) AS rejeicoes,
+    (SELECT inicio FROM runs ORDER BY id DESC LIMIT 1) AS ultima
+FROM runs
+"""
+SQL_POR_STATUS = "SELECT status, COUNT(*) AS total FROM runs GROUP BY status"
 # Uma consulta só: a execução vem repetida em cada linha de rejeição, e o
 # total sai da janela, contado antes do LIMIT. Sem rejeição, o LEFT JOIN
 # devolve uma linha com as colunas de rejeição nulas.
@@ -205,6 +215,34 @@ def listar_execucoes(
     limite = max(0, min(limite, MAX_LIMITE))
     linhas = conexao.execute(SQL_LISTAR, (limite, max(0, deslocamento)))
     return [_execucao(linha) for linha in linhas]
+
+
+def _inteiro(valor: object) -> int:
+    """Contagem lida do banco: fora de inteiro não negativo, vira zero."""
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    if isinstance(valor, int) and not isinstance(valor, bool) and valor > 0:
+        return valor
+    return 0
+
+
+def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
+    """Total, falhas técnicas, linhas rejeitadas e início da última gravada."""
+    linha = conexao.execute(SQL_RESUMO, (STATUS_FALHA,)).fetchone()
+    return {
+        "total": _inteiro(linha["total"]),
+        "falhas": _inteiro(linha["falhas"]),
+        "rejeicoes": _inteiro(linha["rejeicoes"]),
+        "ultima": linha["ultima"],
+    }
+
+
+def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:
+    """Quantas execuções há de cada status gravado, numa consulta só."""
+    return {
+        linha["status"]: _inteiro(linha["total"])
+        for linha in conexao.execute(SQL_POR_STATUS)
+    }
 
 
 def buscar_execucao(

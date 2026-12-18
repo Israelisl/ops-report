@@ -276,5 +276,91 @@ class TestGravarELer(BaseBanco):
         self.assertEqual(json.loads(avisos), ["e-mail não enviado"])
 
 
+def gravar_varios(conexao, *runs: tuple[str, str, int]) -> None:
+    """Cada run: (status, inicio, rejeitadas), com run_id em ordem de gravação."""
+    for i, (status, inicio, rejeitadas) in enumerate(runs):
+        contagens = dict(relatorio()["contagens"], rejeitadas=rejeitadas)
+        db.gravar_relatorio(
+            conexao,
+            relatorio(
+                f"20261218T10000{i}Z-0123abcd",
+                status=status,
+                inicio=inicio,
+                contagens=contagens,
+            ),
+            "x",
+        )
+
+
+def inserir_status_direto(conexao, status: str, rejeitadas: object = 0) -> None:
+    """Grava sem passar pela validação da API: o banco é entrada não confiável."""
+    with conexao:
+        conexao.execute(
+            "INSERT INTO runs (run_id, inicio, fim, status, entregas, validas,"
+            " rejeitadas, falhas_tecnicas, fotos_processadas, fotos_rejeitadas,"
+            " avisos, health, recebido_em)"
+            " VALUES (?, 'a', 'b', ?, 0, 0, ?, 0, 0, 0, '[]', NULL, 'x')",
+            (f"direto-{status[:20]}-{rejeitadas!r}", status, rejeitadas),
+        )
+
+
+class TestResumoEContagem(BaseBanco):
+    def test_resumo_de_banco_vazio(self):
+        conexao = self.preparado()
+        self.assertEqual(
+            db.resumir_execucoes(conexao),
+            {"total": 0, "falhas": 0, "rejeicoes": 0, "ultima": None},
+        )
+        self.assertEqual(db.contar_por_status(conexao), {})
+
+    def test_resumo_soma_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "2026-12-18T09:00:00Z", 0),
+            ("concluido_com_rejeicoes", "2026-12-18T11:00:00Z", 4),
+            ("concluido", "2026-12-18T10:00:00Z", 0),
+            ("concluido_com_rejeicoes", "2026-12-18T08:00:00Z", 3),
+        )
+        self.assertEqual(
+            db.resumir_execucoes(conexao),
+            {
+                "total": 4,
+                "falhas": 1,
+                "rejeicoes": 7,
+                # A última gravada, não o maior texto de início.
+                "ultima": "2026-12-18T08:00:00Z",
+            },
+        )
+
+    def test_contagem_por_status_num_group_by(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "a", 0),
+            ("concluido", "a", 0),
+            ("falha", "a", 0),
+        )
+        self.assertEqual(db.contar_por_status(conexao), {"falha": 2, "concluido": 1})
+
+    def test_status_com_payload_de_sql_e_so_mais_um_grupo(self):
+        conexao = self.preparado()
+        inserir_status_direto(conexao, PAYLOAD_SQL)
+        self.assertEqual(db.contar_por_status(conexao), {PAYLOAD_SQL: 1})
+        self.assertEqual(db.resumir_execucoes(conexao)["falhas"], 0)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+    def test_contagem_fora_do_tipo_no_banco_vira_zero(self):
+        conexao = self.preparado()
+        inserir_status_direto(conexao, "concluido", "muitas")
+        inserir_status_direto(conexao, "concluido", -5)
+        self.assertEqual(db.resumir_execucoes(conexao)["rejeicoes"], 0)
+
+    def test_resumo_usa_sql_constante_com_parametro(self):
+        self.assertNotIn("'falha'", db.SQL_RESUMO)
+        self.assertIn("?", db.SQL_RESUMO)
+
+
 if __name__ == "__main__":
     unittest.main()
