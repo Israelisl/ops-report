@@ -5,14 +5,21 @@ import json
 import logging
 import os
 import re
+import socket
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
+from werkzeug.serving import make_server
+
 from ops_report import arquivos as cli_arquivos
 from ops_report import api_client, cli, generator, health, mailer, models
+from ops_report.config import ConfigAPI
+from ops_report.web.app import create_app
 from ops_report.web.relatorio import validar_relatorio
 
 SENHA = "senha-de-teste-que-nao-pode-vazar"
@@ -31,6 +38,7 @@ ENV_COM_SENHA = (
     f"SMTP_SENHA={SENHA}\n"
 )
 SAUDE_OK = health.Saude("ok", 10.0, 20.0, 60.0, ())
+ENVIAR_DE_VERDADE = api_client.enviar_relatorio
 TOKEN_API = "Q7v_x2LmN9-pR4sT8wY1zA6bC3dE5fG0hJkUoIqW"
 
 
@@ -305,6 +313,61 @@ class TesteEnvioParaApi(BaseExecutar):
         self.assertNotIn(TOKEN_API, saida)
         self.verificar.assert_not_called()
         self.registrar.assert_not_called()
+
+
+class TesteExecucaoApareceNaApi(BaseExecutar):
+    """CLI e API de verdade, por HTTP numa porta livre do loopback."""
+
+    @staticmethod
+    def porta_livre() -> int:
+        with socket.socket() as livre:
+            livre.bind(("127.0.0.1", 0))
+            return livre.getsockname()[1]
+
+    def subir_api(self) -> int:
+        porta = self.porta_livre()
+        config = ConfigAPI(
+            token=TOKEN_API, banco=self.raiz / "api" / "ops.db", porta=porta
+        )
+        servidor = make_server("127.0.0.1", porta, create_app(config))
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        return porta
+
+    def test_execucao_da_cli_aparece_no_get_v1_reports(self):
+        porta = self.subir_api()
+        self.registrar.side_effect = ENVIAR_DE_VERDADE
+        self.escrever_env(
+            ENV_LOCAL + f"API_TOKEN={TOKEN_API}\nAPI_URL=http://127.0.0.1:{porta}\n"
+        )
+        self.usar_dados("com_erros")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 2)
+        resumo = self.resumo()
+        self.assertEqual(resumo["avisos"], [])
+        resposta = requests.get(
+            f"http://127.0.0.1:{porta}/v1/reports",
+            headers={"Authorization": f"Bearer {TOKEN_API}"},
+            timeout=(3, 10),
+            allow_redirects=False,
+        )
+        self.assertEqual(resposta.status_code, 200)
+        (execucao,) = resposta.json()["execucoes"]
+        self.assertEqual(execucao["run_id"], resumo["run_id"])
+        self.assertEqual(execucao["contagens"], resumo["contagens"])
+        self.assertGreater(execucao["rejeicoes_registradas"], 0)
+
+    def test_api_fora_do_ar_vira_aviso_de_verdade(self):
+        porta = self.porta_livre()
+        self.registrar.side_effect = ENVIAR_DE_VERDADE
+        self.escrever_env(
+            ENV_LOCAL + f"API_TOKEN={TOKEN_API}\nAPI_URL=http://127.0.0.1:{porta}\n"
+        )
+        self.usar_dados("limpos")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.assertEqual(self.resumo()["avisos"], [cli.AVISO_API])
 
 
 class TesteSaida(BaseExecutar):
