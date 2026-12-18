@@ -136,6 +136,9 @@ def para_rgb(imagem: Image.Image) -> Image.Image:
 
 def _gravar(imagem: Image.Image, lado: int, pasta: int, nome: str) -> None:
     copia = imagem.copy()
+    # O Pillow regrava o comentário do JPEG de entrada (texto não confiável);
+    # a saída não leva nenhum metadado da foto original.
+    copia.info.clear()
     copia.thumbnail((lado, lado))
     try:
         with gravacao_atomica(pasta, nome) as arquivo:

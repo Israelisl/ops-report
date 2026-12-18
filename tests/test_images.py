@@ -181,6 +181,28 @@ class TesteProcessarImagens(BaseComPastas):
             with self.subTest(pasta=pasta.name):
                 self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o750)
 
+    def test_metadados_da_foto_de_entrada_nao_passam_para_a_saida(self):
+        exif = Image.Exif()
+        exif[0x010E] = "EXIF-HOSTIL"
+        Image.new("RGB", (50, 50), "red").save(
+            self.origem / "a.jpg",
+            "JPEG",
+            comment="<script>COMENTARIO-HOSTIL</script>\u202e".encode(),
+            exif=exif,
+            icc_profile=b"ICC-HOSTIL" * 10,
+        )
+        resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.rejeicoes, [])
+        for caminho in (self.saida / "a.jpg", self.saida / "miniaturas" / "a.jpg"):
+            with self.subTest(saida=caminho.parent.name):
+                conteudo = caminho.read_bytes()
+                for marca in (b"HOSTIL", b"\xe2\x80\xae", b"Exif"):
+                    self.assertNotIn(marca, conteudo)
+                with Image.open(caminho) as gravada:
+                    self.assertNotIn("comment", gravada.info)
+                    self.assertNotIn("exif", gravada.info)
+                    self.assertNotIn("icc_profile", gravada.info)
+
     def test_grava_jpeg_reduzido_e_miniatura_mantendo_a_proporcao(self):
         salvar(self.origem / "larga.png", "PNG", tamanho=(3200, 1600), modo="RGBA")
         resultado = self.processar(["larga.png"])
