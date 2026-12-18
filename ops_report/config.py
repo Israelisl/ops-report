@@ -1,3 +1,4 @@
+import hmac
 import ipaddress
 import re
 import urllib.parse
@@ -35,6 +36,7 @@ MAX_URL = 2048
 # secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
 # menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
 MIN_DISTINTOS_TOKEN = 16
+MIN_SENHA_PAINEL = 16
 
 
 class ConfigInvalida(Exception):
@@ -71,6 +73,8 @@ class ConfigAPI:
     limite_geral: str = LIMITE_GERAL_PADRAO
     limite_401: str = LIMITE_401_PADRAO
     porta: int = PORTA_API_PADRAO
+    # Sem senha, o painel fica desligado; a API segue de pé.
+    senha_painel: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.token, str) or not TOKEN_API.fullmatch(self.token):
@@ -78,6 +82,20 @@ class ConfigAPI:
                 "API_TOKEN inválido: use 32 a 256 caracteres "
                 "gerados com secrets.token_urlsafe(32)"
             )
+        senha = self.senha_painel
+        if senha is None:
+            return
+        if (
+            not isinstance(senha, str)
+            or not MIN_SENHA_PAINEL <= len(senha) <= MAX_SENHA
+            or not senha.isprintable()
+        ):
+            raise ConfigInvalida(
+                f"PAINEL_SENHA inválida: use {MIN_SENHA_PAINEL} a {MAX_SENHA} "
+                "caracteres visíveis"
+            )
+        if hmac.compare_digest(senha.encode("utf-8"), self.token.encode("utf-8")):
+            raise ConfigInvalida("PAINEL_SENHA não pode repetir o API_TOKEN")
 
 
 @dataclass(frozen=True)
@@ -212,15 +230,18 @@ def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
 
 
 def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
-    """Lê API_TOKEN do .env na partida; ausente ou fraco impede a API de subir.
+    """Lê API_TOKEN e PAINEL_SENHA do .env; token ausente ou fraco impede a partida.
 
     A variedade é exigida aqui e não no ConfigAPI: os testes usam um token
     fixo de pouca variedade, que este caminho recusa se for copiado para o .env.
     """
-    token = ler_env(caminho).get("API_TOKEN")
+    valores = ler_env(caminho)
+    token = valores.get("API_TOKEN")
     if not token:
         raise ConfigInvalida("falta no .env: API_TOKEN")
-    return ConfigAPI(token=_token_forte(token))
+    return ConfigAPI(
+        token=_token_forte(token), senha_painel=valores.get("PAINEL_SENHA") or None
+    )
 
 
 def _token_forte(token: str) -> str:

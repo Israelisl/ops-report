@@ -370,6 +370,57 @@ class TestCarregarApi(BaseEnv):
         self.assertNotIn(TOKEN, repr(ConfigAPI(token=TOKEN)))
 
 
+SENHA_PAINEL = "cavalo-correto-bateria-grampo"
+
+
+class TestSenhaDoPainel(BaseEnv):
+    def setUp(self):
+        super().setUp()
+        self.token = secrets.token_urlsafe(32)
+
+    def carregar(self, linha: str) -> ConfigAPI:
+        self.gravar(f"API_TOKEN={self.token}\n{linha}\n")
+        return carregar_api(self.env)
+
+    def falha(self, linha: str) -> str:
+        with self.assertRaises(ConfigInvalida) as contexto:
+            self.carregar(linha)
+        return str(contexto.exception)
+
+    def test_sem_a_variavel_o_painel_fica_desligado(self):
+        for linha in ("", "PAINEL_SENHA="):
+            with self.subTest(linha=linha):
+                self.assertIsNone(self.carregar(linha).senha_painel)
+
+    def test_le_a_senha_inclusive_com_acento(self):
+        for senha in (SENHA_PAINEL, "sen\u00e7a-com-acento-\u00e9-longa"):
+            with self.subTest(senha=senha):
+                config = self.carregar(f"PAINEL_SENHA={senha}")
+                self.assertEqual(config.senha_painel, senha)
+
+    def test_senha_curta_longa_ou_com_controle_e_recusada(self):
+        for senha in ("curta", "a" * 15 + "b" * 242, SENHA_PAINEL + "\u202e"):
+            with self.subTest(tamanho=len(senha)):
+                mensagem = self.falha(f"PAINEL_SENHA={senha}")
+                self.assertIn("PAINEL_SENHA inválida", mensagem)
+                self.assertNotIn(senha, mensagem)
+
+    def test_senha_igual_ao_token_e_recusada(self):
+        mensagem = self.falha(f"PAINEL_SENHA={self.token}")
+        self.assertIn("PAINEL_SENHA", mensagem)
+        self.assertNotIn(self.token, mensagem)
+
+    def test_config_criada_direto_tambem_valida(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel="curta")
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel=b"bytes-nao-sao-senha-valida")
+
+    def test_senha_nao_aparece_no_repr(self):
+        config = ConfigAPI(token=TOKEN, senha_painel=SENHA_PAINEL)
+        self.assertNotIn(SENHA_PAINEL, repr(config))
+
+
 class TestCarregarClienteApi(BaseEnv):
     def setUp(self):
         super().setUp()
