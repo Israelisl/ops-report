@@ -1,5 +1,6 @@
 import ipaddress
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,8 @@ BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
 PORTA_API_PADRAO = 5000
+API_URL_PADRAO = "http://127.0.0.1:5000"
+MAX_URL = 2048
 # secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
 # menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
 MIN_DISTINTOS_TOKEN = 16
@@ -75,6 +78,14 @@ class ConfigAPI:
                 "API_TOKEN inválido: use 32 a 256 caracteres "
                 "gerados com secrets.token_urlsafe(32)"
             )
+
+
+@dataclass(frozen=True)
+class ConfigClienteAPI:
+    """Destino do POST /v1/reports: URL já validada, sem barra no fim."""
+
+    url: str
+    token: str = field(repr=False)
 
 
 def ler_env(caminho: Path) -> dict[str, str]:
@@ -209,10 +220,62 @@ def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
     token = ler_env(caminho).get("API_TOKEN")
     if not token:
         raise ConfigInvalida("falta no .env: API_TOKEN")
-    config = ConfigAPI(token=token)
+    return ConfigAPI(token=_token_forte(token))
+
+
+def _token_forte(token: str) -> str:
+    ConfigAPI(token=token)
     if len(set(token)) < MIN_DISTINTOS_TOKEN:
         raise ConfigInvalida(
             "API_TOKEN fraco: poucos caracteres diferentes; "
             "gere com secrets.token_urlsafe(32)"
         )
-    return config
+    return token
+
+
+def _url_api(url: str) -> str:
+    """http(s) com host e porta, sem usuário, caminho, query nem fragmento.
+
+    Fora do loopback só https: o token vai no cabeçalho de cada envio.
+    """
+    if len(url) > MAX_URL or not (url.isascii() and url.isprintable()):
+        raise ConfigInvalida("API_URL inválida")
+    try:
+        partes = urllib.parse.urlsplit(url)
+        porta = partes.port
+    except ValueError:
+        raise ConfigInvalida("API_URL inválida") from None
+    host = partes.hostname or ""
+    if (
+        partes.scheme not in ("http", "https")
+        or partes.username is not None
+        or partes.password is not None
+        or partes.path not in ("", "/")
+        or partes.query
+        or partes.fragment
+        or url.endswith(("?", "#"))
+        or porta == 0
+        or not (_local(host) or (len(host) <= 253 and HOST.fullmatch(host)))
+    ):
+        raise ConfigInvalida("API_URL inválida")
+    if partes.scheme == "http" and not _local(host):
+        raise ConfigInvalida("API_URL inválida: fora do loopback use https")
+    return url.rstrip("/")
+
+
+def carregar_cliente_api(caminho: Path = CAMINHO_ENV) -> ConfigClienteAPI | None:
+    """Destino do envio do relatório; sem API_TOKEN o envio fica desligado.
+
+    A CLI roda completa sem a API. Valor presente e inválido é erro de
+    configuração, como no resto do .env.
+    """
+    valores = ler_env(caminho)
+    token = valores.get("API_TOKEN")
+    url = valores.get("API_URL")
+    if not token:
+        if url:
+            raise ConfigInvalida("API_URL sem API_TOKEN")
+        return None
+    return ConfigClienteAPI(
+        url=_url_api(url or API_URL_PADRAO), token=_token_forte(token)
+    )
