@@ -30,9 +30,13 @@ class MensagemInvalida(ValueError):
 
 
 def montar_mensagem(
-    config: ConfigSMTP, assunto: str, corpo: str, anexo: bytes, nome_anexo: str
+    config: ConfigSMTP,
+    assunto: str,
+    corpo: str,
+    anexo: bytes | None = None,
+    nome_anexo: str | None = None,
 ) -> EmailMessage:
-    """Mensagem multipart: corpo em texto puro e o PDF como anexo.
+    """Corpo em texto puro e, se houver, o PDF como anexo (multipart).
 
     Remetente e destinatários vêm só da configuração. O assunto não aceita
     nenhum caractere não imprimível, então não carrega quebra de linha que
@@ -42,7 +46,7 @@ def montar_mensagem(
         raise MensagemInvalida("assunto vazio, longo ou com caractere de controle")
     if len(corpo) > MAX_CORPO:
         raise MensagemInvalida(f"corpo acima de {MAX_CORPO} caracteres")
-    if not NOME_ANEXO.fullmatch(nome_anexo):
+    if anexo is not None and not NOME_ANEXO.fullmatch(nome_anexo or ""):
         raise MensagemInvalida("nome do anexo fora do formato")
     mensagem = EmailMessage()
     mensagem["From"] = config.remetente
@@ -52,9 +56,10 @@ def montar_mensagem(
     # Sem domain, make_msgid usaria o nome da máquina.
     mensagem["Message-ID"] = make_msgid(domain=config.remetente.rpartition("@")[2])
     mensagem.set_content(corpo)
-    mensagem.add_attachment(
-        anexo, maintype="application", subtype="pdf", filename=nome_anexo
-    )
+    if anexo is not None:
+        mensagem.add_attachment(
+            anexo, maintype="application", subtype="pdf", filename=nome_anexo
+        )
     return mensagem
 
 

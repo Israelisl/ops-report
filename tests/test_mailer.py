@@ -63,6 +63,21 @@ class BaseSmtp(unittest.TestCase):
 
 
 class TestMontarMensagem(unittest.TestCase):
+    def test_sem_anexo_e_texto_puro(self):
+        msg = montar_mensagem(LOCAL, "Alerta", "CPU: 95.0%")
+        self.assertFalse(msg.is_multipart())
+        self.assertEqual(msg.get_content_type(), "text/plain")
+        self.assertIn("CPU: 95.0%", msg.get_content())
+        self.assertEqual(list(msg.iter_attachments()), [])
+
+    def test_anexo_sem_nome_e_recusado(self):
+        with self.assertRaises(MensagemInvalida):
+            montar_mensagem(LOCAL, "Relatório", "corpo", PDF)
+
+    def test_sem_anexo_ainda_recusa_assunto_com_quebra_de_linha(self):
+        with self.assertRaises(MensagemInvalida):
+            montar_mensagem(LOCAL, "Alerta\nBcc: x@exemplo.test", "corpo")
+
     def test_cabecalhos_corpo_e_anexo(self):
         msg = mensagem(corpo="Total: 200 entregas.")
         self.assertEqual(msg["From"], "ops@exemplo.test")
