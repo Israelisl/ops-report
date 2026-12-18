@@ -1,11 +1,9 @@
 import ipaddress
-import os
 import re
-import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ops_report.arquivos import sem_bloquear
+from ops_report.arquivos import ArquivoRecusado, ler_arquivo_comum
 
 CAMINHO_ENV = Path(__file__).resolve().parent.parent / ".env"
 MAX_BYTES_ENV = 16 * 1024
@@ -49,37 +47,20 @@ class LimitesHealth:
     disco_livre_min: float = 20.0
 
 
-def _ler_bytes(caminho: Path) -> bytes:
+def ler_env(caminho: Path) -> dict[str, str]:
+    """Lê NOME=valor do .env, recusando arquivo legível por grupo ou outros.
+
+    Dono, permissão e tamanho são conferidos por arquivos.ler_arquivo_comum.
+    Nenhum erro repete conteúdo do arquivo.
+    """
     try:
-        with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-            info = os.fstat(arquivo.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise ConfigInvalida(".env não é um arquivo comum")
-            permissao = stat.S_IMODE(info.st_mode)
-            if permissao & 0o077:
-                raise ConfigInvalida(
-                    f".env com permissão {permissao:04o}; use chmod 600 .env"
-                )
-            if info.st_uid != os.getuid():
-                raise ConfigInvalida(".env pertence a outro usuário")
-            conteudo = arquivo.read(MAX_BYTES_ENV + 1)
+        texto = ler_arquivo_comum(caminho, MAX_BYTES_ENV, privado=True).decode("utf-8")
+    except ArquivoRecusado as erro:
+        raise ConfigInvalida(f".env {erro}") from None
     except OSError as erro:
         raise ConfigInvalida(
             f".env não pôde ser aberto ({type(erro).__name__})"
         ) from None
-    if len(conteudo) > MAX_BYTES_ENV:
-        raise ConfigInvalida(f".env acima de {MAX_BYTES_ENV} bytes")
-    return conteudo
-
-
-def ler_env(caminho: Path) -> dict[str, str]:
-    """Lê NOME=valor do .env, recusando arquivo legível por grupo ou outros.
-
-    A permissão é conferida no descritor já aberto, que é o arquivo de fato
-    lido. Nenhum erro repete conteúdo do arquivo.
-    """
-    try:
-        texto = _ler_bytes(caminho).decode("utf-8")
     except UnicodeDecodeError:
         raise ConfigInvalida(".env não está em UTF-8") from None
     valores: dict[str, str] = {}

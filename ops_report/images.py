@@ -1,13 +1,12 @@
+import io
 import logging
-import os
-import stat
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from ops_report.arquivos import gravacao_atomica, sem_bloquear
+from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
 from ops_report.validation import FOTO
 
 logger = logging.getLogger(__name__)
@@ -84,29 +83,26 @@ def abrir_imagem(caminho: Path) -> Image.Image:
     """Abre a foto e devolve a imagem com os pixels já carregados em memória.
 
     Antes de decodificar qualquer pixel confere, nesta ordem: tamanho em bytes,
-    formato real pelo conteúdo, extensão compatível e número de pixels. Abre
-    sem bloquear: se a foto virou FIFO depois do is_file(), o fstat recusa.
+    formato real pelo conteúdo, extensão compatível e número de pixels. A
+    leitura passa por arquivos.ler_arquivo_comum: se a foto virou FIFO ou link
+    depois do is_file(), ela é recusada sem bloquear.
     """
-    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-        info = os.fstat(arquivo.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ImagemInvalida("não é um arquivo comum")
-        if info.st_size > MAX_BYTES_IMAGEM:
-            raise ImagemInvalida(
-                f"arquivo com {info.st_size} bytes, acima de {MAX_BYTES_IMAGEM}"
-            )
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                return _abrir_e_carregar(arquivo, caminho.suffix.lower())
-        except (Image.DecompressionBombWarning, Image.DecompressionBombError):
-            raise ImagemInvalida(
-                "acima do limite de pixels (bomba de descompressão)"
-            ) from None
-        except UnidentifiedImageError:
-            raise ImagemInvalida("conteúdo não é JPEG nem PNG") from None
-        except (OSError, SyntaxError, ValueError):
-            raise ImagemInvalida("imagem corrompida") from None
+    try:
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_IMAGEM)
+    except ArquivoRecusado as erro:
+        raise ImagemInvalida(str(erro)) from None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            return _abrir_e_carregar(io.BytesIO(conteudo), caminho.suffix.lower())
+    except (Image.DecompressionBombWarning, Image.DecompressionBombError):
+        raise ImagemInvalida(
+            "acima do limite de pixels (bomba de descompressão)"
+        ) from None
+    except UnidentifiedImageError:
+        raise ImagemInvalida("conteúdo não é JPEG nem PNG") from None
+    except (OSError, SyntaxError, ValueError):
+        raise ImagemInvalida("imagem corrompida") from None
 
 
 def para_rgb(imagem: Image.Image) -> Image.Image:

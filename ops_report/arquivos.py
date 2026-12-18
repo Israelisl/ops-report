@@ -11,11 +11,17 @@ class ArquivoRecusado(Exception):
     """O arquivo não é comum ou passa do tamanho; a mensagem é o motivo."""
 
 
-def _conferir(info: os.stat_result, maximo: int) -> None:
+def _conferir(info: os.stat_result, maximo: int, privado: bool = False) -> None:
     if not stat.S_ISREG(info.st_mode):
         raise ArquivoRecusado("não é um arquivo comum")
     if info.st_size > maximo:
         raise ArquivoRecusado(f"com {info.st_size} bytes, acima de {maximo}")
+    if privado:
+        permissao = stat.S_IMODE(info.st_mode)
+        if permissao & 0o077:
+            raise ArquivoRecusado(f"com permissão {permissao:04o}; use chmod 600")
+        if info.st_uid != os.getuid():
+            raise ArquivoRecusado("pertence a outro usuário")
 
 
 def sem_bloquear(caminho: str, flags: int) -> int:
@@ -46,10 +52,22 @@ def abrir_arquivo_comum(
     return arquivo
 
 
-def ler_arquivo_comum(caminho: Path, maximo: int) -> bytes:
-    """Lê em bytes um arquivo comum de até maximo bytes, sem travar em FIFO."""
-    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-        _conferir(os.fstat(arquivo.fileno()), maximo)
+def _sem_bloquear_nem_seguir_link(caminho: str, flags: int) -> int:
+    return os.open(caminho, flags | os.O_NONBLOCK | os.O_NOFOLLOW)
+
+
+def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> bytes:
+    """Lê em bytes um arquivo comum de até maximo bytes; o único leitor binário.
+
+    O lstat vem antes de abrir: FIFO, dispositivo e link são recusados sem
+    abrir. O O_NOFOLLOW e o O_NONBLOCK cobrem a troca por link ou FIFO entre o
+    lstat e a abertura, e o fstat confere o descritor de fato aberto. A leitura
+    para em maximo + 1 bytes, o que recusa o arquivo que cresceu depois. Com
+    privado, exige dono igual ao usuário e nenhuma permissão de grupo ou outros.
+    """
+    _conferir(os.lstat(caminho), maximo, privado)
+    with open(caminho, "rb", opener=_sem_bloquear_nem_seguir_link) as arquivo:
+        _conferir(os.fstat(arquivo.fileno()), maximo, privado)
         conteudo = arquivo.read(maximo + 1)
     if len(conteudo) > maximo:
         raise ArquivoRecusado(f"passou de {maximo} bytes durante a leitura")

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ops_report import arquivos
-from tests.apoio import umask
+from tests.apoio import limite_de_tempo, stat_falso, umask
 
 
 def modo(caminho: Path) -> int:
@@ -96,6 +96,100 @@ class TesteGravacaoAtomica(unittest.TestCase):
                 temporario.write_bytes(b"de outra pessoa")
                 raise RuntimeError("falhou")
         self.assertEqual(temporario.read_bytes(), b"de outra pessoa")
+
+
+class TesteLerArquivoComum(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.caminho = self.raiz / "dados.bin"
+        self.caminho.write_bytes(b"conteudo")
+        os.chmod(self.caminho, 0o600)
+
+    def ler(self, caminho: Path | None = None, maximo: int = 100, **opcoes) -> bytes:
+        with limite_de_tempo(5):
+            return arquivos.ler_arquivo_comum(caminho or self.caminho, maximo, **opcoes)
+
+    def recusa(self, motivo: str, caminho: Path | None = None, **opcoes) -> None:
+        with self.assertRaisesRegex(arquivos.ArquivoRecusado, motivo):
+            self.ler(caminho, **opcoes)
+
+    def test_le_arquivo_comum(self):
+        self.assertEqual(self.ler(), b"conteudo")
+        self.assertEqual(self.ler(privado=True), b"conteudo")
+
+    def test_fifo_e_recusada_sem_bloquear(self):
+        fifo = self.raiz / "fifo"
+        os.mkfifo(fifo, 0o600)
+        self.recusa("não é um arquivo comum", fifo)
+
+    def test_fifo_trocada_depois_do_stat_e_recusada_sem_bloquear(self):
+        fifo = self.raiz / "fifo"
+        os.mkfifo(fifo, 0o600)
+        comum = os.lstat(self.caminho)
+        with mock.patch.object(arquivos.os, "lstat", return_value=comum):
+            self.recusa("não é um arquivo comum", fifo)
+
+    def test_dispositivo_e_recusado(self):
+        self.recusa("não é um arquivo comum", Path("/dev/zero"))
+
+    def test_link_para_fora_e_recusado(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        alvo = fora / "segredo.bin"
+        alvo.write_bytes(b"segredo")
+        os.chmod(alvo, 0o600)
+        link = self.raiz / "link.bin"
+        link.symlink_to(alvo)
+        for opcoes in ({}, {"privado": True}):
+            with self.subTest(**opcoes):
+                self.recusa("não é um arquivo comum", link, **opcoes)
+
+    def test_link_trocado_depois_do_stat_e_recusado(self):
+        link = self.raiz / "link.bin"
+        link.symlink_to(self.caminho)
+        comum = os.lstat(self.caminho)
+        with (
+            mock.patch.object(arquivos.os, "lstat", return_value=comum),
+            self.assertRaises(OSError),
+        ):
+            self.ler(link)
+
+    def test_permissao_aberta_e_recusada_no_modo_privado(self):
+        for permissao in (0o644, 0o640, 0o604, 0o620, 0o602, 0o601, 0o610):
+            with self.subTest(permissao=oct(permissao)):
+                os.chmod(self.caminho, permissao)
+                self.recusa(f"{permissao:04o}", privado=True)
+                self.assertEqual(self.ler(), b"conteudo")
+
+    def test_0400_e_aceito_no_modo_privado(self):
+        os.chmod(self.caminho, 0o400)
+        self.assertEqual(self.ler(privado=True), b"conteudo")
+
+    def test_outro_dono_e_recusado_no_modo_privado(self):
+        real = os.fstat
+
+        def fstat_de_outro_dono(descritor):
+            campos = list(real(descritor))
+            campos[4] = os.getuid() + 1
+            return os.stat_result(campos)
+
+        with mock.patch.object(arquivos.os, "fstat", side_effect=fstat_de_outro_dono):
+            self.recusa("outro usuário", privado=True)
+            self.assertEqual(self.ler(), b"conteudo")
+
+    def test_arquivo_acima_do_teto_e_recusado(self):
+        self.recusa("acima de 4", maximo=4)
+
+    def test_arquivo_que_cresce_durante_a_leitura_e_recusado(self):
+        self.caminho.write_bytes(b"x" * 50)
+        pequeno = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "lstat", return_value=pequeno),
+            mock.patch.object(arquivos.os, "fstat", return_value=pequeno),
+        ):
+            self.recusa("durante a leitura", maximo=20)
 
 
 if __name__ == "__main__":

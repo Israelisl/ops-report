@@ -2,8 +2,6 @@ import argparse
 import json
 import logging
 import math
-import os
-import stat
 import sys
 import time
 from collections.abc import Callable
@@ -12,7 +10,7 @@ from pathlib import Path
 
 import psutil
 
-from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, sem_bloquear
+from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
 from ops_report.config import (
     CAMINHO_ENV,
     ConfigInvalida,
@@ -79,15 +77,7 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
     consegue silenciar alertas. O aviso cita o motivo, nunca o conteúdo.
     """
     try:
-        with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-            info = os.fstat(arquivo.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise ArquivoRecusado("não é um arquivo comum")
-            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-                raise ArquivoRecusado("dono ou permissão fora de 0600")
-            conteudo = arquivo.read(MAX_BYTES_ESTADO + 1)
-        if len(conteudo) > MAX_BYTES_ESTADO:
-            raise ArquivoRecusado(f"acima de {MAX_BYTES_ESTADO} bytes")
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_ESTADO, privado=True)
         dados = json.loads(conteudo.decode("utf-8"))
         alertas = dados["alertas"]
         enviado_em = dados["enviado_em"]
