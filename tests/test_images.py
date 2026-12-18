@@ -327,6 +327,48 @@ class TesteGravacaoDasSaidas(BaseComPastas):
         self.assertEqual(self.fora.read_bytes(), b"original")
         self.assertFalse((self.saida / "a.jpg").exists())
 
+    def falhar_na_miniatura(self, erro: Exception):
+        gravar = images._gravar
+        falhas = [erro]
+
+        def gravar_ou_falhar(imagem, lado, destino):
+            if lado == images.LADO_MINIATURA and destino.name == "a.jpg" and falhas:
+                raise falhas.pop()
+            gravar(imagem, lado, destino)
+
+        return mock.patch.object(images, "_gravar", side_effect=gravar_ou_falhar)
+
+    def test_falha_na_miniatura_nao_deixa_o_jpeg_e_o_lote_segue(self):
+        for erro in (OSError("disco cheio"), images.ImagemInvalida("falhou")):
+            with self.subTest(erro=type(erro).__name__):
+                with (
+                    self.falhar_na_miniatura(erro),
+                    self.assertLogs("ops_report.images", "WARNING"),
+                ):
+                    resultado = self.processar()
+                self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
+                self.assertEqual([r.nome for r in resultado.rejeicoes], ["a.jpg"])
+                self.assertFalse((self.saida / "a.jpg").exists())
+                self.assertFalse((self.saida / "miniaturas" / "a.jpg").exists())
+                self.assertEqual(sorted(self.saida.glob("*.tmp")), [])
+
+    def test_foto_que_falhou_pode_ser_reprocessada(self):
+        with self.falhar_na_miniatura(OSError("disco cheio")):
+            with self.assertLogs("ops_report.images", "WARNING"):
+                self.processar(["a.jpg"])
+        [processada] = self.processar(["a.jpg"]).processadas
+        self.assertTrue(processada.imagem.exists())
+        self.assertTrue(processada.miniatura.exists())
+
+    def test_saida_da_foto_que_falhou_nao_fica_registrada_como_usada(self):
+        salvar(self.origem / "a.png", "PNG")
+        with (
+            self.falhar_na_miniatura(OSError("disco cheio")),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
+            resultado = self.processar(["a.jpg", "a.png"])
+        self.assertEqual([p.nome for p in resultado.processadas], ["a.png"])
+
     def test_pasta_de_miniaturas_que_e_link_para_fora_e_recusada(self):
         outra = self.raiz / "outra"
         outra.mkdir()

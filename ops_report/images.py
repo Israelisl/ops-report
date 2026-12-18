@@ -147,7 +147,12 @@ def _processar(
     with abrir_imagem(caminho) as imagem:
         rgb = para_rgb(imagem)
     _gravar(rgb, LADO_MAXIMO, destino)
-    _gravar(rgb, LADO_MINIATURA, miniatura)
+    try:
+        _gravar(rgb, LADO_MINIATURA, miniatura)
+    except BaseException:
+        # Tudo ou nada: sem a miniatura, o JPEG já gravado também sai.
+        destino.unlink(missing_ok=True)
+        raise
     saidas_usadas.add(destino.name)
     return ImagemProcessada(nome, destino, miniatura)
 
