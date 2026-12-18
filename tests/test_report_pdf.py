@@ -152,6 +152,25 @@ class TestePrepararDados(unittest.TestCase):
         self.assertEqual(len(registro.records), 3)
         self.assertIn("'fora.jpg'", registro.output[0])
 
+    def test_miniaturas_fora_acima_do_teto_de_log_viram_uma_linha_de_resumo(self):
+        imagens = ResultadoImagens(
+            processadas=[processada(f"f{i}.jpg", Path("/etc/passwd")) for i in range(5)]
+        )
+        with (
+            mock.patch.object(report_pdf, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as registro,
+        ):
+            dados = preparar(imagens=imagens)
+        self.assertEqual(dados.miniaturas, [])
+        self.assertEqual(len(registro.records), 4)
+        self.assertIn("'f2.jpg'", registro.output[2])
+        self.assertIn(
+            "2 miniatura(s) ignorada(s) sem linha própria", registro.output[3]
+        )
+
+    def test_teto_padrao_de_linhas_de_log(self):
+        self.assertEqual(report_pdf.MAX_LINHAS_LOG, 100)
+
     def test_link_simbolico_na_saida_apontando_para_fora_e_descartado(self):
         temporaria = tempfile.TemporaryDirectory()
         self.addCleanup(temporaria.cleanup)

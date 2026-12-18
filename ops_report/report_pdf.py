@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
+MAX_LINHAS_LOG = 100
 # A miniatura gravada tem 200 px de lado e poucos KB; o teto é folgado.
 MAX_BYTES_MINIATURA = 1024 * 1024
 # O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
@@ -125,14 +126,23 @@ def _miniaturas_da_saida(
     """
     base = saida_imagens.resolve()
     aceitas = []
+    ignoradas = 0
     for processada in imagens.processadas:
         caminho = processada.miniatura.resolve()
         if not caminho.is_relative_to(base):
-            logger.warning(
-                "miniatura %r ignorada: fora da pasta de saída", processada.nome
-            )
+            if ignoradas < MAX_LINHAS_LOG:
+                logger.warning(
+                    "miniatura %r ignorada: fora da pasta de saída", processada.nome
+                )
+            ignoradas += 1
             continue
         aceitas.append((processada.nome, caminho))
+    if (excedente := ignoradas - MAX_LINHAS_LOG) > 0:
+        logger.warning(
+            "%d miniatura(s) ignorada(s) sem linha própria no log: teto de %d",
+            excedente,
+            MAX_LINHAS_LOG,
+        )
     return aceitas
 
 
@@ -234,7 +244,7 @@ def _secao_miniaturas(dados: DadosRelatorio) -> list:
     story: list = [_p("Comprovantes", "Heading2")]
     celulas = [
         celula
-        for nome, caminho in dados.miniaturas
+        for nome, caminho in dados.miniaturas[:MAX_MINIATURAS]
         if (celula := _miniatura(nome, caminho)) is not None
     ]
     if celulas:

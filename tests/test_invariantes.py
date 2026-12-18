@@ -23,6 +23,10 @@ MODULOS_DE_ARQUIVO = {"tempfile", "shutil"}
 PROIBIDAS = {"os.system", "eval", "exec", "yaml.load"}
 CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
 CONTROLES_PERMITIDOS = {"\n", "\r", "\t"}
+NIVEIS_DE_LOG = {"debug", "info", "warning", "error", "critical", "exception", "log"}
+TETOS_DE_LOG = {"MAX_LINHAS_LOG"}
+COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def _nome(no: ast.AST) -> str:
@@ -37,6 +41,149 @@ def _palavra_chave(chamada: ast.Call, nome: str) -> ast.keyword | None:
     return next((k for k in chamada.keywords if k.arg == nome), None)
 
 
+def _eh_log(no: ast.AST) -> bool:
+    return (
+        isinstance(no, ast.Call)
+        and isinstance(no.func, ast.Attribute)
+        and no.func.attr in NIVEIS_DE_LOG
+        and _nome(no.func.value) in ("logger", "logging")
+    )
+
+
+def _constante(no: ast.AST) -> bool:
+    """Literal, NOME_EM_MAIUSCULAS ou conta só com eles."""
+    if isinstance(no, ast.Constant):
+        return True
+    if isinstance(no, ast.Name):
+        return no.id.isupper()
+    if isinstance(no, ast.BinOp):
+        return _constante(no.left) and _constante(no.right)
+    if isinstance(no, ast.UnaryOp):
+        return _constante(no.operand)
+    return False
+
+
+def _iteravel_com_teto(no: ast.AST) -> bool:
+    """range(...) de constantes ou fatia [:CONSTANTE]."""
+    if isinstance(no, ast.Call) and _nome(no.func) == "range":
+        return all(_constante(a) for a in no.args)
+    if isinstance(no, ast.Subscript) and isinstance(no.slice, ast.Slice):
+        fatia = no.slice
+        return (
+            fatia.upper is not None
+            and _constante(fatia.upper)
+            and (fatia.lower is None or _constante(fatia.lower))
+            and fatia.step is None
+        )
+    return False
+
+
+def _cita_teto(no: ast.AST) -> bool:
+    return any(isinstance(n, ast.Name) and n.id in TETOS_DE_LOG for n in ast.walk(no))
+
+
+def _logs_em_contexto(raiz: ast.AST):
+    """Gera (chamada, em_laco_sem_teto) para cada chamada, sem entrar em def."""
+
+    def visitar(no: ast.AST, em_laco: bool):
+        if isinstance(no, ast.Call):
+            yield no, em_laco
+        if isinstance(no, (ast.For, ast.AsyncFor)):
+            yield from visitar(no.target, em_laco)
+            yield from visitar(no.iter, em_laco)
+            dentro = em_laco or not _iteravel_com_teto(no.iter)
+            for filho in no.body + no.orelse:
+                yield from visitar(filho, dentro)
+            return
+        if isinstance(no, ast.While):
+            yield from visitar(no.test, em_laco)
+            for filho in no.body + no.orelse:
+                yield from visitar(filho, True)
+            return
+        if isinstance(no, COMPREENSOES):
+            dentro = em_laco or not all(
+                _iteravel_com_teto(g.iter) for g in no.generators
+            )
+            for gerador in no.generators:
+                yield from visitar(gerador.iter, em_laco)
+                for condicao in gerador.ifs:
+                    yield from visitar(condicao, dentro)
+            for nome in ("elt", "key", "value"):
+                if hasattr(no, nome):
+                    yield from visitar(getattr(no, nome), dentro)
+            return
+        if isinstance(no, ast.If) and _cita_teto(no.test):
+            yield from visitar(no.test, em_laco)
+            for filho in no.body:
+                yield from visitar(filho, False)
+            for filho in no.orelse:
+                yield from visitar(filho, em_laco)
+            return
+        for filho in ast.iter_child_nodes(no):
+            if not isinstance(filho, DEFINICOES):
+                yield from visitar(filho, em_laco)
+
+    for no in raiz.body if isinstance(raiz, DEFINICOES) else [raiz]:
+        yield from visitar(no, False)
+
+
+def _funcoes_que_registram(arvore: ast.AST) -> set[str]:
+    """Funções que chamam o logger (ou outra destas) fora de um if com teto."""
+    funcoes = [
+        no
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    registram: set[str] = set()
+    mudou = True
+    while mudou:
+        mudou = False
+        for funcao in funcoes:
+            if funcao.name in registram:
+                continue
+            for chamada in _logs_sem_teto(funcao):
+                if _eh_log(chamada) or _nome(chamada.func) in registram:
+                    registram.add(funcao.name)
+                    mudou = True
+                    break
+    return registram
+
+
+def _logs_sem_teto(raiz: ast.AST):
+    """Chamadas da função que não estão sob um if com teto."""
+
+    def visitar(no: ast.AST):
+        if isinstance(no, ast.Call):
+            yield no
+        if isinstance(no, ast.If) and _cita_teto(no.test):
+            yield from visitar(no.test)
+            for filho in no.orelse:
+                yield from visitar(filho)
+            return
+        for filho in ast.iter_child_nodes(no):
+            if not isinstance(filho, DEFINICOES):
+                yield from visitar(filho)
+
+    for no in raiz.body:
+        yield from visitar(no)
+
+
+def violacoes_log_em_laco(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    registram = _funcoes_que_registram(arvore)
+    escopos = [arvore] + [
+        no
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    achados = []
+    for escopo in escopos:
+        for chamada, em_laco in _logs_em_contexto(escopo):
+            nome = _nome(chamada.func)
+            if em_laco and (_eh_log(chamada) or nome in registram):
+                achados.append((chamada, "log em laço sem teto", nome))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -44,7 +191,10 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     def acusar(no: ast.AST, regra: str, chamada: str) -> None:
         achados.append(f"{arquivo}:{no.lineno}: {regra} ({chamada})")
 
-    for no in ast.walk(ast.parse(fonte)):
+    arvore = ast.parse(fonte)
+    for no, regra, chamada in violacoes_log_em_laco(arvore):
+        acusar(no, regra, chamada)
+    for no in ast.walk(arvore):
         if isinstance(no, (ast.Import, ast.ImportFrom)):
             modulos = [a.name for a in no.names] + [getattr(no, "module", "") or ""]
             if any(m.split(".")[0] == "pickle" for m in modulos):
@@ -189,6 +339,35 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
                     achados = violacoes_texto("exemplo.md", caminho.read_text("utf-8"))
                 self.assertEqual(achados, [f"exemplo.md:1: U+{ord(caractere):04X}"])
         self.assertEqual(violacoes_texto("ok.md", "a\tb\r\nc\n"), [])
+
+    def test_f_log_em_laco_sem_teto(self):
+        regra = "log em laço sem teto"
+        for fonte in (
+            "for x in itens:\n    logger.warning('%r', x)",
+            "while ler():\n    logger.info('a')",
+            "[logger.info('%r', x) for x in itens]",
+            "for x in itens:\n    if x:\n        logging.error('a')",
+            "def avisar(x):\n    logger.warning('%r', x)\n"
+            "for x in itens:\n    avisar(x)",
+            "def avisar(x):\n    logger.warning('%r', x)\n"
+            "def repassar(x):\n    avisar(x)\n"
+            "def f(itens):\n    return [repassar(x) for x in itens]",
+            "for x in itens[:n]:\n    logger.info('a')",
+            "for i in range(len(itens)):\n    logger.info('a')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "for x in itens:\n    if n < MAX_LINHAS_LOG:\n        logger.info('a')",
+            "def avisar(r, x):\n    if len(r) < MAX_LINHAS_LOG:\n"
+            "        logger.warning('%r', x)\n"
+            "for x in itens:\n    avisar(r, x)",
+            "for t in range(1, TENTATIVAS + 1):\n    logger.warning('a')",
+            "for x in itens[:MAX_ITENS]:\n    logger.info('a')",
+            "for x in itens:\n    contar(x)\nlogger.info('fim')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
 
 
 if __name__ == "__main__":
