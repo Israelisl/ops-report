@@ -503,12 +503,27 @@ def arquivos_versionados() -> list[Path]:
     return [RAIZ / nome for nome in saida.decode().split("\0") if nome]
 
 
+def violacoes_do_pacote(pacote: Path) -> list[str]:
+    """Aplica as regras a todo .py do pacote, subpacotes incluídos (web/)."""
+    achados = []
+    for caminho in sorted(pacote.rglob("*.py")):
+        nome = caminho.relative_to(pacote).as_posix()
+        achados += violacoes_codigo(nome, caminho.read_text("utf-8"))
+    return achados
+
+
 class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
-        achados = []
-        for caminho in sorted(PACOTE.glob("*.py")):
-            achados += violacoes_codigo(caminho.name, caminho.read_text("utf-8"))
+        achados = violacoes_do_pacote(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_regras_alcancam_subpacotes(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            subpacote = Path(pasta) / "web"
+            subpacote.mkdir()
+            (subpacote / "db.py").write_text("eval('1')\n", encoding="utf-8")
+            achados = violacoes_do_pacote(Path(pasta))
+        self.assertEqual(achados, ["web/db.py:1: chamada proibida (eval)"])
 
     def test_excecoes_apontam_para_chamadas_que_existem(self):
         for arquivo, chamada in EXCECOES_ARQUIVO:
