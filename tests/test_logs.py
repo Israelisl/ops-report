@@ -1,12 +1,18 @@
+import os
 import random
 import tempfile
 import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from ops_report import generator, logs
-from tests.apoio import escrever_log_de_tipos_distintos
+from ops_report import arquivos, generator, logs
+from tests.apoio import (
+    escrever_log_de_tipos_distintos,
+    limite_de_tempo,
+    stat_falso,
+)
 
 
 class TesteInterpretarLinha(unittest.TestCase):
@@ -267,7 +273,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.caminho.mkdir()
         with self.assertLogs("ops_report.logs", "ERROR"):
             resumo = logs.analisar_log(self.caminho)
-        self.assertEqual(resumo["falha"], "arquivo de log ilegível: IsADirectoryError")
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
 
     def test_arquivo_acima_do_limite_nem_e_lido(self):
         self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
@@ -287,6 +293,59 @@ class TesteAnalisarLog(unittest.TestCase):
             registro.output,
             ["WARNING:ops_report.logs:log com 1 linha(s) fora do padrão"],
         )
+
+    def test_fifo_vira_falha_sem_bloquear(self):
+        os.mkfifo(self.caminho)
+        with limite_de_tempo(5), self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_dispositivo_vira_falha_sem_ler(self):
+        with limite_de_tempo(5), self.assertLogs("ops_report.logs", "ERROR"):
+            resumo = logs.analisar_log(Path("/dev/zero"))
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_fifo_trocada_depois_do_stat_e_recusada_sem_bloquear(self):
+        # Simula a troca entre a conferência e a abertura: o stat diz arquivo
+        # comum, mas o que se abre é uma FIFO sem ninguém escrevendo.
+        os.mkfifo(self.caminho)
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            limite_de_tempo(5),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(resumo["falha"], "log não é um arquivo comum")
+
+    def test_arquivo_maior_que_o_stat_dizia_e_recusado_no_fstat(self):
+        self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(
+            resumo["falha"],
+            f"log com {logs.MAX_BYTES_LOG + 1} bytes, acima de {logs.MAX_BYTES_LOG}",
+        )
+
+    def test_leitura_para_no_teto_mesmo_se_stat_e_fstat_enganarem(self):
+        linha = b"2026-12-01 06:00:00 INFO ok\n"
+        self.caminho.write_bytes(linha * (logs.MAX_BYTES_LOG // len(linha) + 10))
+        falso = stat_falso(self.caminho, 10)
+        with (
+            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "fstat", return_value=falso),
+            self.assertLogs("ops_report.logs", "ERROR"),
+        ):
+            resumo = logs.analisar_log(self.caminho)
+        self.assertEqual(
+            resumo["falha"],
+            f"log passou de {logs.MAX_BYTES_LOG} bytes durante a leitura",
+        )
+        self.assertEqual(resumo["linhas"], 0)
 
     def test_poucos_tipos_aparecem_todos_e_sem_tipo_vira_outros(self):
         resumo = self.analisar("\n".join(LINHAS_VALIDAS))

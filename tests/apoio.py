@@ -1,5 +1,7 @@
 import contextlib
+import os
 import signal
+import stat
 import string
 from pathlib import Path
 
@@ -53,3 +55,12 @@ def escrever_log_de_tipos_distintos(caminho: Path, tamanho: int) -> int:
         total += len(linha)
     caminho.write_text("".join(linhas) + "\n" * (tamanho - total), encoding="ascii")
     return len(linhas)
+
+
+def stat_falso(caminho: Path, tamanho: int, regular: bool = True) -> os.stat_result:
+    """O stat real do caminho com outro tamanho e, se pedido, modo de arquivo comum."""
+    campos = list(os.stat(caminho))
+    if regular:
+        campos[0] = stat.S_IFREG | 0o600
+    campos[6] = tamanho
+    return os.stat_result(campos)

@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
+from ops_report.arquivos import ArquivoRecusado, abrir_arquivo_comum
+
 logger = logging.getLogger(__name__)
 
 NIVEIS = ("INFO", "WARNING", "ERROR")
@@ -99,36 +101,50 @@ def _resumir_tipos(por_tipo: Counter[str]) -> dict[str, int]:
     return principais
 
 
+class _LogCresceu(Exception):
+    pass
+
+
 def _linhas_limitadas(arquivo: TextIO) -> Iterator[str]:
     """Lê cada linha com teto de caracteres, sem nunca carregá-la inteira.
 
     Uma linha maior que o teto sai cortada (e por isso fica fora do padrão), e o
-    resto dela é lido em pedaços e descartado, sem virar linhas novas.
+    resto dela é lido em pedaços e descartado, sem virar linhas novas. O total
+    lido também tem teto, para o caso de o arquivo crescer depois do fstat:
+    cada byte vira no máximo um caractere, então contar caracteres basta.
     """
     limite = TAMANHO_MAXIMO_LINHA + 1
-    while linha := arquivo.readline(limite):
+    lidos = 0
+
+    def ler() -> str:
+        nonlocal lidos
+        pedaco = arquivo.readline(limite)
+        lidos += len(pedaco)
+        if lidos > MAX_BYTES_LOG:
+            raise _LogCresceu
+        return pedaco
+
+    while linha := ler():
         yield linha
         resto = linha
         while not resto.endswith("\n") and len(resto) == limite:
-            resto = arquivo.readline(limite)
+            resto = ler()
 
 
 def analisar_log(caminho: Path) -> dict:
     """Lê o log linha a linha e devolve o resumo para o relatório.
 
     Linha fora do padrão é contada e amostrada sem interromper a leitura. Arquivo
-    ausente, ilegível ou grande demais não levanta exceção: vira o campo "falha"
-    de um resumo zerado, porque o log é só uma parte do relatório.
+    ausente, ilegível, que não é arquivo comum ou grande demais não levanta
+    exceção: vira o campo "falha" de um resumo zerado, porque o log é só uma
+    parte do relatório.
     """
     try:
-        tamanho = caminho.stat().st_size
-        if tamanho > MAX_BYTES_LOG:
-            return _falha(f"log com {tamanho} bytes, acima de {MAX_BYTES_LOG}")
         resumo = _resumo_vazio()
         por_tipo: Counter[str] = Counter()
         por_hora: Counter[str] = Counter()
         # errors="replace": um byte inválido vira U+FFFD só naquela linha.
-        with caminho.open(encoding="utf-8", errors="replace") as arquivo:
+        with abrir_arquivo_comum(caminho, MAX_BYTES_LOG, errors="replace") as arquivo:
             for numero, linha in enumerate(_linhas_limitadas(arquivo), start=1):
                 linha = linha.rstrip("\r\n")
                 if not linha:
@@ -148,6 +164,10 @@ def analisar_log(caminho: Path) -> dict:
                 if registro["nivel"] == "ERROR":
                     _contar_tipo(por_tipo, tipo_erro(registro["mensagem"]))
                     por_hora[registro["hora"][:2]] += 1
+    except ArquivoRecusado as erro:
+        return _falha(f"log {erro}")
+    except _LogCresceu:
+        return _falha(f"log passou de {MAX_BYTES_LOG} bytes durante a leitura")
     except FileNotFoundError:
         return _falha("arquivo de log não encontrado")
     except OSError as erro:
