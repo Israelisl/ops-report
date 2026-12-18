@@ -31,6 +31,7 @@ USUARIO = "operador"
 MAX_CABECALHO_BASIC = 1024
 DESAFIO = 'Basic realm="ops-report painel", charset="UTF-8"'
 MENSAGENS = {
+    400: "Requisição inválida",
     401: "Acesso não autorizado",
     404: "Página não encontrada",
     405: "Método não permitido",

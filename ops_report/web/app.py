@@ -20,7 +20,7 @@ from werkzeug.exceptions import HTTPException
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
 from ops_report.web import db
-from ops_report.web.painel import criar_painel
+from ops_report.web.painel import criar_painel, pagina_de_erro
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
 logger = logging.getLogger(__name__)
@@ -181,9 +181,20 @@ def create_app(config: ConfigAPI) -> Flask:
         resposta.headers.update(CABECALHOS)
         return resposta
 
+    painel_ligado = config.senha_painel is not None
+
+    def _resposta_de_erro(codigo: int) -> tuple[Response, int]:
+        """No painel, página HTML genérica; no resto, o JSON da API."""
+        if painel_ligado and (
+            request.path == "/painel" or request.path.startswith("/painel/")
+        ):
+            return pagina_de_erro(codigo)
+        return _erro(codigo)
+
     @app.errorhandler(HTTPException)
     def _erro_http(erro: HTTPException):
-        resposta, codigo = _erro(erro.code if erro.code in MENSAGENS else 500)
+        codigo = erro.code if erro.code in MENSAGENS else 500
+        resposta, codigo = _resposta_de_erro(codigo)
         if codigo == 405 and erro.get_headers():
             permitidos = dict(erro.get_headers()).get("Allow")
             if permitidos:
@@ -193,7 +204,7 @@ def create_app(config: ConfigAPI) -> Flask:
     @app.errorhandler(Exception)
     def _erro_interno(erro: Exception):
         logger.warning("erro interno: %s", type(erro).__name__)
-        return _erro(500)
+        return _resposta_de_erro(500)
 
     @app.get("/health")
     def health():

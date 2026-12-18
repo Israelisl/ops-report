@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -290,6 +291,47 @@ class TestDetalhe(BasePainel):
         self.assertLessEqual(len(selects), 2, selects)
 
 
+class TestErros(BasePainel):
+    def test_caminho_inexistente_da_404_em_html(self):
+        for caminho in ("/painel/nada", "/painel/execucoes/", "/painel/execucoes/x/y"):
+            with self.subTest(caminho=caminho):
+                resposta = self.get(caminho)
+                self.assertPaginaGenerica(resposta, 404)
+                self.assertIn("Página não encontrada", resposta.get_data(as_text=True))
+
+    def test_metodos_que_alterariam_estado_dao_405(self):
+        self.gravar(relatorio())
+        for metodo in ("post", "put", "delete", "patch"):
+            for caminho in ("/painel/", DETALHE):
+                with self.subTest(metodo=metodo, caminho=caminho):
+                    resposta = getattr(self.cliente, metodo)(caminho, headers=CERTA)
+                    self.assertPaginaGenerica(resposta, 405)
+                    self.assertIn("GET", resposta.headers["Allow"])
+
+    def test_erro_interno_da_500_generico_sem_detalhe_no_log(self):
+        falha = sqlite3.OperationalError("disk I/O error em /home/x/ops.db")
+        with (
+            mock.patch.object(db, "listar_execucoes", side_effect=falha),
+            self.assertLogs("ops_report.web", "WARNING") as logs,
+        ):
+            resposta = self.get()
+        self.assertPaginaGenerica(resposta, 500)
+        self.assertIn("Erro interno", resposta.get_data(as_text=True))
+        self.assertNotIn(b"disk I/O", resposta.data)
+        self.assertNotIn("/home/x", "\n".join(logs.output))
+
+    def test_paginas_de_erro_sem_versao_nem_servidor(self):
+        for resposta in (self.get("/painel/nada"), self.get(headers={})):
+            with self.subTest(codigo=resposta.status_code):
+                html = resposta.get_data(as_text=True).lower()
+                for vazamento in ("flask", "python", "jinja", "werkzeug", "sqlite"):
+                    self.assertNotIn(vazamento, html)
+
+    def test_erros_da_api_seguem_em_json(self):
+        resposta = self.cliente.get("/v1/nada", headers={"Authorization": "x"})
+        self.assertEqual(resposta.mimetype, "application/json")
+
+
 class TestPainelDesligado(unittest.TestCase):
     def test_sem_senha_o_painel_nao_existe(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -308,7 +350,7 @@ class TestLimiteDoPainel(BasePainel):
         codigos = [self.get(headers=errada).status_code for _ in range(8)]
         self.assertEqual(codigos[:5], [401] * 5)
         self.assertEqual(codigos[-1], 429)
-        self.assertEqual(self.get().status_code, 429)
+        self.assertPaginaGenerica(self.get(), 429)
 
     def test_acessos_certos_nao_gastam_o_limite_de_401(self):
         for _ in range(10):
