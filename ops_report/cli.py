@@ -1,4 +1,6 @@
 import contextlib
+import io
+import json
 import logging
 import logging.handlers
 import sys
@@ -6,8 +8,13 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from ops_report.arquivos import MODO_DATA, abrir_para_anexar, abrir_pasta
-from ops_report.models import FORMATO_HORARIO_UTC, RUN_ID
+from ops_report.arquivos import (
+    MODO_DATA,
+    abrir_para_anexar,
+    abrir_pasta,
+    gravacao_atomica,
+)
+from ops_report.models import FORMATO_HORARIO_UTC, RUN_ID, ResumoExecucao
 
 logger = logging.getLogger(__name__)
 
@@ -80,3 +87,18 @@ def registrar_execucao(run_id: str, nivel: str, dados: Path) -> Iterator[None]:
         pacote.setLevel(anterior[0])
         logging.setLogRecordFactory(fabrica_anterior)
         arquivo.close()
+
+
+def gravar_resumo(resumo: ResumoExecucao, pasta: Path) -> Path:
+    """Grava o resumo em JSON na pasta, de forma atômica e em 0600.
+
+    O json.dump escreve em partes no temporário: um erro no meio apaga o
+    temporário e nenhum resumo pela metade fica com o nome final.
+    """
+    nome = f"resumo-{resumo.run_id}.json"
+    with abrir_pasta(pasta) as descritor, gravacao_atomica(descritor, nome) as binario:
+        texto = io.TextIOWrapper(binario, encoding="utf-8")
+        json.dump(resumo.para_dict(), texto, ensure_ascii=False, indent=2)
+        texto.flush()
+        texto.detach()
+    return pasta / nome
