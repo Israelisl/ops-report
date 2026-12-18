@@ -182,12 +182,14 @@ O resumo traz o `run_id`, início e fim em UTC (ISO 8601), as contagens (entrega
 | Código | Status no resumo | Quando |
 |---|---|---|
 | `0` | `concluido` ou `concluido_com_avisos` | Sem rejeições |
-| `1` | `falha` | Configuração inválida, CSV ausente ou ilegível, pasta de saída recusada ou resumo não gravado |
+| `1` | `falha` | Configuração inválida, CSV ausente ou ilegível, pasta de saída recusada, resumo não gravado ou outra execução em andamento (essa sai sem resumo) |
 | `2` | `concluido_com_rejeicoes` | Alguma linha rejeitada, linha com falha técnica ou foto recusada |
 
-Falha no e-mail, no health check (`psutil`), na análise do log, na pasta das fotos ou no PDF não derruba a execução: vira um aviso no log e no resumo, e o status passa a `concluido_com_avisos`.
+Falha no e-mail, no health check (`psutil`), no envio do alerta de saúde, na análise do log, na pasta das fotos ou no PDF não derruba a execução: vira um aviso no log e no resumo, e o status passa a `concluido_com_avisos`.
 
-O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o horário UTC em toda linha. O arquivo é rotacionado a cada 1 MiB, guardando 5 anteriores, todos em `0600`. Valores do CSV aparecem escapados (`%r`), então uma quebra de linha no dado não cria uma linha falsa no log. Senha e texto de resposta do servidor nunca vão para o log.
+Duas execuções ao mesmo tempo não são permitidas: o `executar` segura a trava `data/.executar.trava` do início ao fim, e a segunda instância sai com código 1 antes de criar log ou saída. Sem a trava, as duas rotacionariam o mesmo log, e as linhas escritas num arquivo que a outra já apagou se perderiam.
+
+O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o horário UTC em toda linha. A última linha de cada execução é `execução terminada: status <status>, <N> aviso(s)`. O arquivo é rotacionado a cada 1 MiB, guardando 5 anteriores, todos em `0600`. Valores do CSV aparecem escapados (`%r`), então uma quebra de linha no dado não cria uma linha falsa no log. Senha e texto de resposta do servidor nunca vão para o log.
 
 ### `scripts/run_daily.sh`
 
