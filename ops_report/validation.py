@@ -121,3 +121,16 @@ def validar_semantica(linha: int, entrega: Entrega, hoje: date) -> list[Rejeicao
         for campo, valido, motivo in regras
         if not valido
     ]
+
+
+def validar_negocio(
+    linha: int, entrega: Entrega, nfs_vistas: set[str]
+) -> list[Rejeicao]:
+    rejeicoes = []
+    if entrega.nf in nfs_vistas:
+        rejeicoes.append(Rejeicao(linha, "nf", entrega.nf, "NF duplicada no lote"))
+    if entrega.status == "entregue" and not entrega.foto_comprovante:
+        rejeicoes.append(
+            Rejeicao(linha, "foto_comprovante", "", "foto obrigatória para entregue")
+        )
+    return rejeicoes

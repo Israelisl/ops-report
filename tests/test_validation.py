@@ -313,5 +313,37 @@ class TesteValidarSemantica(unittest.TestCase):
         self.assertEqual([r.campo for r in rejeicoes], ["peso_kg", "status"])
 
 
+class TesteValidarNegocio(unittest.TestCase):
+    def setUp(self):
+        self.entrega = validation.converter(REGISTRO_VALIDO)
+
+    def test_nf_ainda_nao_vista_e_aceita(self):
+        self.assertEqual(validation.validar_negocio(6, self.entrega, {"987654321"}), [])
+
+    def test_nf_ja_vista_no_lote_e_rejeitada(self):
+        self.assertEqual(
+            validation.validar_negocio(6, self.entrega, {"123456789"}),
+            [Rejeicao(6, "nf", "123456789", "NF duplicada no lote")],
+        )
+
+    def test_nao_altera_as_nfs_vistas(self):
+        vistas = set()
+        validation.validar_negocio(6, self.entrega, vistas)
+        self.assertEqual(vistas, set())
+
+    def test_foto_obrigatoria_quando_entregue(self):
+        sem_foto = replace(self.entrega, foto_comprovante="")
+        self.assertEqual(
+            validation.validar_negocio(6, sem_foto, set()),
+            [Rejeicao(6, "foto_comprovante", "", "foto obrigatória para entregue")],
+        )
+
+    def test_foto_opcional_nos_outros_status(self):
+        for status in ("pendente", "devolvida"):
+            with self.subTest(status=status):
+                entrega = replace(self.entrega, status=status, foto_comprovante="")
+                self.assertEqual(validation.validar_negocio(6, entrega, set()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
