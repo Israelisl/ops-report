@@ -566,6 +566,74 @@ def violacoes_cliente_http(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def _escape_ligado(no: ast.AST | None) -> bool:
+    if isinstance(no, ast.Constant):
+        return no.value is True
+    return isinstance(no, ast.Call) and _nome(no.func).endswith("select_autoescape")
+
+
+def violacoes_jinja(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Jinja sempre com autoescape; HTML nunca montado no código.
+
+    autoescape só aceita o literal True ou select_autoescape(...). Markup()
+    marca texto como seguro e render_template_string compila texto como
+    template: os dois abrem caminho para dado externo virar HTML ativo.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            nome = _nome(no.func)
+            ultimo = nome.rpartition(".")[2]
+            chave = _palavra_chave(no, "autoescape")
+            if chave is not None and not _escape_ligado(chave.value):
+                achados.append((no, "autoescape desligado", nome))
+            if ultimo == "Markup":
+                achados.append((no, "Markup em código", nome))
+            if ultimo == "render_template_string":
+                achados.append((no, "render_template_string", nome))
+        elif isinstance(no, ast.Dict):
+            for chave, valor in zip(no.keys, no.values):
+                if (
+                    isinstance(chave, ast.Constant)
+                    and chave.value == "autoescape"
+                    and not _escape_ligado(valor)
+                ):
+                    achados.append((no, "autoescape desligado", "autoescape"))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                if (
+                    isinstance(alvo, ast.Attribute)
+                    and alvo.attr == "autoescape"
+                    and not _escape_ligado(no.value)
+                ):
+                    achados.append((no, "autoescape desligado", "autoescape"))
+    return achados
+
+
+SAFE_NO_TEMPLATE = re.compile(r"\|\s*safe\b|\{%-?\s*filter\s+safe\b")
+AUTOESCAPE_DESLIGADO = re.compile(r"\{%-?\s*autoescape\s+false\b", re.IGNORECASE)
+
+
+def violacoes_template(caminho: str, texto: str) -> list[str]:
+    """Template Jinja sem |safe e sem bloco que desligue o autoescape."""
+    achados = []
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        if SAFE_NO_TEMPLATE.search(linha):
+            achados.append(f"{caminho}:{numero}: |safe")
+        if AUTOESCAPE_DESLIGADO.search(linha):
+            achados.append(f"{caminho}:{numero}: autoescape desligado no template")
+    return achados
+
+
+def violacoes_dos_templates(pacote: Path) -> list[str]:
+    achados = []
+    for caminho in sorted(pacote.rglob("*.html")):
+        nome = caminho.relative_to(pacote).as_posix()
+        achados += violacoes_template(nome, caminho.read_text("utf-8"))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -594,6 +662,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_token_com_igual(arvore)
         + violacoes_sql_montado(arvore)
         + violacoes_cliente_http(arvore)
+        + violacoes_jinja(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -744,6 +813,18 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
         achados = violacoes_do_pacote(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_templates_do_pacote_respeitam_as_regras(self):
+        achados = violacoes_dos_templates(PACOTE)
+        self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_regras_de_template_alcancam_subpastas(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            templates = Path(pasta) / "web" / "templates"
+            templates.mkdir(parents=True)
+            (templates / "base.html").write_text("{{ x|safe }}\n", encoding="utf-8")
+            achados = violacoes_dos_templates(Path(pasta))
+        self.assertEqual(achados, ["web/templates/base.html:1: |safe"])
 
     def test_regras_alcancam_subpacotes(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -1202,6 +1283,49 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "requests.post(u, timeout=5, verify=True, allow_redirects=False)\n"
         )
         self.nao_acusa("dados.get('chave')\n")
+
+    def test_r_jinja_sem_autoescape_ou_com_markup(self):
+        for fonte, regra in (
+            ("Environment(autoescape=False)", "autoescape desligado"),
+            ("Environment(loader=c, autoescape=modo)", "autoescape desligado"),
+            ("app.jinja_env.autoescape = False", "autoescape desligado"),
+            ("app.jinja_options = {'autoescape': False}", "autoescape desligado"),
+            ("html = Markup(texto)", "Markup em código"),
+            ("html = markupsafe.Markup(texto)", "Markup em código"),
+            ("render_template_string(modelo, nome=nome)", "render_template_string"),
+            (
+                "flask.render_template_string('<p>{{ x }}</p>')",
+                "render_template_string",
+            ),
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra, "web/painel.py")
+        for fonte in (
+            "Environment(autoescape=True)\n",
+            "Environment(autoescape=select_autoescape(['html']))\n",
+            "app.jinja_env.autoescape = True\n",
+            "render_template('lista.html', execucoes=execucoes)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte, "web/painel.py")
+
+    def test_r2_template_com_safe_ou_sem_autoescape(self):
+        for texto, regra in (
+            ("<td>{{ r.motivo|safe }}</td>", "|safe"),
+            ("<td>{{ r.motivo | safe }}</td>", "|safe"),
+            ("{% filter safe %}{{ x }}{% endfilter %}", "|safe"),
+            ("{% autoescape false %}{{ x }}{% endautoescape %}", "autoescape"),
+            ("{%- autoescape False -%}{{ x }}{% endautoescape %}", "autoescape"),
+        ):
+            with self.subTest(texto=texto):
+                achados = violacoes_template("lista.html", texto)
+                self.assertTrue(any(regra in a for a in achados), achados)
+        self.assertEqual(
+            violacoes_template("lista.html", "<td>{{ r.motivo }}</td>\n"), []
+        )
+        self.assertEqual(
+            violacoes_template("lista.html", "<td>{{ r.safety }}</td>\n"), []
+        )
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
