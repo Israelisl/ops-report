@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import fcntl
 import os
 import secrets
 import shutil
@@ -153,6 +154,31 @@ def abrir_pasta(
 def _conferir_nome(nome: str) -> None:
     if nome in ("", ".", "..") or "/" in nome or "\0" in nome:
         raise ValueError("nome de arquivo inválido para gravação")
+
+
+@contextlib.contextmanager
+def travar(pasta: int, nome: str) -> Iterator[None]:
+    """Segura um flock exclusivo no arquivo nome da pasta aberta até o fim do bloco.
+
+    O arquivo é criado em 0600 sem seguir link e conferido com fstat; link,
+    pasta ou outro tipo viram ArquivoRecusado(NAO_COMUM). Trava já ocupada
+    levanta BlockingIOError na hora, sem esperar.
+    """
+    _conferir_nome(nome)
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        descritor = os.open(nome, flags, 0o600, dir_fd=pasta)
+    except OSError as erro:
+        if erro.errno in (errno.ELOOP, errno.EISDIR):
+            raise ArquivoRecusado(NAO_COMUM) from None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(descritor).st_mode):
+            raise ArquivoRecusado(NAO_COMUM)
+        fcntl.flock(descritor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(descritor)
 
 
 def trocar_pasta(

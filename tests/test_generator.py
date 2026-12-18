@@ -1,5 +1,6 @@
 import contextlib
 import csv
+import fcntl
 import hashlib
 import io
 import os
@@ -33,6 +34,11 @@ def hashes(pasta: Path) -> dict[str, str]:
         for arquivo in pasta.rglob("*")
         if arquivo.is_file()
     }
+
+
+def entradas(dados: Path) -> list[str]:
+    """O que há em data/, fora o arquivo de trava do gerador."""
+    return sorted(p.name for p in dados.iterdir() if p.name != generator.ARQUIVO_TRAVA)
 
 
 def ler_csv(pasta: Path) -> list[dict[str, str]]:
@@ -174,7 +180,7 @@ class TesteGerar(unittest.TestCase):
         self.gerar("a")
         self.assertFalse(alheio.exists())
         self.assertEqual(hashes(pasta), hashes(self.gerar("b")))
-        self.assertEqual(sorted(p.name for p in self.raiz.iterdir()), ["a", "b"])
+        self.assertEqual(entradas(self.raiz), ["a", "b"])
 
     def test_erro_no_meio_deixa_o_conjunto_anterior_intacto(self):
         pasta = self.gerar("a", seed=1)
@@ -192,7 +198,7 @@ class TesteGerar(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.gerar("a", seed=2)
         self.assertEqual(hashes(pasta), antes)
-        self.assertEqual([p.name for p in self.raiz.iterdir()], ["a"])
+        self.assertEqual(entradas(self.raiz), ["a"])
 
 
 class TesteMaliciosos(unittest.TestCase):
@@ -360,6 +366,80 @@ class TesteGravacaoSegura(unittest.TestCase):
         self.assertTrue((movida / "comprovante_001.jpg").is_file())
         self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
         self.assertEqual(list((self.raiz / "fora").iterdir()), [])
+
+
+class TesteTravaDeGeracao(unittest.TestCase):
+    """Duas gerações ao mesmo tempo: a segunda sai com 1 sem tocar em nada."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        atual = os.getcwd()
+        self.addCleanup(os.chdir, atual)
+        os.chdir(self.raiz)
+        self.dados = self.raiz / "data"
+        self.trava = self.dados / generator.ARQUIVO_TRAVA
+
+    def main(self) -> tuple[int, str]:
+        erro = io.StringIO()
+        with (
+            contextlib.redirect_stderr(erro),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            codigo = generator.main([])
+        return codigo, erro.getvalue()
+
+    def ocupar_trava(self) -> int:
+        descritor = os.open(self.trava, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, descritor)
+        fcntl.flock(descritor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return descritor
+
+    def test_trava_ocupada_sai_com_1_sem_tocar_em_nada(self):
+        self.assertEqual(self.main()[0], 0)
+        antes = hashes(self.dados / "input")
+        nova = self.dados / ".input.nova-0123abcd"
+        nova.mkdir()
+        (nova / "x.txt").write_bytes(b"outra geracao")
+        self.ocupar_trava()
+        codigo, erro = self.main()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(erro, "dados não gerados: outra geração está em andamento\n")
+        self.assertEqual((nova / "x.txt").read_bytes(), b"outra geracao")
+        self.assertEqual(hashes(self.dados / "input"), antes)
+
+    def test_trava_solta_a_geracao_funciona(self):
+        self.dados.mkdir(mode=0o700)
+        descritor = self.ocupar_trava()
+        self.assertEqual(self.main()[0], 1)
+        fcntl.flock(descritor, fcntl.LOCK_UN)
+        self.assertEqual(self.main()[0], 0)
+        self.assertTrue((self.dados / "input" / "entregas.csv").is_file())
+        self.assertEqual(stat.S_IMODE(self.trava.lstat().st_mode), 0o600)
+
+    def test_trava_que_e_link_ou_pasta_e_recusada_sem_tocar_no_alvo(self):
+        alvo = self.raiz / "alvo.txt"
+        self.dados.mkdir(mode=0o700)
+        for tipo in ("link", "pasta"):
+            with self.subTest(tipo=tipo):
+                alvo.write_bytes(b"original")
+                if tipo == "link":
+                    self.trava.symlink_to(alvo)
+                else:
+                    self.trava.mkdir()
+                codigo, erro = self.main()
+                self.assertEqual(codigo, 1)
+                self.assertEqual(
+                    erro,
+                    "dados não gerados: o arquivo de trava não é um arquivo comum\n",
+                )
+                self.assertEqual(alvo.read_bytes(), b"original")
+                self.assertFalse((self.dados / "input").exists())
+                if tipo == "link":
+                    self.trava.unlink()
+                else:
+                    self.trava.rmdir()
 
 
 class TesteMensagemDeUso(unittest.TestCase):

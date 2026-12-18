@@ -24,6 +24,7 @@ from ops_report.arquivos import (
     abrir_pasta,
     gravacao_atomica,
     remover_pasta,
+    travar,
     trocar_pasta,
 )
 from ops_report.models import STATUS_PERMITIDOS, Entrega
@@ -39,6 +40,7 @@ PROPORCAO_ERROS = 0.1
 
 LADO_GIGANTE = 20_000
 FOTO_GIGANTE = "comprovante_gigante.png"
+ARQUIVO_TRAVA = ".gerador.trava"
 
 MOTORISTAS = (
     "Ana Souza",
@@ -331,6 +333,12 @@ def gerar(
 
     with contextlib.ExitStack() as pilha:
         dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA)
+        try:
+            pilha.enter_context(travar(dados, ARQUIVO_TRAVA))
+        except BlockingIOError:
+            raise ValueError("outra geração está em andamento") from None
+        except ArquivoRecusado:
+            raise ValueError("o arquivo de trava não é um arquivo comum") from None
         try:
             limpar_sobras(dados, pasta.name)
         except ArquivoRecusado:
