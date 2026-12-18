@@ -1,0 +1,212 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from ops_report.config import (
+    MAX_BYTES_ENV,
+    MAX_DESTINATARIOS,
+    ConfigInvalida,
+    carregar_smtp,
+    ler_env,
+)
+
+SENHA = "s3nh4-que-nao-pode-vazar"
+VALIDO_LOCAL = (
+    "SMTP_HOST=localhost\n"
+    "SMTP_PORTA=1025\n"
+    "SMTP_REMETENTE=ops@exemplo.test\n"
+    "SMTP_DESTINATARIOS=ana@exemplo.test, bia@exemplo.test\n"
+)
+VALIDO_REMOTO = (
+    "SMTP_HOST=smtp.exemplo.test\n"
+    "SMTP_PORTA=587\n"
+    "SMTP_REMETENTE=ops@exemplo.test\n"
+    "SMTP_DESTINATARIOS=ana@exemplo.test\n"
+    "SMTP_USUARIO=ops@exemplo.test\n"
+    f"SMTP_SENHA={SENHA}\n"
+)
+
+
+class BaseEnv(unittest.TestCase):
+    def setUp(self):
+        self.pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = self.pasta / ".env"
+
+    def gravar(self, texto: str | bytes, modo: int = 0o600) -> Path:
+        dados = texto.encode() if isinstance(texto, str) else texto
+        self.env.write_bytes(dados)
+        os.chmod(self.env, modo)
+        return self.env
+
+    def falha(self, texto: str, modo: int = 0o600) -> str:
+        self.gravar(texto, modo)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            carregar_smtp(self.env)
+        return str(contexto.exception)
+
+
+class TestLerEnv(BaseEnv):
+    def test_le_pares_e_ignora_comentarios_e_linhas_vazias(self):
+        self.gravar('# comentário\n\nA=1\nB_2 = dois \nC="com aspas"\n')
+        self.assertEqual(ler_env(self.env), {"A": "1", "B_2": "dois", "C": "com aspas"})
+
+    def test_permissao_0644_e_recusada_sem_mostrar_valores(self):
+        self.gravar(VALIDO_REMOTO, 0o644)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            ler_env(self.env)
+        mensagem = str(contexto.exception)
+        self.assertIn("0644", mensagem)
+        self.assertNotIn(SENHA, mensagem)
+
+    def test_qualquer_permissao_de_grupo_ou_outros_e_recusada(self):
+        for modo in (0o640, 0o604, 0o620, 0o602, 0o700 | 0o001):
+            with self.subTest(modo=oct(modo)):
+                self.gravar("A=1\n", modo)
+                with self.assertRaises(ConfigInvalida):
+                    ler_env(self.env)
+
+    def test_0400_e_aceita(self):
+        self.gravar("A=1\n", 0o400)
+        self.assertEqual(ler_env(self.env), {"A": "1"})
+
+    def test_ausente_e_recusado(self):
+        with self.assertRaises(ConfigInvalida):
+            ler_env(self.pasta / "nao-existe")
+
+    def test_diretorio_e_recusado(self):
+        with self.assertRaises(ConfigInvalida):
+            ler_env(self.pasta)
+
+    def test_fifo_e_recusada_sem_travar(self):
+        fifo = self.pasta / "fifo"
+        os.mkfifo(fifo, 0o600)
+        with self.assertRaises(ConfigInvalida):
+            ler_env(fifo)
+
+    def test_acima_do_limite_e_recusado(self):
+        self.gravar("A=" + "x" * MAX_BYTES_ENV + "\n")
+        with self.assertRaises(ConfigInvalida):
+            ler_env(self.env)
+
+    def test_linha_fora_do_formato_cita_so_o_numero(self):
+        self.gravar(f"A=1\n{SENHA}\n")
+        with self.assertRaises(ConfigInvalida) as contexto:
+            ler_env(self.env)
+        self.assertIn("linha 2", str(contexto.exception))
+        self.assertNotIn(SENHA, str(contexto.exception))
+
+    def test_nome_repetido_e_recusado(self):
+        self.gravar("A=1\nA=2\n")
+        with self.assertRaises(ConfigInvalida):
+            ler_env(self.env)
+
+    def test_utf8_invalido_e_recusado_sem_mostrar_conteudo(self):
+        self.gravar(b"A=\xff\xfe\n")
+        with self.assertRaises(ConfigInvalida) as contexto:
+            ler_env(self.env)
+        self.assertNotIn("\\xff", str(contexto.exception))
+
+
+class TestCarregarSmtp(BaseEnv):
+    def test_local_sem_tls_e_sem_credencial(self):
+        config = carregar_smtp(self.gravar(VALIDO_LOCAL))
+        self.assertEqual(config.host, "localhost")
+        self.assertEqual(config.porta, 1025)
+        self.assertEqual(config.remetente, "ops@exemplo.test")
+        self.assertEqual(config.destinatarios, ("ana@exemplo.test", "bia@exemplo.test"))
+        self.assertFalse(config.tls)
+        self.assertIsNone(config.usuario)
+
+    def test_remoto_exige_tls(self):
+        config = carregar_smtp(self.gravar(VALIDO_REMOTO))
+        self.assertTrue(config.tls)
+        self.assertEqual(config.senha, SENHA)
+
+    def test_loopback_por_ip_nao_usa_tls(self):
+        config = carregar_smtp(
+            self.gravar(VALIDO_LOCAL.replace("localhost", "127.0.0.1"))
+        )
+        self.assertFalse(config.tls)
+
+    def test_senha_fora_do_repr(self):
+        config = carregar_smtp(self.gravar(VALIDO_REMOTO))
+        self.assertNotIn(SENHA, repr(config))
+
+    def test_env_incompleto_lista_os_nomes_sem_valores(self):
+        mensagem = self.falha(
+            "SMTP_HOST=smtp.exemplo.test\nSMTP_USUARIO=u@exemplo.test\n"
+            f"SMTP_SENHA={SENHA}\n"
+        )
+        for nome in ("SMTP_PORTA", "SMTP_REMETENTE", "SMTP_DESTINATARIOS"):
+            self.assertIn(nome, mensagem)
+        self.assertNotIn("smtp.exemplo.test", mensagem)
+        self.assertNotIn(SENHA, mensagem)
+
+    def test_variavel_vazia_conta_como_ausente(self):
+        mensagem = self.falha(VALIDO_LOCAL.replace("SMTP_PORTA=1025", "SMTP_PORTA="))
+        self.assertIn("SMTP_PORTA", mensagem)
+
+    def test_valores_invalidos_citam_so_o_nome(self):
+        casos = {
+            "SMTP_HOST": ("localhost", "local host;rm"),
+            "SMTP_PORTA": ("1025", "70000"),
+            "SMTP_REMETENTE": ("ops@exemplo.test", "ops@exemplo.test>x"),
+        }
+        for nome, (antigo, novo) in casos.items():
+            with self.subTest(nome=nome):
+                mensagem = self.falha(VALIDO_LOCAL.replace(antigo, novo, 1))
+                self.assertIn(nome, mensagem)
+                self.assertNotIn(novo, mensagem)
+
+    def test_porta_zero_e_recusada(self):
+        self.assertIn("SMTP_PORTA", self.falha(VALIDO_LOCAL.replace("1025", "0")))
+
+    def test_destinatario_com_cabecalho_injetado_e_recusado(self):
+        for valor in (
+            "ana@exemplo.test\rBcc: x@y.test",
+            "ana@exemplo.test Bcc: x@y.test",
+            "Ana <ana@exemplo.test>",
+            "ana@exemplo.test,,bia@exemplo.test",
+            "ana@exemplo.test;bia@exemplo.test",
+        ):
+            with self.subTest(valor=valor):
+                texto = VALIDO_LOCAL.replace(
+                    "ana@exemplo.test, bia@exemplo.test", valor
+                )
+                self.gravar(texto)
+                with self.assertRaises(ConfigInvalida) as contexto:
+                    carregar_smtp(self.env)
+                self.assertNotIn("x@y.test", str(contexto.exception))
+
+    def test_destinatarios_acima_do_maximo(self):
+        lista = ",".join(f"p{n}@exemplo.test" for n in range(MAX_DESTINATARIOS + 1))
+        texto = VALIDO_LOCAL.replace("ana@exemplo.test, bia@exemplo.test", lista)
+        self.assertIn("SMTP_DESTINATARIOS", self.falha(texto))
+
+    def test_destinatarios_no_maximo_e_repetidos_colapsam(self):
+        lista = ",".join(f"p{n}@exemplo.test" for n in range(MAX_DESTINATARIOS))
+        texto = VALIDO_LOCAL.replace(
+            "ana@exemplo.test, bia@exemplo.test", lista + ",p0@exemplo.test"
+        )
+        config = carregar_smtp(self.gravar(texto))
+        self.assertEqual(len(config.destinatarios), MAX_DESTINATARIOS)
+
+    def test_usuario_sem_senha_e_recusado(self):
+        texto = VALIDO_REMOTO.replace(f"SMTP_SENHA={SENHA}\n", "")
+        self.assertIn("SMTP_SENHA", self.falha(texto))
+
+    def test_credencial_sem_tls_e_recusada(self):
+        texto = VALIDO_REMOTO.replace("smtp.exemplo.test", "localhost")
+        mensagem = self.falha(texto)
+        self.assertIn("TLS", mensagem)
+        self.assertNotIn(SENHA, mensagem)
+
+    def test_permissao_aberta_e_conferida_antes_de_tudo(self):
+        mensagem = self.falha(VALIDO_REMOTO, 0o644)
+        self.assertIn("0644", mensagem)
+        self.assertNotIn(SENHA, mensagem)
+
+
+if __name__ == "__main__":
+    unittest.main()
