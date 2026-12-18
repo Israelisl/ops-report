@@ -8,7 +8,7 @@
 <thead>
 <tr>
 <th scope="col">Execução</th>
-<th scope="col">Início (UTC)</th>
+<th scope="col">Início</th>
 <th scope="col">Status</th>
 <th scope="col" class="numero">Entregas</th>
 <th scope="col" class="numero">Válidas</th>
@@ -20,7 +20,7 @@
 {% for e in execucoes %}
 <tr>
 <th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a></th>
-<td data-rotulo="Início (UTC)"><time datetime="{{ e.inicio }}">{{ e.inicio }}</time></td>
+<td data-rotulo="Início"><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></td>
 <td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>
 <td class="numero" data-rotulo="Válidas">{{ e.contagens.validas }}</td>

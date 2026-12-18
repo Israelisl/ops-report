@@ -8,6 +8,7 @@ import base64
 import binascii
 import hmac
 import logging
+from datetime import datetime
 import re
 import sqlite3
 
@@ -15,6 +16,7 @@ from flask import Blueprint, Response, abort, g, render_template, request
 
 from ops_report.config import ConfigAPI
 from ops_report.models import (
+    FORMATO_HORARIO_UTC,
     RUN_ID,
     STATUS_AVISOS,
     STATUS_CONCLUIDO,
@@ -128,6 +130,37 @@ def visivel(texto: object) -> str:
     return texto
 
 
+MESES = (
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+)
+
+
+def data_por_extenso(texto: object) -> str:
+    """Horário da API por extenso: 2026-12-18T10:00:00Z vira 18 de dezembro de 2026, 10:00 UTC.
+
+    Fora do formato gravado pela API, sai o texto neutralizado, sem erro.
+    """
+    try:
+        momento = datetime.strptime(str(texto), FORMATO_HORARIO_UTC)
+    except ValueError:
+        return visivel(texto)
+    return (
+        f"{momento.day} de {MESES[momento.month - 1]} de {momento.year}, "
+        f"{momento:%H:%M} UTC"
+    )
+
+
 def criar_painel(config: ConfigAPI) -> Blueprint:
     painel = Blueprint(
         "painel",
@@ -157,6 +190,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         return CLASSES_STATUS.get(status, "neutro")
 
     painel.add_app_template_filter(visivel, "visivel")
+    painel.add_app_template_filter(data_por_extenso, "extenso")
 
     @painel.before_request
     def _exigir_senha():

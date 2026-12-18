@@ -15,6 +15,7 @@ from ops_report.web.painel import (
     MAX_EXIBIDO,
     POR_PAGINA,
     USUARIO,
+    data_por_extenso,
 )
 from ops_report.web.relatorio import MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
@@ -456,6 +457,42 @@ class TestEstatico(BasePainel):
                     self.assertTrue(destino.path.startswith("/painel/static/"))
                 self.assertNotIn(b"import", resposta.data)
                 self.assertNotIn(b"root:", resposta.data)
+
+
+class TestDatas(BasePainel):
+    def test_horario_utc_por_extenso_em_portugues(self):
+        for texto, esperado in (
+            ("2026-12-18T10:00:00Z", "18 de dezembro de 2026, 10:00 UTC"),
+            ("2027-03-01T07:05:59Z", "1 de março de 2027, 07:05 UTC"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_por_extenso(texto), esperado)
+
+    def test_horario_fora_do_formato_sai_neutralizado(self):
+        self.assertEqual(data_por_extenso("ontem\u202e"), "ontem\\u202e")
+        self.assertEqual(
+            data_por_extenso("2026-13-40T99:00:00Z"), "2026-13-40T99:00:00Z"
+        )
+
+    def test_lista_e_detalhe_mostram_a_data_por_extenso(self):
+        self.gravar(relatorio())
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn("18 de dezembro de 2026, 10:00 UTC", html)
+                self.assertIn('datetime="2026-12-18T10:00:00Z"', html)
+
+    def test_cada_tela_tem_titulo_proprio_e_lang(self):
+        self.gravar(relatorio())
+        for caminho, titulo in (
+            ("/painel/", "<title>Execuções · ops-report</title>"),
+            (DETALHE, f"<title>Execução {RUN} · ops-report</title>"),
+            ("/painel/nada", "<title>Erro 404 · ops-report</title>"),
+        ):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn(titulo, html)
+                self.assertIn('<html lang="pt-BR">', html)
 
 
 class TestPainelDesligado(unittest.TestCase):
