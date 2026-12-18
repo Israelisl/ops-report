@@ -68,6 +68,7 @@ NOME_DE_SEGREDO = re.compile(
 # O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
 FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
 HOST_PERMITIDO = "127.0.0.1"
+SERVIDORES_WSGI = {"serve", "create_server"}
 # Sem "chave": no código ela é quase sempre chave de dicionário.
 SEGREDO_COMPARADO = re.compile(
     r"token|senha|password|passwd|segredo|secret|api_?key|credencia|authorization|bearer",
@@ -458,6 +459,18 @@ def violacoes_host(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
         if not isinstance(no, ast.Call):
             continue
         nome = _nome(no.func)
+        if nome.rpartition(".")[2] in SERVIDORES_WSGI:
+            # O padrão do waitress é 0.0.0.0: o host é obrigatório e listen,
+            # que troca o host, é proibido.
+            host = _palavra_chave(no, "host")
+            if (
+                host is None
+                or not isinstance(host.value, ast.Constant)
+                or host.value.value != HOST_PERMITIDO
+                or _palavra_chave(no, "listen") is not None
+            ):
+                achados.append((no, "host fora do loopback", nome))
+            continue
         if nome.rpartition(".")[2] not in ("run", "run_simple", "make_server"):
             continue
         host = _palavra_chave(no, "host")
@@ -1241,6 +1254,18 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        for fonte in (
+            "waitress.serve(app, port=5000)\n",
+            "serve(app, host='0.0.0.0', port=5000)\n",
+            "waitress.serve(app, host=HOST)\n",
+            "serve(app, host='127.0.0.1', listen='0.0.0.0:5000')\n",
+            "create_server(app)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        self.nao_acusa(
+            "waitress.serve(app, host='127.0.0.1', port=5000)\n", "web/__main__.py"
+        )
         self.nao_acusa("app.run(host='127.0.0.1', port=5000)\n", "web/__main__.py")
         self.nao_acusa("asyncio.run(principal())\n", "web/__main__.py")
 
