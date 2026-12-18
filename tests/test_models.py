@@ -1,6 +1,6 @@
 import dataclasses
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from unittest import mock
 
 from ops_report import models
@@ -94,6 +94,108 @@ class TesteRunId(unittest.TestCase):
 
     def test_dois_run_ids_seguidos_sao_diferentes(self):
         self.assertNotEqual(models.novo_run_id(), models.novo_run_id())
+
+
+INICIO = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+FIM = datetime(2026, 12, 18, 6, 0, 5, tzinfo=UTC)
+RUN = "20261218T060000Z-ab12cd34"
+
+
+def resumo(**mudancas) -> models.ResumoExecucao:
+    campos = {
+        "run_id": RUN,
+        "inicio": INICIO,
+        "fim": FIM,
+        "contagens": models.Contagens(entregas=3, validas=2, rejeitadas=1),
+        "status": models.STATUS_REJEICOES,
+        "avisos": ("e-mail não enviado",),
+        "health": {"estado": "ok", "cpu": 1.5},
+    }
+    return models.ResumoExecucao(**(campos | mudancas))
+
+
+class TesteStatusDaExecucao(unittest.TestCase):
+    def test_falha_vence_tudo(self):
+        self.assertEqual(
+            models.status_da_execucao(True, 5, ("aviso",)), models.STATUS_FALHA
+        )
+
+    def test_rejeicao_vence_aviso(self):
+        self.assertEqual(
+            models.status_da_execucao(False, 1, ("aviso",)), models.STATUS_REJEICOES
+        )
+
+    def test_so_aviso(self):
+        self.assertEqual(
+            models.status_da_execucao(False, 0, ("aviso",)), models.STATUS_AVISOS
+        )
+
+    def test_sem_nada(self):
+        self.assertEqual(
+            models.status_da_execucao(False, 0, ()), models.STATUS_CONCLUIDO
+        )
+
+
+class TesteContagens(unittest.TestCase):
+    def test_ocorrencias_somam_rejeicoes_falhas_e_fotos_recusadas(self):
+        contagens = models.Contagens(
+            entregas=10,
+            validas=5,
+            rejeitadas=2,
+            falhas_tecnicas=1,
+            fotos_processadas=4,
+            fotos_rejeitadas=3,
+        )
+        self.assertEqual(contagens.ocorrencias, 6)
+
+    def test_padrao_e_tudo_zero(self):
+        self.assertEqual(models.Contagens().ocorrencias, 0)
+
+
+class TesteResumoExecucao(unittest.TestCase):
+    def test_para_dict_tem_os_campos_esperados(self):
+        dados = resumo().para_dict()
+        self.assertEqual(
+            set(dados),
+            {"run_id", "inicio", "fim", "contagens", "status", "avisos", "health"},
+        )
+        self.assertEqual(
+            set(dados["contagens"]),
+            {
+                "entregas",
+                "validas",
+                "rejeitadas",
+                "falhas_tecnicas",
+                "fotos_processadas",
+                "fotos_rejeitadas",
+            },
+        )
+        self.assertEqual(dados["avisos"], ["e-mail não enviado"])
+        self.assertEqual(dados["health"], {"estado": "ok", "cpu": 1.5})
+
+    def test_horarios_em_utc_iso_8601(self):
+        dados = resumo().para_dict()
+        self.assertEqual(dados["inicio"], "2026-12-18T06:00:00Z")
+        self.assertEqual(dados["fim"], "2026-12-18T06:00:05Z")
+
+    def test_horario_fora_de_utc_e_recusado(self):
+        fuso = timezone(timedelta(hours=-3))
+        for horario in (datetime(2026, 12, 18, 6), INICIO.astimezone(fuso)):
+            with self.subTest(horario=horario), self.assertRaises(ValueError):
+                resumo(inicio=horario)
+
+    def test_run_id_fora_do_padrao_e_recusado(self):
+        for run_id in ("../x", "20261218T060000Z-ab12cd34\n", ""):
+            with self.subTest(run_id=run_id), self.assertRaises(ValueError):
+                resumo(run_id=run_id)
+
+    def test_status_desconhecido_e_recusado(self):
+        with self.assertRaises(ValueError):
+            resumo(status="ok")
+
+    def test_e_imutavel(self):
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            resumo().status = models.STATUS_FALHA
 
 
 if __name__ == "__main__":
