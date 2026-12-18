@@ -2,8 +2,6 @@ import argparse
 import json
 import logging
 import math
-import os
-import stat
 import sys
 import time
 from collections.abc import Callable
@@ -12,7 +10,7 @@ from pathlib import Path
 
 import psutil
 
-from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, sem_bloquear
+from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
 from ops_report.config import (
     CAMINHO_ENV,
     ConfigInvalida,
@@ -25,15 +23,18 @@ from ops_report.mailer import enviar, montar_mensagem
 
 logger = logging.getLogger(__name__)
 
-# Caminho fixo: o disco medido nunca vem de dado externo.
-DISCO = Path("/")
+# Caminho fixo, derivado do código: o disco medido nunca vem do .env nem de
+# argumento. É onde o projeto grava; sem data/, mede a pasta do projeto.
+RAIZ_PROJETO = Path(__file__).resolve().parent.parent
+DISCO = RAIZ_PROJETO / "data"
 # Com intervalo, cpu_percent mede o uso nesse período; sem ele, compara com a
 # chamada anterior, e a primeira chamada do processo sempre devolve 0.0.
 INTERVALO_CPU = 1.0
 INTERVALO_ALERTA = 3600
 MAX_BYTES_ESTADO = 4096
-CAMINHO_ESTADO = Path(__file__).resolve().parent.parent / "data" / "health_estado.json"
+CAMINHO_ESTADO = RAIZ_PROJETO / "data" / "health_estado.json"
 NOMES = ("cpu", "memoria", "disco")
+MOTIVO_FALHA_MEDICAO = "falha técnica ao medir a máquina"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Saude:
     memoria: float
     disco_livre: float
     alertas: tuple[str, ...]
+    falha: str | None = None
 
 
 def avaliar(
@@ -65,10 +67,19 @@ def avaliar(
 
 
 def medir(limites: LimitesHealth) -> Saude:
-    """CPU no intervalo, memória em uso e espaço livre do disco fixo."""
-    cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
-    memoria = psutil.virtual_memory().percent
-    disco_livre = 100.0 - psutil.disk_usage(str(DISCO)).percent
+    """CPU no intervalo, memória em uso e espaço livre do disco fixo.
+
+    Exceção do psutil vira o estado "falha", com texto fixo; o log leva só o
+    tipo do erro, porque a mensagem pode trazer caminho ou nome da máquina.
+    """
+    try:
+        cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
+        memoria = psutil.virtual_memory().percent
+        disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
+        disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
+    except Exception as erro:  # noqa: BLE001 - falha técnica vira aviso
+        logger.warning("%s: %s", MOTIVO_FALHA_MEDICAO, type(erro).__name__)
+        return Saude("falha", 0.0, 0.0, 0.0, (), falha=MOTIVO_FALHA_MEDICAO)
     return avaliar(cpu, memoria, disco_livre, limites)
 
 
@@ -79,15 +90,7 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
     consegue silenciar alertas. O aviso cita o motivo, nunca o conteúdo.
     """
     try:
-        with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-            info = os.fstat(arquivo.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise ArquivoRecusado("não é um arquivo comum")
-            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-                raise ArquivoRecusado("dono ou permissão fora de 0600")
-            conteudo = arquivo.read(MAX_BYTES_ESTADO + 1)
-        if len(conteudo) > MAX_BYTES_ESTADO:
-            raise ArquivoRecusado(f"acima de {MAX_BYTES_ESTADO} bytes")
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_ESTADO, privado=True)
         dados = json.loads(conteudo.decode("utf-8"))
         alertas = dados["alertas"]
         enviado_em = dados["enviado_em"]
@@ -180,6 +183,8 @@ def verificar(
 ) -> Saude:
     """Mede, registra o estado no log e alerta por e-mail se preciso."""
     saude = medir(limites)
+    if saude.falha:
+        return saude
     logger.info(
         "health %s: cpu %.1f%%, memória %.1f%%, disco livre %.1f%%",
         saude.estado,
@@ -201,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         config = carregar_smtp(args.env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
-        return 2
+        return 1
     saude = verificar(limites, config)
     return 0 if saude.estado == "ok" else 1
 

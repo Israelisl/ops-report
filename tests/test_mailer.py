@@ -128,11 +128,26 @@ class TestMontarMensagem(unittest.TestCase):
 class TestEnviar(BaseSmtp):
     def test_local_conecta_com_timeout_sem_tls_e_sem_login(self):
         self.assertTrue(self.enviar())
-        self.classe.assert_called_once_with("localhost", 1025, timeout=TIMEOUT)
+        self.classe.assert_called_once_with(
+            "localhost", 1025, local_hostname="exemplo.test", timeout=TIMEOUT
+        )
         self.assertEqual(TIMEOUT, 10)
         self.smtp.starttls.assert_not_called()
         self.smtp.login.assert_not_called()
         self.smtp.set_debuglevel.assert_not_called()
+
+    def test_ehlo_usa_o_dominio_do_remetente_e_nunca_o_nome_da_maquina(self):
+        with (
+            mock.patch("socket.getfqdn", return_value="maquina-secreta.lan"),
+            mock.patch("socket.gethostname", return_value="maquina-secreta"),
+        ):
+            for config in (LOCAL, REMOTO):
+                with self.subTest(host=config.host):
+                    self.classe.reset_mock()
+                    self.assertTrue(self.enviar(config))
+                    kwargs = self.classe.call_args.kwargs
+                    self.assertEqual(kwargs["local_hostname"], "exemplo.test")
+                    self.assertNotIn("maquina-secreta", repr(self.classe.call_args))
 
     def test_destinatarios_vem_so_da_configuracao(self):
         # Um motorista do CSV com endereço de e-mail só aparece no corpo.
@@ -319,6 +334,29 @@ class TestEnviarRelatorio(BaseSmtp):
         self.classe.side_effect = TimeoutError("timed out")
         with self.assertLogs("ops_report.mailer", "WARNING"):
             self.assertFalse(self.relatorio())
+
+
+class TestMainConfigInvalida(unittest.TestCase):
+    def test_configuracao_invalida_sai_com_codigo_1(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pdf = pasta / NOME_PDF
+        pdf.write_bytes(PDF)
+        for nome, conteudo, modo in (
+            ("ausente", None, 0o600),
+            ("permissao", "SMTP_HOST=localhost\n", 0o644),
+            ("incompleta", "SMTP_HOST=localhost\n", 0o600),
+        ):
+            with self.subTest(caso=nome):
+                env = pasta / nome
+                if conteudo is not None:
+                    env.write_text(conteudo)
+                    os.chmod(env, modo)
+                with (
+                    mock.patch("ops_report.mailer.smtplib.SMTP") as classe,
+                    mock.patch("sys.stderr"),
+                ):
+                    self.assertEqual(mailer.main([str(pdf), "--env", str(env)]), 1)
+                classe.assert_not_called()
 
 
 if __name__ == "__main__":

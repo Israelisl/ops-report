@@ -81,7 +81,11 @@ def _descrever(erro: Exception) -> str:
 
 
 def _transmitir(config: ConfigSMTP, mensagem: EmailMessage) -> None:
-    with smtplib.SMTP(config.host, config.porta, timeout=TIMEOUT) as smtp:
+    # Sem local_hostname, o EHLO levaria o nome da máquina.
+    dominio = config.remetente.rpartition("@")[2]
+    with smtplib.SMTP(
+        config.host, config.porta, local_hostname=dominio, timeout=TIMEOUT
+    ) as smtp:
         if config.tls:
             smtp.starttls(context=ssl.create_default_context())
         if config.usuario:
@@ -173,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         config = carregar_smtp(args.env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
-        return 2
+        return 1
     assunto = f"ops-report: {args.pdf.stem}"[:MAX_ASSUNTO]
     corpo = "Relatório diário de entregas em anexo.\n"
     return 0 if enviar_relatorio(config, args.pdf, assunto, corpo) else 1

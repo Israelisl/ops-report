@@ -165,7 +165,7 @@ def analisar_log(caminho: Path) -> dict:
                     _contar_tipo(por_tipo, tipo_erro(registro["mensagem"]))
                     por_hora[registro["hora"][:2]] += 1
     except ArquivoRecusado as erro:
-        return _falha(f"log {erro}")
+        return _falha(f"log {erro.motivo}")
     except _LogCresceu:
         return _falha(f"log passou de {MAX_BYTES_LOG} bytes durante a leitura")
     except FileNotFoundError:

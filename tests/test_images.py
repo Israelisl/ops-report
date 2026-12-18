@@ -247,6 +247,34 @@ class TesteProcessarImagens(BaseComPastas):
             [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
         )
 
+    def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
+        nomes = [f"f{i}.jpg" for i in range(6)]
+        for nome in nomes:
+            salvar(self.origem / nome, "JPEG")
+        with (
+            mock.patch.object(images, "MAX_FOTOS", 3),
+            mock.patch.object(
+                images, "resolver_caminho", wraps=images.resolver_caminho
+            ) as resolver,
+            self.assertLogs("ops_report.images", "WARNING") as logs,
+        ):
+            resultado = self.processar(nomes)
+        self.assertEqual([p.nome for p in resultado.processadas], nomes[:3])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [
+                images.RejeicaoImagem(nome, "limite de fotos por execução")
+                for nome in nomes[3:]
+            ],
+        )
+        self.assertEqual(resolver.call_count, 3)
+        self.assertEqual(sorted(p.name for p in self.saida.glob("*.jpg")), nomes[:3])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("3 foto(s)", logs.output[0])
+
+    def test_teto_padrao_de_fotos(self):
+        self.assertEqual(images.MAX_FOTOS, 1000)
+
     def test_nome_repetido_e_processado_uma_vez(self):
         salvar(self.origem / "a.jpg", "JPEG")
         resultado = self.processar(["a.jpg", "a.jpg"])
@@ -261,7 +289,7 @@ class TesteProcessarImagens(BaseComPastas):
         self.assertEqual([p.nome for p in resultado.processadas], ["a.jpg"])
         self.assertEqual(
             resultado.rejeicoes,
-            [images.RejeicaoImagem("a.png", "saída a.jpg já usada por outra foto")],
+            [images.RejeicaoImagem("a.png", "saída já usada por outra foto")],
         )
 
 
@@ -308,9 +336,16 @@ class TesteGravacaoDasSaidas(BaseComPastas):
 
     def test_temporario_existente_recusa_a_foto_e_o_lote_segue(self):
         self.saida.mkdir()
-        temporario = self.saida / "a.jpg.tmp"
+        temporario = self.saida / "a.jpg.0badcafe.tmp"
         temporario.symlink_to(self.fora)
-        with self.assertLogs("ops_report.images", "WARNING"):
+        sorteios = iter(["0badcafe", "1", "2", "3"])
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex",
+                side_effect=lambda _: next(sorteios),
+            ),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
             resultado = self.processar()
         self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
         [rejeicao] = resultado.rejeicoes
@@ -319,6 +354,48 @@ class TesteGravacaoDasSaidas(BaseComPastas):
         self.assertTrue(temporario.is_symlink())
         self.assertEqual(self.fora.read_bytes(), b"original")
         self.assertFalse((self.saida / "a.jpg").exists())
+
+    def falhar_na_miniatura(self, erro: Exception):
+        gravar = images._gravar
+        falhas = [erro]
+
+        def gravar_ou_falhar(imagem, lado, destino):
+            if lado == images.LADO_MINIATURA and destino.name == "a.jpg" and falhas:
+                raise falhas.pop()
+            gravar(imagem, lado, destino)
+
+        return mock.patch.object(images, "_gravar", side_effect=gravar_ou_falhar)
+
+    def test_falha_na_miniatura_nao_deixa_o_jpeg_e_o_lote_segue(self):
+        for erro in (OSError("disco cheio"), images.ImagemInvalida("falhou")):
+            with self.subTest(erro=type(erro).__name__):
+                with (
+                    self.falhar_na_miniatura(erro),
+                    self.assertLogs("ops_report.images", "WARNING"),
+                ):
+                    resultado = self.processar()
+                self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
+                self.assertEqual([r.nome for r in resultado.rejeicoes], ["a.jpg"])
+                self.assertFalse((self.saida / "a.jpg").exists())
+                self.assertFalse((self.saida / "miniaturas" / "a.jpg").exists())
+                self.assertEqual(sorted(self.saida.glob("*.tmp")), [])
+
+    def test_foto_que_falhou_pode_ser_reprocessada(self):
+        with self.falhar_na_miniatura(OSError("disco cheio")):
+            with self.assertLogs("ops_report.images", "WARNING"):
+                self.processar(["a.jpg"])
+        [processada] = self.processar(["a.jpg"]).processadas
+        self.assertTrue(processada.imagem.exists())
+        self.assertTrue(processada.miniatura.exists())
+
+    def test_saida_da_foto_que_falhou_nao_fica_registrada_como_usada(self):
+        salvar(self.origem / "a.png", "PNG")
+        with (
+            self.falhar_na_miniatura(OSError("disco cheio")),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
+            resultado = self.processar(["a.jpg", "a.png"])
+        self.assertEqual([p.nome for p in resultado.processadas], ["a.png"])
 
     def test_pasta_de_miniaturas_que_e_link_para_fora_e_recusada(self):
         outra = self.raiz / "outra"

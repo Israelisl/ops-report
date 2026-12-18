@@ -1,18 +1,19 @@
+import io
 import logging
-import os
-import stat
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from ops_report.arquivos import gravacao_atomica, sem_bloquear
+from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
 from ops_report.validation import FOTO
 
 logger = logging.getLogger(__name__)
 
 MAX_BYTES_IMAGEM = 10 * 1024 * 1024
+MAX_FOTOS = 1000
+MOTIVO_LIMITE_FOTOS = "limite de fotos por execução"
 # Cerca de 24 megapixels, folga para foto de celular. Acima disso o Pillow avisa
 # (DecompressionBombWarning) e, acima do dobro, recusa (DecompressionBombError).
 MAX_PIXELS = 24_000_000
@@ -70,12 +71,10 @@ def _abrir_e_carregar(arquivo, extensao: str) -> Image.Image:
     # Image.open só lê o cabeçalho; os pixels são decodificados no load().
     imagem = Image.open(arquivo, formats=FORMATOS_ACEITOS)
     if imagem.format != FORMATO_DA_EXTENSAO.get(extensao):
-        raise ImagemInvalida(
-            f"extensão {extensao} não confere com o conteúdo {imagem.format}"
-        )
+        raise ImagemInvalida("extensão não confere com o conteúdo")
     largura, altura = imagem.size
     if largura * altura > MAX_PIXELS:
-        raise ImagemInvalida(f"{largura}x{altura} acima do limite de pixels")
+        raise ImagemInvalida("acima do limite de pixels")
     imagem.load()
     return imagem
 
@@ -84,29 +83,26 @@ def abrir_imagem(caminho: Path) -> Image.Image:
     """Abre a foto e devolve a imagem com os pixels já carregados em memória.
 
     Antes de decodificar qualquer pixel confere, nesta ordem: tamanho em bytes,
-    formato real pelo conteúdo, extensão compatível e número de pixels. Abre
-    sem bloquear: se a foto virou FIFO depois do is_file(), o fstat recusa.
+    formato real pelo conteúdo, extensão compatível e número de pixels. A
+    leitura passa por arquivos.ler_arquivo_comum: se a foto virou FIFO ou link
+    depois do is_file(), ela é recusada sem bloquear.
     """
-    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
-        info = os.fstat(arquivo.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ImagemInvalida("não é um arquivo comum")
-        if info.st_size > MAX_BYTES_IMAGEM:
-            raise ImagemInvalida(
-                f"arquivo com {info.st_size} bytes, acima de {MAX_BYTES_IMAGEM}"
-            )
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                return _abrir_e_carregar(arquivo, caminho.suffix.lower())
-        except (Image.DecompressionBombWarning, Image.DecompressionBombError):
-            raise ImagemInvalida(
-                "acima do limite de pixels (bomba de descompressão)"
-            ) from None
-        except UnidentifiedImageError:
-            raise ImagemInvalida("conteúdo não é JPEG nem PNG") from None
-        except (OSError, SyntaxError, ValueError):
-            raise ImagemInvalida("imagem corrompida") from None
+    try:
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_IMAGEM)
+    except ArquivoRecusado as erro:
+        raise ImagemInvalida(erro.motivo) from None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            return _abrir_e_carregar(io.BytesIO(conteudo), caminho.suffix.lower())
+    except (Image.DecompressionBombWarning, Image.DecompressionBombError):
+        raise ImagemInvalida(
+            "acima do limite de pixels (bomba de descompressão)"
+        ) from None
+    except UnidentifiedImageError:
+        raise ImagemInvalida("conteúdo não é JPEG nem PNG") from None
+    except (OSError, SyntaxError, ValueError):
+        raise ImagemInvalida("imagem corrompida") from None
 
 
 def para_rgb(imagem: Image.Image) -> Image.Image:
@@ -133,7 +129,7 @@ def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
         with gravacao_atomica(destino) as arquivo:
             copia.save(arquivo, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
     except FileExistsError:
-        raise ImagemInvalida(f"temporário de {destino.name} já existe") from None
+        raise ImagemInvalida("temporário da saída já existe") from None
 
 
 def _processar(
@@ -142,12 +138,17 @@ def _processar(
     caminho = resolver_caminho(origem, nome)
     destino = saida / Path(nome).with_suffix(".jpg").name
     if destino.name in saidas_usadas:
-        raise ImagemInvalida(f"saída {destino.name} já usada por outra foto")
+        raise ImagemInvalida("saída já usada por outra foto")
     miniatura = saida / "miniaturas" / destino.name
     with abrir_imagem(caminho) as imagem:
         rgb = para_rgb(imagem)
     _gravar(rgb, LADO_MAXIMO, destino)
-    _gravar(rgb, LADO_MINIATURA, miniatura)
+    try:
+        _gravar(rgb, LADO_MINIATURA, miniatura)
+    except BaseException:
+        # Tudo ou nada: sem a miniatura, o JPEG já gravado também sai.
+        destino.unlink(missing_ok=True)
+        raise
     saidas_usadas.add(destino.name)
     return ImagemProcessada(nome, destino, miniatura)
 
@@ -161,7 +162,8 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
     """Gera em saida um JPEG reduzido e uma miniatura de cada foto da lista.
 
     Os originais só são lidos. Cada foto recusada vira uma rejeição registrada
-    e o lote segue até o fim. Levanta ValueError se as pastas se misturarem.
+    e o lote segue até o fim. Acima de MAX_FOTOS, as demais são rejeitadas sem
+    tocar no disco, com um único aviso no log. Levanta ValueError se as pastas se misturarem.
     """
     base, saida = origem.resolve(), saida.resolve()
     if base.is_relative_to(saida) or saida.is_relative_to(base):
@@ -174,7 +176,8 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
 
     resultado = ResultadoImagens()
     saidas_usadas: set[str] = set()
-    for nome in dict.fromkeys(nomes):
+    unicos = list(dict.fromkeys(nomes))
+    for nome in unicos[:MAX_FOTOS]:
         try:
             processada = _processar(base, nome, saida, saidas_usadas)
         except ImagemInvalida as erro:
@@ -185,4 +188,10 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
             _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
             continue
         resultado.processadas.append(processada)
+    for nome in unicos[MAX_FOTOS:]:
+        resultado.rejeicoes.append(RejeicaoImagem(nome, MOTIVO_LIMITE_FOTOS))
+    if len(unicos) > MAX_FOTOS:
+        logger.warning(
+            "%d foto(s) rejeitada(s): %s", len(unicos) - MAX_FOTOS, MOTIVO_LIMITE_FOTOS
+        )
     return resultado
