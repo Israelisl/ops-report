@@ -15,7 +15,16 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import config, generator, health, images, logs, mailer, report_pdf
+from ops_report import (
+    cli,
+    config,
+    generator,
+    health,
+    images,
+    logs,
+    mailer,
+    report_pdf,
+)
 from ops_report.validation import ArquivoInvalido, validar_csv
 from tests.test_health import LIMITES
 from tests.test_mailer import LOCAL
@@ -128,7 +137,7 @@ class TestePastaSemLeitura(unittest.TestCase):
         os.mkdir("data", 0o300)
         self.addCleanup(os.chmod, self.raiz / "data", 0o700)
         with contextlib.redirect_stderr(saida), contextlib.redirect_stdout(saida):
-            self.assertEqual(generator.main([]), 1)
+            self.assertEqual(cli.main(["gerar"]), 1)
         self.assertIn("PermissionError", saida.getvalue())
         self.assertNotIn("Traceback", saida.getvalue())
 

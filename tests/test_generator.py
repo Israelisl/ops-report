@@ -18,7 +18,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import arquivos, generator
+from ops_report import arquivos, cli, generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 from tests.apoio import umask
 
@@ -387,7 +387,7 @@ class TesteTravaDeGeracao(unittest.TestCase):
             contextlib.redirect_stderr(erro),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            codigo = generator.main([])
+            codigo = cli.main(["gerar"])
         return codigo, erro.getvalue()
 
     def ocupar_trava(self) -> int:
@@ -446,7 +446,7 @@ class TesteMensagemDeUso(unittest.TestCase):
     def test_ajuda_avisa_que_data_input_e_substituida_por_inteiro(self):
         saida = io.StringIO()
         with contextlib.redirect_stdout(saida):
-            self.assertEqual(generator.main(["--help"]), 0)
+            self.assertEqual(cli.main(["gerar", "--help"]), 0)
         texto = " ".join(saida.getvalue().split())
         self.assertIn("data/input é substituída por inteiro", texto)
         self.assertIn("arquivos de fora do gerador são apagados", texto)

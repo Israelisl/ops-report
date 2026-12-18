@@ -1,9 +1,8 @@
 import contextlib
 import io
 import unittest
-from unittest import mock
-
 from pathlib import Path
+from unittest import mock
 
 from ops_report import cli, generator, health, mailer
 
@@ -23,7 +22,6 @@ class TesteArgumentoInvalidoSaiComUm(unittest.TestCase):
         casos = {
             "mailer": (mailer.main, [*INVALIDOS, []]),
             "health": (health.main, INVALIDOS),
-            "generator": (generator.main, [*INVALIDOS, ["--seed", "abc"]]),
         }
         for modulo, (main, lista) in casos.items():
             for argv in lista:
@@ -37,7 +35,7 @@ class TesteArgumentoInvalidoSaiComUm(unittest.TestCase):
                     gerar.assert_not_called()
 
     def test_ajuda_devolve_0(self):
-        for main in (mailer.main, health.main, generator.main):
+        for main in (mailer.main, health.main):
             with (
                 self.subTest(main=main.__module__),
                 mock.patch.object(generator, "gerar") as gerar,
@@ -46,15 +44,6 @@ class TesteArgumentoInvalidoSaiComUm(unittest.TestCase):
                 self.assertEqual(codigo, 0)
                 self.assertIn("usage", texto)
                 gerar.assert_not_called()
-
-    def test_gerador_repassa_os_argumentos(self):
-        with mock.patch.object(generator, "gerar") as gerar:
-            codigo, _ = self.rodar(generator.main, ["--seed", "7", "--maliciosos"])
-        self.assertEqual(codigo, 0)
-        _, seed, proporcao, maliciosos = gerar.call_args.args
-        self.assertEqual(
-            (seed, proporcao, maliciosos), (7, generator.PROPORCAO_ERROS, True)
-        )
 
 
 class TesteSubcomandoGerar(unittest.TestCase):

@@ -1,4 +1,3 @@
-import argparse
 import contextlib
 import csv
 import io
@@ -7,7 +6,6 @@ import random
 import re
 import secrets
 import struct
-import sys
 import zlib
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime, time, timedelta
@@ -360,35 +358,3 @@ def gerar(
             # Se falhar, a próxima execução apaga a sobra.
             with contextlib.suppress(OSError, ArquivoRecusado):
                 remover_pasta(dados, antiga)
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Gera os dados sintéticos de entrada",
-        epilog=(
-            "Atenção: data/input é substituída por inteiro a cada execução; "
-            "arquivos de fora do gerador são apagados."
-        ),
-    )
-    parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
-    parser.add_argument("--maliciosos", action="store_true")
-    try:
-        args = parser.parse_args(argv)
-    except SystemExit as saida:
-        return 0 if saida.code == 0 else 1
-    destino = Path("data/input")
-    try:
-        gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
-    except ValueError as erro:
-        print(f"dados não gerados: {erro}", file=sys.stderr)
-        return 1
-    except OSError as erro:
-        print(f"dados não gerados: {type(erro).__name__}", file=sys.stderr)
-        return 1
-    print(f"Dados gerados em {destino}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
