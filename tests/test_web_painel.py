@@ -25,8 +25,10 @@ from ops_report.web.painel import (
     COMANDO_EXECUTAR,
     MAX_EXIBIDO,
     POR_PAGINA,
+    LARGURA_BARRA,
     USUARIO,
     data_por_extenso,
+    larguras_barra,
 )
 from ops_report.web.relatorio import MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
@@ -505,6 +507,40 @@ class TestEstatico(BasePainel):
                     self.assertTrue(destino.path.startswith("/painel/static/"))
                 self.assertNotIn(b"import", resposta.data)
                 self.assertNotIn(b"root:", resposta.data)
+
+
+class TestLargurasDaBarra(unittest.TestCase):
+    def test_larguras_proporcionais_e_inteiras(self):
+        self.assertEqual(
+            larguras_barra(196, 4, 0),
+            {"validas": 118, "rejeitadas": 2, "falhas": 0},
+        )
+
+    def test_soma_sempre_a_largura_total(self):
+        for contagens in ((1, 1, 1), (7, 0, 3), (0, 5, 0), (999, 1, 1), (2, 3, 5)):
+            with self.subTest(contagens=contagens):
+                larguras = larguras_barra(*contagens)
+                self.assertEqual(sum(larguras.values()), LARGURA_BARRA)
+                for valor in larguras.values():
+                    self.assertIsInstance(valor, int)
+                    self.assertGreaterEqual(valor, 0)
+
+    def test_parte_pequena_mas_presente_ganha_ao_menos_1(self):
+        larguras = larguras_barra(1, 0, 100_000)
+        self.assertEqual(larguras["validas"], 1)
+        self.assertEqual(sum(larguras.values()), LARGURA_BARRA)
+
+    def test_sem_contagem_a_barra_fica_vazia(self):
+        self.assertEqual(
+            larguras_barra(0, 0, 0), {"validas": 0, "rejeitadas": 0, "falhas": 0}
+        )
+
+    def test_contagem_fora_do_tipo_vinda_do_banco_vira_zero(self):
+        self.assertEqual(
+            larguras_barra("abc", -3, True),
+            {"validas": 0, "rejeitadas": 0, "falhas": 0},
+        )
+        self.assertEqual(larguras_barra(None, 10, 2.5)["rejeitadas"], LARGURA_BARRA)
 
 
 class TestDatas(BasePainel):

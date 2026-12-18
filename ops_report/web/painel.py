@@ -61,6 +61,10 @@ CLASSES_STATUS = {
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
+# Barra de proporção da lista: largura em px, inteira, calculada aqui (a CSP
+# não deixa usar style=""; o SVG recebe width como atributo).
+LARGURA_BARRA = 120
+PARTES_BARRA = ("validas", "rejeitadas", "falhas")
 # Teto por campo exibido, contado depois da troca dos invisíveis por \uXXXX.
 MAX_EXIBIDO = 200
 
@@ -130,6 +134,30 @@ def numero_da_pagina() -> int:
     if not PAGINA.fullmatch(valor) or not 1 <= int(valor) <= MAX_PAGINA:
         abort(404)
     return int(valor)
+
+
+def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
+    """Divide LARGURA_BARRA pelas três partes em inteiros que somam o total.
+
+    Maiores restos: cada parte recebe o piso da sua fração e as sobras vão
+    para os maiores restos. Parte presente nunca some: ganha ao menos 1, tirado
+    da maior. Contagem fora de inteiro não negativo (banco adulterado) vale 0.
+    """
+    contagens = [db.inteiro_lido(c) for c in (validas, rejeitadas, falhas)]
+    total = sum(contagens)
+    if total == 0:
+        return dict.fromkeys(PARTES_BARRA, 0)
+    larguras = [c * LARGURA_BARRA // total for c in contagens]
+    restos = sorted(
+        range(3), key=lambda i: contagens[i] * LARGURA_BARRA % total, reverse=True
+    )
+    for i in restos[: LARGURA_BARRA - sum(larguras)]:
+        larguras[i] += 1
+    for i in range(3):
+        if contagens[i] and not larguras[i]:
+            larguras[larguras.index(max(larguras))] -= 1
+            larguras[i] = 1
+    return dict(zip(PARTES_BARRA, larguras))
 
 
 def visivel(texto: object) -> str:

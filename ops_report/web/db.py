@@ -233,7 +233,7 @@ def listar_execucoes(
     return [_execucao(linha) for linha in linhas]
 
 
-def _inteiro(valor: object) -> int:
+def inteiro_lido(valor: object) -> int:
     """Contagem lida do banco: fora de inteiro não negativo, vira zero."""
     if isinstance(valor, float) and valor.is_integer():
         valor = int(valor)
@@ -246,9 +246,9 @@ def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
     """Total, falhas técnicas, linhas rejeitadas e início da última gravada."""
     linha = conexao.execute(SQL_RESUMO, (STATUS_FALHA,)).fetchone()
     return {
-        "total": _inteiro(linha["total"]),
-        "falhas": _inteiro(linha["falhas"]),
-        "rejeicoes": _inteiro(linha["rejeicoes"]),
+        "total": inteiro_lido(linha["total"]),
+        "falhas": inteiro_lido(linha["falhas"]),
+        "rejeicoes": inteiro_lido(linha["rejeicoes"]),
         "ultima": linha["ultima"],
     }
 
@@ -256,7 +256,7 @@ def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
 def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:
     """Quantas execuções há de cada status gravado, numa consulta só."""
     return {
-        linha["status"]: _inteiro(linha["total"])
+        linha["status"]: inteiro_lido(linha["total"])
         for linha in conexao.execute(SQL_POR_STATUS)
     }
 
