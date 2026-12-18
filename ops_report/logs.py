@@ -15,6 +15,11 @@ TAMANHO_AMOSTRA = 200
 TAMANHO_MAXIMO_LINHA = 500
 TAMANHO_MAXIMO_TIPO = 60
 TIPO_OUTROS = "outros"
+# Um log hostil pode ter um tipo de erro diferente por linha. Na leitura, a
+# partir de MAX_TIPOS_DISTINTOS um tipo novo conta em "outros" (memória
+# limitada); no resumo ficam os MAX_TIPOS_ERRO mais frequentes mais "outros".
+MAX_TIPOS_ERRO = 20
+MAX_TIPOS_DISTINTOS = 1000
 FORMATO_HORARIO = "%Y-%m-%d %H:%M:%S"
 
 # Espelha o f-string de generator.criar_log: "{horario:FORMATO_HORARIO} {nivel} {mensagem}".
@@ -79,6 +84,21 @@ def _falha(motivo: str) -> dict:
     return _resumo_vazio(motivo)
 
 
+def _contar_tipo(por_tipo: Counter[str], tipo: str) -> None:
+    if tipo not in por_tipo and len(por_tipo) >= MAX_TIPOS_DISTINTOS:
+        tipo = TIPO_OUTROS
+    por_tipo[tipo] += 1
+
+
+def _resumir_tipos(por_tipo: Counter[str]) -> dict[str, int]:
+    """Os MAX_TIPOS_ERRO mais frequentes; o resto soma em "outros", sem perda."""
+    principais = dict(por_tipo.most_common(MAX_TIPOS_ERRO))
+    resto = por_tipo.total() - sum(principais.values())
+    if resto:
+        principais[TIPO_OUTROS] = principais.get(TIPO_OUTROS, 0) + resto
+    return principais
+
+
 def _linhas_limitadas(arquivo: TextIO) -> Iterator[str]:
     """Lê cada linha com teto de caracteres, sem nunca carregá-la inteira.
 
@@ -126,14 +146,14 @@ def analisar_log(caminho: Path) -> dict:
                     continue
                 resumo["por_nivel"][registro["nivel"]] += 1
                 if registro["nivel"] == "ERROR":
-                    por_tipo[tipo_erro(registro["mensagem"])] += 1
+                    _contar_tipo(por_tipo, tipo_erro(registro["mensagem"]))
                     por_hora[registro["hora"][:2]] += 1
     except FileNotFoundError:
         return _falha("arquivo de log não encontrado")
     except OSError as erro:
         return _falha(f"arquivo de log ilegível: {type(erro).__name__}")
 
-    resumo["erros_por_tipo"] = dict(por_tipo.most_common())
+    resumo["erros_por_tipo"] = _resumir_tipos(por_tipo)
     resumo["erros_por_hora"] = dict(sorted(por_hora.items()))
     if resumo["fora_do_padrao"]:
         logger.warning("log com %d linha(s) fora do padrão", resumo["fora_do_padrao"])

@@ -2,6 +2,7 @@ import base64
 import dataclasses
 import re
 import tempfile
+import time
 import unittest
 import zlib
 from datetime import date
@@ -10,11 +11,13 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
+from reportlab.platypus import Paragraph
 
-from ops_report import models, report_pdf
+from ops_report import logs, models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
+from tests.apoio import escrever_log_de_tipos_distintos, limite_de_tempo
 
 RUN_ID = "20261217T060000Z-ab12cd34"
 DATA = date(2026, 12, 17)
@@ -362,6 +365,58 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertNotIn(b"/Subtype /Image", conteudo)
         self.assertEqual(len(logs.records), 2)
         self.assertIn("'a.jpg'", logs.output[0])
+
+
+def linhas_da_tabela_de_tipos(story: list) -> list[list]:
+    for item in story:
+        celulas = getattr(item, "_cellvalues", None)
+        if celulas and celulas[0][0] == "Tipo de erro":
+            return celulas[1:]
+    raise AssertionError("tabela de tipos de erro ausente")
+
+
+class TesteTetoDeTiposNoPdf(unittest.TestCase):
+    """Log hostil com tipos distintos não trava nem incha o PDF."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def test_log_no_maximo_com_tipos_distintos_gera_pdf_pequeno_e_rapido(self):
+        caminho_log = self.pasta / "operacoes.log"
+        escrever_log_de_tipos_distintos(caminho_log, logs.MAX_BYTES_LOG)
+        inicio = time.perf_counter()
+        with limite_de_tempo(30):
+            resumo = logs.analisar_log(caminho_log)
+            dados = preparar(resumo=resumo, saida=self.pasta)
+            pdf = report_pdf.gerar_pdf(dados, self.pasta)
+        self.assertLess(time.perf_counter() - inicio, 10)
+        self.assertLess(pdf.stat().st_size, 300_000)
+        tipos = linhas_da_tabela_de_tipos(report_pdf.montar_story(dados))
+        self.assertLessEqual(len(tipos), 21)
+
+    def test_resumo_sem_teto_e_cortado_no_pdf_com_aviso(self):
+        # Defesa em profundidade: o PDF não confia que o resumo já veio cortado.
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {f"Tipo {i}": 1 for i in range(100_000)}
+        with limite_de_tempo(30):
+            story = report_pdf.montar_story(preparar(resumo=resumo))
+        tipos = linhas_da_tabela_de_tipos(story)
+        self.assertEqual(len(tipos), report_pdf.MAX_TIPOS_PDF)
+        self.assertLessEqual(report_pdf.MAX_TIPOS_PDF, 21)
+        omitidos = 100_000 - report_pdf.MAX_TIPOS_PDF
+        textos = [p.text for p in story if isinstance(p, Paragraph)]
+        self.assertIn(f"Mais {omitidos} tipos fora do PDF.", textos)
+
+    def test_poucos_tipos_aparecem_todos_sem_aviso(self):
+        resumo = resumo_log()
+        resumo["erros_por_tipo"] = {"Falha na balança": 2, "outros": 1}
+        story = report_pdf.montar_story(preparar(resumo=resumo))
+        tipos = linhas_da_tabela_de_tipos(story)
+        self.assertEqual([t[1] for t in tipos], ["2", "1"])
+        textos = [p.text for p in story if isinstance(p, Paragraph)]
+        self.assertFalse(any("tipos fora do PDF" in t for t in textos))
 
 
 class TesteDestinoDoPdf(unittest.TestCase):

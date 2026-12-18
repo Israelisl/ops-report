@@ -3,6 +3,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
+# O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
+MAX_TIPOS_PDF = 21
 MARGEM = 2 * cm
 LADO_MINIATURA = 3.5 * cm
 MINIATURAS_POR_LINHA = 4
@@ -186,9 +189,12 @@ def _secao_log(resumo: dict) -> list:
     niveis += [[_p(n), str(q)] for n, q in resumo["por_nivel"].items()]
     story.append(_tabela(niveis, [8 * cm, 6 * cm]))
     if resumo["erros_por_tipo"]:
+        por_tipo = resumo["erros_por_tipo"]
         tipos = [["Tipo de erro", "Ocorrências"]]
-        tipos += [[_p(t), str(q)] for t, q in resumo["erros_por_tipo"].items()]
+        tipos += [[_p(t), str(q)] for t, q in islice(por_tipo.items(), MAX_TIPOS_PDF)]
         story += [Spacer(0, 0.3 * cm), _tabela(tipos, [8 * cm, 6 * cm])]
+        if len(por_tipo) > MAX_TIPOS_PDF:
+            story.append(_p(f"Mais {len(por_tipo) - MAX_TIPOS_PDF} tipos fora do PDF."))
     if resumo["erros_por_hora"]:
         horas = [["Hora", "Erros"]]
         horas += [[_p(f"{h}h"), str(q)] for h, q in resumo["erros_por_hora"].items()]
