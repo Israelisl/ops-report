@@ -371,6 +371,13 @@ class TestEstatico(BasePainel):
         self.assertEqual(resposta.mimetype, "image/svg+xml")
         self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
 
+    def test_pagina_usa_o_css_local_servido_como_text_css(self):
+        html = self.get().get_data(as_text=True)
+        self.assertIn('href="/painel/static/css/painel.css"', html)
+        resposta = self.get("/painel/static/css/painel.css")
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "text/css")
+
     def test_estatico_tambem_exige_senha(self):
         self.assertEqual(
             self.get("/painel/static/favicon.svg", headers={}).status_code, 401

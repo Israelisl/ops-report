@@ -66,3 +66,176 @@
   --selo-erro-texto: var(--cor-erro-texto);
   --selo-erro-fundo: var(--cor-erro-fundo);
 }
+
+/* Estrutura: grade suíça, espaço generoso e tipografia sem enfeite. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--cor-fundo);
+  color: var(--cor-texto);
+  font-family: system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+a {
+  color: var(--cor-acento);
+  text-underline-offset: 0.2em;
+}
+
+.topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 2rem;
+  padding: 1.25rem clamp(1rem, 4vw, 3rem);
+  border-bottom: 1px solid var(--cor-borda);
+}
+
+.marca {
+  margin: 0;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 2rem clamp(1rem, 4vw, 3rem) 4rem;
+}
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.secundario,
+.voltar {
+  color: var(--cor-texto-secundario);
+}
+
+.mono {
+  font-family: ui-monospace, monospace;
+}
+
+.numero {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Dados: borda fina, sem sombra nem cantos arredondados. */
+.tabela {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--tabela-borda);
+  background: var(--cor-superficie);
+}
+
+.tabela caption {
+  padding: 0 0 0.5rem;
+  color: var(--cor-texto-secundario);
+  text-align: left;
+}
+
+.tabela th,
+.tabela td {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  text-align: left;
+  vertical-align: top;
+}
+
+.tabela thead th {
+  color: var(--tabela-cabecalho);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tabela .numero {
+  text-align: right;
+}
+
+.tabela td.mono {
+  overflow-wrap: anywhere;
+}
+
+.resumo {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--tabela-borda);
+  border-left: 1px solid var(--tabela-borda);
+  background: var(--cor-superficie);
+}
+
+.resumo div {
+  padding: 0.75rem 1rem;
+  border-right: 1px solid var(--tabela-borda);
+  border-bottom: 1px solid var(--tabela-borda);
+}
+
+.resumo dt {
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+}
+
+.resumo dd {
+  margin: 0;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.resumo dd.numero {
+  text-align: left;
+}
+
+.avisos {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.aviso-limite {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--selo-alerta-texto);
+  background: var(--selo-alerta-fundo);
+  color: var(--selo-alerta-texto);
+}
+
+.paginacao {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  margin-top: 1.5rem;
+}
+
+.vazio pre {
+  padding: 1rem;
+  border: 1px solid var(--cor-borda);
+  background: var(--cor-superficie);
+  overflow-x: auto;
+}
+
+.rodape {
+  padding: 1.5rem clamp(1rem, 4vw, 3rem);
+  border-top: 1px solid var(--cor-borda);
+}
