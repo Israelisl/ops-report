@@ -27,6 +27,7 @@ from ops_report.config import (
     carregar_health,
     carregar_smtp,
 )
+from ops_report.generator import PROPORCAO_ERROS, SEED, gerar
 from ops_report.images import ResultadoImagens, processar_imagens
 from ops_report.logs import analisar_log
 from ops_report.mailer import enviar_relatorio
@@ -307,8 +308,35 @@ def main(argv: list[str] | None = None) -> int:
     execucao.add_argument(
         "--nivel-log", choices=NIVEIS_LOG, default="INFO", help="nível do log"
     )
+    geracao = comandos.add_parser(
+        "gerar",
+        help="gera os dados sintéticos em data/input",
+        epilog=(
+            "Atenção: data/input é substituída por inteiro a cada execução; "
+            "arquivos de fora do gerador são apagados."
+        ),
+    )
+    geracao.add_argument("--seed", type=int, default=SEED)
+    geracao.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
+    geracao.add_argument("--maliciosos", action="store_true")
     try:
         args = parser.parse_args(argv)
     except SystemExit as saida:
         return 0 if saida.code == 0 else 1
+    if args.comando == "gerar":
+        return _gerar(args)
     return executar(args)
+
+
+def _gerar(args: argparse.Namespace) -> int:
+    destino = DADOS / "input"
+    try:
+        gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
+    except ValueError as erro:
+        print(f"dados não gerados: {erro}", file=sys.stderr)
+        return 1
+    except OSError as erro:
+        print(f"dados não gerados: {type(erro).__name__}", file=sys.stderr)
+        return 1
+    print(f"Dados gerados em {destino}")
+    return 0
