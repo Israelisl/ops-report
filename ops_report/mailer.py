@@ -119,7 +119,7 @@ def enviar(
     for tentativa in range(1, TENTATIVAS + 1):
         try:
             _transmitir(config, mensagem)
-        except (smtplib.SMTPException, OSError) as erro:
+        except (smtplib.SMTPException, OSError, UnicodeError) as erro:
             if not _transitorio(erro):
                 logger.error("e-mail não enviado: %s", _descrever(erro))
                 return False

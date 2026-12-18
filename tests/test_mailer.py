@@ -280,6 +280,22 @@ class TestEnviar(BaseSmtp):
             self.assertFalse(self.enviar())
 
 
+class TestCredencialForaDoAscii(BaseSmtp):
+    def test_erro_de_codificacao_no_login_vira_falha_sem_o_caractere(self):
+        senha = "senh\u00e1"
+        self.smtp.login.side_effect = UnicodeEncodeError(
+            "ascii", senha, 4, 5, "ordinal not in range(128)"
+        )
+        with self.assertLogs("ops_report.mailer", "ERROR") as logs:
+            self.assertFalse(self.enviar(REMOTO))
+        self.assertEqual(self.classe.call_count, 1)
+        self.assertEqual(self.esperas, [])
+        for linha in logs.output:
+            self.assertNotIn("\u00e1", linha)
+            self.assertNotIn("\\xe1", linha)
+            self.assertIn("UnicodeEncodeError", linha)
+
+
 class TestEnviarRelatorio(BaseSmtp):
     def setUp(self):
         super().setUp()
