@@ -2,16 +2,24 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import os
 import re
+import socket
 import sqlite3
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
 
+import waitress
+
 from ops_report.config import ConfigAPI
-from ops_report.web import db, painel
+from ops_report.web import db, dono, painel
+from ops_report.web.__main__ import AJUSTES
 from ops_report.web.app import create_app
 from ops_report.web.painel import (
     COMANDO_EXECUTAR,
@@ -592,6 +600,47 @@ class TestAcessibilidade(BasePainel):
         self.assertIn("font-size: 100%", self.css)
         self.assertIn("font-size: 1rem", self.css)
         self.assertIn("font-variant-numeric: tabular-nums", self.css)
+
+
+class TestServidorReal(unittest.TestCase):
+    """waitress de verdade: socket real e dono lido do /proc, sem simulação."""
+
+    def setUp(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with socket.socket() as livre:
+            livre.bind(("127.0.0.1", 0))
+            self.porta = livre.getsockname()[1]
+        config = ConfigAPI(
+            token=TOKEN,
+            banco=pasta / "data" / "ops.db",
+            senha_painel=SENHA_PAINEL,
+            porta=self.porta,
+        )
+        servidor = waitress.create_server(
+            create_app(config), host="127.0.0.1", port=self.porta, **AJUSTES
+        )
+        threading.Thread(target=servidor.run, daemon=True).start()
+        self.addCleanup(servidor.close)
+
+    def pedir(self, caminho: str, headers: dict) -> int:
+        pedido = urllib.request.Request(
+            f"http://127.0.0.1:{self.porta}{caminho}", headers=headers
+        )
+        try:
+            with urllib.request.urlopen(pedido, timeout=5) as resposta:  # nosec B310
+                return resposta.status
+        except urllib.error.HTTPError as erro:
+            erro.close()
+            return erro.code
+
+    def test_usuario_do_programa_entra_com_a_senha(self):
+        self.assertEqual(self.pedir("/painel/", CERTA), 200)
+        self.assertEqual(self.pedir("/painel/", {}), 401)
+
+    def test_outro_usuario_recebe_403_mesmo_com_a_senha(self):
+        with mock.patch.object(dono, "uid_da_conexao", return_value=os.getuid() + 1):
+            self.assertEqual(self.pedir("/painel/", CERTA), 403)
+            self.assertEqual(self.pedir("/health", {}), 403)
 
 
 class TestPainelDesligado(unittest.TestCase):

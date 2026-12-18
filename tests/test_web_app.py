@@ -1,14 +1,17 @@
 import contextlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from flask import abort
 from flask.testing import FlaskClient
 
 from ops_report.config import ConfigAPI
+from ops_report.web import dono
 from ops_report.web.app import MENSAGENS, create_app
 from tests.test_config import TOKEN
 from tests.test_web_db import PAYLOAD_SQL, relatorio
@@ -23,11 +26,22 @@ CABECALHOS = {
 
 
 class ClienteLocal(FlaskClient):
-    """Pedidos com Host localhost:5000, como chegam do servidor real."""
+    """Pedidos com Host localhost:5000, como chegam do servidor real.
+
+    O cliente de teste não abre socket, então o dono da conexão é simulado:
+    por padrão, o usuário que roda os testes; dono_simulado muda isso.
+    """
+
+    dono_simulado: int | None = os.getuid()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.environ_base |= {"REMOTE_PORT": "50000", "SERVER_PORT": "5000"}
 
     def open(self, *args, **kwargs):
         kwargs.setdefault("base_url", "http://localhost:5000")
-        return super().open(*args, **kwargs)
+        with mock.patch.object(dono, "uid_da_conexao", return_value=self.dono_simulado):
+            return super().open(*args, **kwargs)
 
 
 class BaseApp(unittest.TestCase):
@@ -64,6 +78,65 @@ class TestPartida(unittest.TestCase):
         self.assertEqual(app.config["MAX_CONTENT_LENGTH"], 1024 * 1024)
 
 
+class TestDonoDaConexao(BaseApp):
+    def test_conexao_de_outro_usuario_ou_sem_dono_da_403_generico(self):
+        for simulado in (os.getuid() + 1, 0, None):
+            with self.subTest(dono=simulado):
+                self.cliente.dono_simulado = simulado
+                for caminho in ("/health", "/v1/reports"):
+                    resposta = self.cliente.get(
+                        caminho, headers={"Authorization": f"Bearer {TOKEN}"}
+                    )
+                    self.assertErroGenerico(resposta, 403)
+
+    def test_recusa_vem_antes_do_limite_e_nao_gasta_o_limite(self):
+        self.cliente.dono_simulado = os.getuid() + 1
+        for _ in range(80):
+            self.assertEqual(self.cliente.get("/health").status_code, 403)
+        self.cliente.dono_simulado = os.getuid()
+        self.assertEqual(self.cliente.get("/health").status_code, 200)
+
+    def test_recusa_e_registrada_sem_dado_do_pedido(self):
+        self.cliente.dono_simulado = None
+        with self.assertLogs("ops_report.web", "WARNING") as logs:
+            self.cliente.get(f"/v1/reports?token={TOKEN}")
+        self.assertNotIn(TOKEN, "\n".join(logs.output))
+
+    def test_porta_como_int_tambem_e_lida(self):
+        with mock.patch.object(
+            dono, "uid_da_conexao", return_value=os.getuid()
+        ) as consulta:
+            resposta = FlaskClient.open(
+                self.cliente,
+                "/health",
+                base_url="http://localhost:5000",
+                environ_overrides={"REMOTE_PORT": 50001, "SERVER_PORT": 5000},
+            )
+        self.assertEqual(resposta.status_code, 200)
+        consulta.assert_called_once_with(50001, 5000)
+
+    def test_porta_ausente_ou_invalida_no_environ_da_403(self):
+        for environ in (
+            {"REMOTE_PORT": "abc"},
+            {"REMOTE_PORT": ""},
+            {"REMOTE_PORT": "\u0661\u0662"},
+            {"REMOTE_PORT": "1" * 50},
+            {"SERVER_PORT": "x"},
+            {"REMOTE_PORT": True},
+            {"REMOTE_PORT": 123456},
+        ):
+            with self.subTest(environ=environ):
+                with mock.patch.object(dono, "uid_da_conexao") as consulta:
+                    resposta = FlaskClient.open(
+                        self.cliente,
+                        "/health",
+                        base_url="http://localhost:5000",
+                        environ_overrides=environ,
+                    )
+                self.assertEqual(resposta.status_code, 403)
+                consulta.assert_not_called()
+
+
 class TestHost(BaseApp):
     def test_host_local_com_a_porta_configurada_e_aceito(self):
         for host in ("localhost:5000", "127.0.0.1:5000", "LOCALHOST:5000"):
@@ -97,7 +170,9 @@ class TestHost(BaseApp):
 
     def test_porta_configurada_muda_o_host_aceito(self):
         config = ConfigAPI(token=TOKEN, banco=self.banco, porta=8080)
-        cliente = create_app(config).test_client()
+        app = create_app(config)
+        app.test_client_class = ClienteLocal
+        cliente = app.test_client()
         self.assertEqual(
             cliente.get("/health", base_url="http://127.0.0.1:8080").status_code, 200
         )

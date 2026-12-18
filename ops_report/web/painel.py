@@ -36,6 +36,7 @@ DESAFIO = 'Basic realm="ops-report painel", charset="UTF-8"'
 MENSAGENS = {
     400: "Requisição inválida",
     401: "Acesso não autorizado",
+    403: "Acesso só para o usuário que roda o programa",
     404: "Página não encontrada",
     405: "Método não permitido",
     429: "Muitas tentativas. Aguarde um minuto e tente de novo.",
