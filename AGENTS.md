@@ -45,6 +45,21 @@ Valem para todo código novo, além dos controles da seção Segurança.
 - Execução agendada: `flock`, `umask 077`, `set -euo pipefail`, horários em UTC, `run_id` em todo log.
 - Repositório e CI: ações fixadas por SHA, `permissions` mínimas, Dependabot, Gitleaks, `pip-audit` falhando o CI.
 
+## Classes de falha recorrentes
+
+Antes de escrever ou revisar código, confira cada classe abaixo. Cada controle precisa de um teste que o prove.
+
+- Saída agregada de entrada externa (tabela, contagem, lista): teto de itens e de bytes; o excedente vira "outros" ou rejeição com motivo fixo.
+- Quantidade: teto de itens por execução (linhas, fotos, arquivos), além do tamanho de cada item.
+- Leitura de arquivo: só por `ops_report/arquivos.py` (arquivo comum, sem FIFO nem dispositivo, abertura sem bloquear, teto cumulativo). Não reimplementar a checagem em outro módulo.
+- Escrita de arquivo: só por `gravacao_atomica` (temporário de nome aleatório, `O_CREAT|O_EXCL`, `0600`, `os.replace`, sem seguir link); pastas com `mode=0o750`; gravação em várias partes é tudo ou nada.
+- Unicode em texto externo que aparece em PDF, painel, log ou MCP: neutralizar as categorias Cc, Cf, Zl, Zp, Co e Cn. No código e nos testes, escrever o caractere como escape (`\u202e`), nunca literal.
+- Identidade da máquina: nunca vai para mensagem, cabeçalho nem log (`Message-ID` e `EHLO` usam o domínio do remetente).
+- Segredo: `repr=False`, nunca em log nem em mensagem de erro, credencial só com TLS. Texto de resposta de servidor externo nunca vai para o log.
+- Motivo de rejeição: texto constante, nunca com dado externo.
+- Falha técnica (psutil, rede, disco) vira aviso; configuração inválida sai com código 1. O código 2 é só "concluído com rejeições".
+- Fim de sessão: percorrer esta lista contra o diff e também contra o código que o diff chama, não só contra as linhas alteradas.
+
 ## Git
 
 Uma branch por mudança, a partir da `main` atualizada, com merge por PR. Commits em português.
