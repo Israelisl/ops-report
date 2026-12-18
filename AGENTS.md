@@ -12,6 +12,7 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 ## Regras do projeto
 
 - Python 3.14, venv em `.venv`, só `unittest` (sem pytest), biblioteca padrão onde der.
+- Só Linux: o código depende de `dir_fd`, `O_DIRECTORY`, `O_NOFOLLOW`, `fcntl.flock` e `psutil.disk_usage` com descritor de pasta, que não existem ou se comportam de outro jeito em outros sistemas.
 - Dependência nova: instalar a mais recente e fixar a versão exata (`pip freeze`).
 - Módulos planos em `ops_report/`, um arquivo por responsabilidade, só criado quando tiver código.
 - O núcleo nunca importa `web` nem `mcp_server`. A CLI roda completa sem Flask.
@@ -66,13 +67,19 @@ Antes de escrever ou revisar código, confira cada classe abaixo. Cada controle 
 
 - Saída agregada de entrada externa (tabela, contagem, lista): teto de itens e de bytes; o excedente vira "outros" ou rejeição com motivo fixo.
 - Quantidade: teto de itens por execução (linhas, fotos, arquivos), além do tamanho de cada item.
+- Pasta: aberta só por `abrir_pasta`, parte a parte, sem seguir link em nenhuma parte do caminho; leitura, gravação, troca e remoção usam o descritor dela (`dir_fd`), nunca o caminho de novo.
 - Leitura de arquivo: só por `ops_report/arquivos.py` (arquivo comum, sem FIFO nem dispositivo, abertura sem bloquear, teto cumulativo). Não reimplementar a checagem em outro módulo.
-- Escrita de arquivo: só por `gravacao_atomica` (temporário de nome aleatório, `O_CREAT|O_EXCL`, `0600`, `os.replace`, sem seguir link); pastas com `mode=0o750`; gravação em várias partes é tudo ou nada.
+- Escrita de arquivo: só por `gravacao_atomica` (temporário de nome aleatório, `O_CREAT|O_EXCL`, `0600`, `os.replace`, sem seguir link); pastas com `mode=0o750`, exceto `data/`, que é criada em `0o700` (as subpastas dela seguem em `0o750`); gravação em várias partes é tudo ou nada.
 - Unicode em texto externo que aparece em PDF, painel, log ou MCP: neutralizar as categorias Cc, Cf, Zl, Zp, Co e Cn. No código e nos testes, escrever o caractere como escape (`\u202e`), nunca literal.
 - Identidade da máquina: nunca vai para mensagem, cabeçalho nem log (`Message-ID` e `EHLO` usam o domínio do remetente).
 - Segredo: `repr=False`, nunca em log nem em mensagem de erro, credencial só com TLS. Texto de resposta de servidor externo nunca vai para o log.
 - Motivo de rejeição: texto constante, nunca com dado externo.
 - Falha técnica (psutil, rede, disco) vira aviso; configuração inválida sai com código 1. O código 2 é só "concluído com rejeições".
+- Conferir e depois usar: a checagem vale para o objeto aberto, não para o caminho. Conferir pelo descritor (`fstat`, `dir_fd`), nunca conferir um caminho e depois abrir pelo nome de novo.
+- Metadado do arquivo de entrada (EXIF, comentário, perfil, data, permissão) não passa para a saída: a saída é gravada do zero, só com o que o programa definiu.
+- Resposta de servidor externo: prazo total da conversa, além do timeout por operação, e teto de bytes lidos. Prazo ou teto estourado vira falha de conexão, sem repetir o texto do servidor.
+- Gravação em várias partes (pasta inteira, conjunto de arquivos): monta numa pasta nova e troca com `trocar_pasta`; erro durante a montagem deixa o conjunto anterior intacto e a montagem é apagada. A troca são dois renomeios: a sobra de uma interrupção entre eles é apagada na execução seguinte.
+- Execução simultânea: quem apaga ou troca pastas de saída segura trava exclusiva sem espera (`travar`, `flock`); a segunda instância sai com 1 sem tocar em nada.
 - Fim de sessão: percorrer esta lista contra o diff e também contra o código que o diff chama, não só contra as linhas alteradas.
 
 ## Git
