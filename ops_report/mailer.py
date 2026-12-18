@@ -1,0 +1,178 @@
+import argparse
+import logging
+import re
+import smtplib
+import ssl
+import sys
+import time
+from collections.abc import Callable
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+from pathlib import Path
+
+from ops_report.arquivos import ArquivoRecusado, ler_arquivo_comum
+from ops_report.config import CAMINHO_ENV, ConfigInvalida, ConfigSMTP, carregar_smtp
+
+logger = logging.getLogger(__name__)
+
+TIMEOUT = 10
+TENTATIVAS = 3
+# Espera antes da 2ª e da 3ª tentativa.
+ESPERAS = (1, 2)
+MAX_BYTES_ANEXO = 10 * 1024 * 1024
+MAX_ASSUNTO = 200
+MAX_CORPO = 100_000
+NOME_ANEXO = re.compile(r"[A-Za-z0-9._-]{1,120}\.pdf")
+
+
+class MensagemInvalida(ValueError):
+    """Assunto, corpo ou nome do anexo recusado antes de montar a mensagem."""
+
+
+def montar_mensagem(
+    config: ConfigSMTP, assunto: str, corpo: str, anexo: bytes, nome_anexo: str
+) -> EmailMessage:
+    """Mensagem multipart: corpo em texto puro e o PDF como anexo.
+
+    Remetente e destinatários vêm só da configuração. O assunto não aceita
+    nenhum caractere não imprimível, então não carrega quebra de linha que
+    abriria um cabeçalho novo (por exemplo, Bcc).
+    """
+    if not assunto or len(assunto) > MAX_ASSUNTO or not assunto.isprintable():
+        raise MensagemInvalida("assunto vazio, longo ou com caractere de controle")
+    if len(corpo) > MAX_CORPO:
+        raise MensagemInvalida(f"corpo acima de {MAX_CORPO} caracteres")
+    if not NOME_ANEXO.fullmatch(nome_anexo):
+        raise MensagemInvalida("nome do anexo fora do formato")
+    mensagem = EmailMessage()
+    mensagem["From"] = config.remetente
+    mensagem["To"] = ", ".join(config.destinatarios)
+    mensagem["Subject"] = assunto
+    mensagem["Date"] = formatdate(usegmt=True)
+    # Sem domain, make_msgid usaria o nome da máquina.
+    mensagem["Message-ID"] = make_msgid(domain=config.remetente.rpartition("@")[2])
+    mensagem.set_content(corpo)
+    mensagem.add_attachment(
+        anexo, maintype="application", subtype="pdf", filename=nome_anexo
+    )
+    return mensagem
+
+
+def _transitorio(erro: Exception) -> bool:
+    if isinstance(erro, smtplib.SMTPResponseException):
+        # Inclui a autenticação recusada (535), que nunca é repetida.
+        return 400 <= erro.smtp_code < 500
+    if isinstance(erro, ssl.SSLError):
+        return False
+    return isinstance(
+        erro, (smtplib.SMTPServerDisconnected, TimeoutError, ConnectionError)
+    )
+
+
+def _descrever(erro: Exception) -> str:
+    """Tipo e código SMTP, sem o texto do servidor, que pode ecoar credencial."""
+    codigo = getattr(erro, "smtp_code", None)
+    return type(erro).__name__ + (f" {codigo}" if codigo else "")
+
+
+def _transmitir(config: ConfigSMTP, mensagem: EmailMessage) -> None:
+    with smtplib.SMTP(config.host, config.porta, timeout=TIMEOUT) as smtp:
+        if config.tls:
+            smtp.starttls(context=ssl.create_default_context())
+        if config.usuario:
+            smtp.login(config.usuario, config.senha)
+        recusados = smtp.send_message(
+            mensagem, from_addr=config.remetente, to_addrs=list(config.destinatarios)
+        )
+    if recusados:
+        logger.warning(
+            "e-mail enviado, mas %d destinatário(s) recusado(s)", len(recusados)
+        )
+
+
+def enviar(
+    config: ConfigSMTP,
+    mensagem: EmailMessage,
+    *,
+    esperar: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Envia com até TENTATIVAS em erro transitório; falha vira log e False."""
+    if config.usuario and not config.tls:
+        logger.error("e-mail não enviado: credencial SMTP sem TLS")
+        return False
+    for tentativa in range(1, TENTATIVAS + 1):
+        try:
+            _transmitir(config, mensagem)
+        except (smtplib.SMTPException, OSError) as erro:
+            if not _transitorio(erro):
+                logger.error("e-mail não enviado: %s", _descrever(erro))
+                return False
+            if tentativa == TENTATIVAS:
+                logger.warning(
+                    "e-mail não enviado após %d tentativas: %s",
+                    TENTATIVAS,
+                    _descrever(erro),
+                )
+                return False
+            logger.warning(
+                "tentativa %d de envio falhou (%s); nova tentativa em %d s",
+                tentativa,
+                _descrever(erro),
+                ESPERAS[tentativa - 1],
+            )
+            esperar(ESPERAS[tentativa - 1])
+        else:
+            logger.info(
+                "e-mail enviado a %d destinatário(s) por %s:%d",
+                len(config.destinatarios),
+                config.host,
+                config.porta,
+            )
+            return True
+    return False
+
+
+def enviar_relatorio(
+    config: ConfigSMTP,
+    caminho_pdf: Path,
+    assunto: str,
+    corpo: str,
+    *,
+    esperar: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Anexa o PDF, conferindo o tamanho antes de ler, e envia. Nunca levanta."""
+    nome = caminho_pdf.name
+    try:
+        conteudo = ler_arquivo_comum(caminho_pdf, MAX_BYTES_ANEXO)
+    except ArquivoRecusado as erro:
+        logger.warning("anexo %r não enviado: %s", nome, erro)
+        return False
+    except OSError as erro:
+        logger.warning("anexo %r não enviado: %s", nome, type(erro).__name__)
+        return False
+    try:
+        mensagem = montar_mensagem(config, assunto, corpo, conteudo, nome)
+    except MensagemInvalida as erro:
+        logger.error("e-mail não enviado: %s", erro)
+        return False
+    return enviar(config, mensagem, esperar=esperar)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Envia um relatório PDF por e-mail")
+    parser.add_argument("pdf", type=Path, help="caminho do PDF")
+    parser.add_argument("--env", type=Path, default=CAMINHO_ENV, help="arquivo .env")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    try:
+        config = carregar_smtp(args.env)
+    except ConfigInvalida as erro:
+        print(f"configuração inválida: {erro}", file=sys.stderr)
+        return 2
+    assunto = f"ops-report: {args.pdf.stem}"[:MAX_ASSUNTO]
+    corpo = "Relatório diário de entregas em anexo.\n"
+    return 0 if enviar_relatorio(config, args.pdf, assunto, corpo) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
