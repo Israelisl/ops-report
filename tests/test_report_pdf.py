@@ -10,12 +10,12 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import report_pdf
+from ops_report import models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
 
-RUN_ID = "20261217T060000Z-ab12"
+RUN_ID = "20261217T060000Z-ab12cd34"
 DATA = date(2026, 12, 17)
 
 
@@ -128,10 +128,28 @@ class TesteNomeArquivo(unittest.TestCase):
         )
 
     def test_run_id_que_escaparia_da_pasta_e_recusado(self):
-        for run_id in ("", "../x", "a/b", "a b", "x" * 65, "abc\n", ".."):
+        for run_id in (
+            "",
+            "../x",
+            "a/b",
+            "a b",
+            "x" * 65,
+            "abc\n",
+            "..",
+            f"{RUN_ID}\n",
+        ):
             with self.subTest(run_id=run_id):
                 with self.assertRaises(ValueError):
                     report_pdf.nome_arquivo(run_id, DATA)
+
+    def test_run_id_fora_do_formato_fixo_e_recusado(self):
+        for run_id in ("abc_def", "20261217T060000Z-ab12", RUN_ID.upper()):
+            with self.subTest(run_id=run_id):
+                with self.assertRaises(ValueError):
+                    report_pdf.nome_arquivo(run_id, DATA)
+
+    def test_usa_o_padrao_definido_em_models(self):
+        self.assertIs(report_pdf.RUN_ID, models.RUN_ID)
 
 
 STRING_PDF = re.compile(rb"\(((?:\\.|[^\\()])*)\)\s*Tj|T\*", re.S)

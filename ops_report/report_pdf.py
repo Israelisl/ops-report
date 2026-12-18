@@ -1,6 +1,5 @@
 import io
 import logging
-import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -23,7 +22,7 @@ from reportlab.platypus import (
 )
 
 from ops_report.images import ResultadoImagens
-from ops_report.models import Rejeicao
+from ops_report.models import RUN_ID, Rejeicao
 from ops_report.validation import ResultadoValidacao
 
 logger = logging.getLogger(__name__)
@@ -31,8 +30,6 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
-# O run_id entra no nome do arquivo: só caracteres que não mudam de pasta.
-RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MARGEM = 2 * cm
 LADO_MINIATURA = 3.5 * cm
 MINIATURAS_POR_LINHA = 4
