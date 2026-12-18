@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import logging
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,7 +29,7 @@ SAUDE_OK = health.Saude("ok", 10.0, 20.0, 60.0, ())
 
 
 class BaseExecutar(unittest.TestCase):
-    """Roda executar dentro do processo, com o health check simulado."""
+    """Roda executar dentro do processo, com e-mail e health check simulados."""
 
     @classmethod
     def setUpClass(cls):
@@ -45,6 +46,7 @@ class BaseExecutar(unittest.TestCase):
         self.dados = self.raiz / "data"
         self.env = self.raiz / ".env"
         self.escrever_env(ENV_LOCAL)
+        self.enviar = self.patch(cli, "enviar_relatorio", return_value=True)
         self.verificar = self.patch(cli.health, "verificar", return_value=SAUDE_OK)
 
     def patch(self, alvo, nome, **opcoes):
@@ -97,7 +99,9 @@ class TesteCodigosDeSaida(BaseExecutar):
         self.assertEqual(resumo["avisos"], [])
         self.assertEqual(resumo["contagens"]["entregas"], generator.QTD_ENTREGAS)
         self.assertEqual(resumo["contagens"]["rejeitadas"], 0)
+        self.assertGreater(resumo["contagens"]["fotos_processadas"], 0)
         self.assertEqual(resumo["health"]["estado"], "ok")
+        self.enviar.assert_called_once()
 
     def test_dados_com_erros_saem_com_2(self):
         self.usar_dados("com_erros")
@@ -107,13 +111,22 @@ class TesteCodigosDeSaida(BaseExecutar):
         self.assertEqual(resumo["status"], models.STATUS_REJEICOES)
         self.assertGreater(resumo["contagens"]["rejeitadas"], 0)
 
+    def test_foto_recusada_conta_como_rejeicao(self):
+        self.usar_dados("limpos")
+        for foto in (self.dados / "input" / "imagens").iterdir():
+            foto.write_bytes(b"nao e imagem")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 2)
+        self.assertGreater(self.resumo()["contagens"]["fotos_rejeitadas"], 0)
+
     def test_entrada_inexistente_sai_com_1_e_resumo_de_falha(self):
         codigo, texto = self.executar()
         self.assertEqual(codigo, 1)
         self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
         self.assertIn("CSV", texto)
+        self.enviar.assert_not_called()
 
-    def test_configuracao_invalida_sai_com_1_sem_medir(self):
+    def test_configuracao_invalida_sai_com_1_sem_medir_nem_enviar(self):
         self.usar_dados("limpos")
         self.escrever_env("SMTP_HOST=localhost\n")
         codigo, texto = self.executar()
@@ -121,6 +134,7 @@ class TesteCodigosDeSaida(BaseExecutar):
         self.assertIn("configuração inválida", texto)
         self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
         self.verificar.assert_not_called()
+        self.enviar.assert_not_called()
 
     def test_env_com_permissao_aberta_sai_com_1(self):
         self.usar_dados("limpos")
@@ -146,6 +160,15 @@ class TesteCodigosDeSaida(BaseExecutar):
 
 
 class TesteAvisos(BaseExecutar):
+    def test_email_que_falha_vira_aviso_e_nao_muda_o_codigo(self):
+        self.usar_dados("limpos")
+        self.enviar.return_value = False
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        resumo = self.resumo()
+        self.assertEqual(resumo["status"], models.STATUS_AVISOS)
+        self.assertEqual(resumo["avisos"], [cli.AVISO_EMAIL])
+
     def test_health_com_falha_do_psutil_vira_aviso(self):
         self.usar_dados("limpos")
         self.verificar.return_value = health.Saude(
@@ -183,8 +206,37 @@ class TesteAvisos(BaseExecutar):
         self.assertEqual(codigo, 0)
         self.assertEqual(self.resumo()["avisos"], [cli.AVISO_LOG])
 
+    def test_pdf_que_falha_vira_aviso_e_o_email_nao_sai(self):
+        self.usar_dados("limpos")
+        self.patch(cli, "gerar_pdf", side_effect=ValueError("x"))
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.assertEqual(self.resumo()["avisos"], [cli.AVISO_PDF, cli.AVISO_EMAIL])
+        self.enviar.assert_not_called()
+
+    def test_imagens_com_pasta_recusada_viram_aviso(self):
+        self.usar_dados("limpos")
+        self.patch(cli, "processar_imagens", side_effect=ValueError("x"))
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.assertEqual(self.resumo()["avisos"], [cli.AVISO_IMAGENS])
+
 
 class TesteSaida(BaseExecutar):
+    def test_saida_fica_na_pasta_do_run_id_com_pdf_e_resumo_em_0600(self):
+        self.usar_dados("limpos")
+        self.executar()
+        pasta = self.pasta_execucao()
+        self.assertTrue(models.RUN_ID.fullmatch(pasta.name))
+        self.assertEqual(self.resumo()["run_id"], pasta.name)
+        (pdf,) = pasta.glob("relatorio-*.pdf")
+        resumo = pasta / f"resumo-{pasta.name}.json"
+        for arquivo in (pdf, resumo):
+            with self.subTest(arquivo=arquivo.name):
+                self.assertEqual(stat.S_IMODE(arquivo.stat().st_mode), 0o600)
+        self.assertTrue(any((pasta / "imagens" / "miniaturas").iterdir()))
+        self.assertEqual(self.enviar.call_args.args[1], pdf)
+
     def test_run_id_novo_a_cada_execucao(self):
         self.usar_dados("limpos")
         self.executar()

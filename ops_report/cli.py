@@ -27,7 +27,9 @@ from ops_report.config import (
     carregar_health,
     carregar_smtp,
 )
+from ops_report.images import ResultadoImagens, processar_imagens
 from ops_report.logs import analisar_log
+from ops_report.mailer import enviar_relatorio
 from ops_report.models import (
     FORMATO_HORARIO_UTC,
     RUN_ID,
@@ -38,6 +40,7 @@ from ops_report.models import (
     novo_run_id,
     status_da_execucao,
 )
+from ops_report.report_pdf import gerar_pdf, preparar_dados
 from ops_report.validation import ArquivoInvalido, validar_csv
 
 logger = logging.getLogger(__name__)
@@ -55,6 +58,9 @@ FORMATO_LOG = "%(asctime)s %(levelname)s run_id=%(run_id)s %(name)s %(message)s"
 # mudam o código de saída; entram no status e no resumo.
 AVISO_HEALTH = "health check: falha técnica ao medir a máquina"
 AVISO_LOG = "análise do log: falha técnica"
+AVISO_IMAGENS = "imagens: pasta de saída recusada"
+AVISO_PDF = "relatório PDF não gerado"
+AVISO_EMAIL = "e-mail não enviado"
 
 
 class _ArquivoDeLog(logging.handlers.RotatingFileHandler):
@@ -182,7 +188,7 @@ def _medir_saude(
 
 
 def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
-    """Health check, validação e análise do log; devolve o status.
+    """Health check, validação, log, imagens, PDF e e-mail; devolve o status.
 
     Configuração inválida e CSV que não pode ser lido encerram com falha.
     Qualquer outra falha técnica vira aviso e a execução segue.
@@ -205,14 +211,45 @@ def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
     resumo_log = analisar_log(entrada / "operacoes.log")
     if resumo_log["falha"]:
         execucao.avisar(AVISO_LOG)
-    execucao.contagens = Contagens(
-        entregas=len(validacao.validas)
-        + validacao.linhas_rejeitadas
-        + len(validacao.falhas),
-        validas=len(validacao.validas),
-        rejeitadas=validacao.linhas_rejeitadas,
-        falhas_tecnicas=len(validacao.falhas),
+    saida_imagens = execucao.pasta / "imagens"
+    nomes = [e.foto_comprovante for e in validacao.validas if e.foto_comprovante]
+    try:
+        imagens = processar_imagens(entrada / "imagens", nomes, saida_imagens)
+    except ValueError:
+        execucao.avisar(AVISO_IMAGENS)
+        imagens = ResultadoImagens()
+    dados_pdf = preparar_dados(
+        execucao.run_id,
+        execucao.inicio.date(),
+        validacao,
+        resumo_log,
+        imagens,
+        saida_imagens,
     )
+    totais = dados_pdf.totais
+    execucao.contagens = Contagens(
+        entregas=totais.entregas,
+        validas=totais.validas,
+        rejeitadas=totais.rejeitadas,
+        falhas_tecnicas=totais.falhas,
+        fotos_processadas=len(imagens.processadas),
+        fotos_rejeitadas=len(imagens.rejeicoes),
+    )
+    try:
+        pdf = gerar_pdf(dados_pdf, execucao.pasta)
+    except Exception as erro:  # noqa: BLE001 - PDF que falha não derruba o lote
+        logger.error("PDF: %s", type(erro).__name__)
+        execucao.avisar(AVISO_PDF)
+        execucao.avisar(AVISO_EMAIL)
+        return execucao.concluir()
+    assunto = f"ops-report: relatório {execucao.run_id}"
+    corpo = (
+        f"Relatório da execução {execucao.run_id} em anexo.\n"
+        f"Entregas válidas: {totais.validas}; rejeitadas: {totais.rejeitadas}; "
+        f"falhas técnicas: {totais.falhas}.\n"
+    )
+    if not enviar_relatorio(config, pdf, assunto, corpo):
+        execucao.avisar(AVISO_EMAIL)
     return execucao.concluir()
 
 
