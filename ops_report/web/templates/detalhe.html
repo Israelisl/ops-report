@@ -3,7 +3,7 @@
 {% block conteudo %}
 <p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
 <h1>Execução <span class="mono">{{ e.run_id }}</span></h1>
-<p class="status">{{ e.status|rotulo_status }}</p>
+<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></p>
 
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">Resumo</h2>

@@ -21,7 +21,7 @@
 <tr>
 <th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a></th>
 <td data-rotulo="Início (UTC)"><time datetime="{{ e.inicio }}">{{ e.inicio }}</time></td>
-<td data-rotulo="Status">{{ e.status|rotulo_status }}</td>
+<td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>
 <td class="numero" data-rotulo="Válidas">{{ e.contagens.validas }}</td>
 <td class="numero" data-rotulo="Rejeitadas">{{ e.contagens.rejeitadas }}</td>

@@ -272,3 +272,55 @@ h2 {
   padding: 1.5rem clamp(1rem, 4vw, 3rem);
   border-top: 1px solid var(--cor-borda);
 }
+
+/* Selo de status: ícone e texto, nunca só a cor. O ícone é máscara pintada
+   com a cor do texto, então acompanha o tema e o contraste conferido. */
+.selo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid currentcolor;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.selo::before {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: currentcolor;
+  -webkit-mask: var(--selo-icone) center / contain no-repeat;
+  mask: var(--selo-icone) center / contain no-repeat;
+}
+
+.selo-sucesso {
+  --selo-icone: url("../icones/sucesso.svg");
+  background: var(--selo-sucesso-fundo);
+  color: var(--selo-sucesso-texto);
+}
+
+.selo-neutro {
+  --selo-icone: url("../icones/informacao.svg");
+  background: var(--selo-neutro-fundo);
+  color: var(--selo-neutro-texto);
+}
+
+.selo-alerta {
+  --selo-icone: url("../icones/alerta.svg");
+  background: var(--selo-alerta-fundo);
+  color: var(--selo-alerta-texto);
+}
+
+.selo-erro {
+  --selo-icone: url("../icones/erro.svg");
+  background: var(--selo-erro-fundo);
+  color: var(--selo-erro-texto);
+}
+
+.rodape .selo {
+  margin: 0;
+}

@@ -48,6 +48,13 @@ ROTULOS_STATUS = {
     STATUS_REJEICOES: "Com rejeições",
     STATUS_FALHA: "Falha técnica",
 }
+# Classe do selo: verde, neutro (ícone de informação), âmbar e vermelho.
+CLASSES_STATUS = {
+    STATUS_CONCLUIDO: "sucesso",
+    STATUS_AVISOS: "neutro",
+    STATUS_REJEICOES: "alerta",
+    STATUS_FALHA: "erro",
+}
 COMANDO_EXECUTAR = "python -m ops_report executar"
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
 # Teto por campo exibido, contado depois da troca dos invisíveis por \uXXXX.
@@ -144,6 +151,10 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     @painel.app_template_filter("rotulo_status")
     def _rotulo_status(status: str) -> str:
         return ROTULOS_STATUS.get(status, "Status desconhecido")
+
+    @painel.app_template_filter("classe_status")
+    def _classe_status(status: str) -> str:
+        return CLASSES_STATUS.get(status, "neutro")
 
     painel.add_app_template_filter(visivel, "visivel")
 

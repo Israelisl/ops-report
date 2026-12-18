@@ -152,6 +152,38 @@ class TestLista(BasePainel):
         for rotulo in ("Concluído com avisos", "Com rejeições", "Falha técnica"):
             self.assertIn(rotulo, html)
 
+    def test_selo_de_cada_status_com_classe_e_texto(self):
+        for numero, status in enumerate(
+            ("concluido", "concluido_com_avisos", "concluido_com_rejeicoes", "falha")
+        ):
+            self.gravar(relatorio(run_id(numero), status=status))
+        html = self.get().get_data(as_text=True)
+        for classe, rotulo in (
+            ("sucesso", "Concluído"),
+            ("neutro", "Concluído com avisos"),
+            ("alerta", "Com rejeições"),
+            ("erro", "Falha técnica"),
+        ):
+            with self.subTest(classe=classe):
+                self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
+
+    def test_rodape_com_selo_de_dados_sinteticos_em_toda_pagina(self):
+        for caminho in ("/painel/", "/painel/nada"):
+            with self.subTest(caminho=caminho):
+                self.assertIn(
+                    '<p class="selo selo-neutro">Dados sintéticos</p>',
+                    self.get(caminho).get_data(as_text=True),
+                )
+
+    def test_icones_dos_selos_sao_svg_locais(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        for icone in ("sucesso", "informacao", "alerta", "erro"):
+            with self.subTest(icone=icone):
+                self.assertIn(f'url("../icones/{icone}.svg")', css)
+                resposta = self.get(f"/painel/static/icones/{icone}.svg")
+                self.assertEqual(resposta.status_code, 200)
+                self.assertEqual(resposta.mimetype, "image/svg+xml")
+
     def test_paginacao_com_proxima_e_anterior(self):
         total = POR_PAGINA + 5
         self.gravar(*(relatorio(run_id(n)) for n in range(total)))
