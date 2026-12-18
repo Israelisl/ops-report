@@ -1,5 +1,7 @@
+import contextlib
 import csv
 import hashlib
+import io
 import os
 import random
 import re
@@ -358,6 +360,16 @@ class TesteGravacaoSegura(unittest.TestCase):
         self.assertTrue((movida / "comprovante_001.jpg").is_file())
         self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
         self.assertEqual(list((self.raiz / "fora").iterdir()), [])
+
+
+class TesteMensagemDeUso(unittest.TestCase):
+    def test_ajuda_avisa_que_data_input_e_substituida_por_inteiro(self):
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(generator.main(["--help"]), 0)
+        texto = " ".join(saida.getvalue().split())
+        self.assertIn("data/input é substituída por inteiro", texto)
+        self.assertIn("arquivos de fora do gerador são apagados", texto)
 
 
 class TesteMontarPasta(unittest.TestCase):

@@ -355,7 +355,13 @@ def gerar(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Gera os dados sintéticos de entrada")
+    parser = argparse.ArgumentParser(
+        description="Gera os dados sintéticos de entrada",
+        epilog=(
+            "Atenção: data/input é substituída por inteiro a cada execução; "
+            "arquivos de fora do gerador são apagados."
+        ),
+    )
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
     parser.add_argument("--maliciosos", action="store_true")
