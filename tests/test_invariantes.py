@@ -514,6 +514,21 @@ def violacoes_token_com_igual(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]
     return achados
 
 
+def violacoes_sql_montado(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """SQL é texto fixo; valores vão nos parâmetros (?), nunca no texto."""
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Call):
+            continue
+        nome = _nome(no.func)
+        if nome.rpartition(".")[2] not in ("execute", "executemany", "executescript"):
+            continue
+        sql = _argumento(no, 0, "sql")
+        if sql is not None and _motivo_montado(sql):
+            achados.append((no, "SQL montado", nome))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -540,6 +555,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_debug(arvore)
         + violacoes_host(arvore)
         + violacoes_token_com_igual(arvore)
+        + violacoes_sql_montado(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -1028,6 +1044,24 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte, "web/app.py")
+
+    def test_p_sql_montado(self):
+        for fonte in (
+            "conexao.execute(f'SELECT * FROM runs WHERE run_id = {run_id}')\n",
+            "conexao.execute('SELECT * FROM runs WHERE run_id = ' + run_id)\n",
+            "conexao.execute('SELECT * FROM runs WHERE run_id = %s' % run_id)\n",
+            "conexao.execute('SELECT * FROM {}'.format(tabela))\n",
+            "cursor.executemany(f'INSERT INTO {t} VALUES (?)', linhas)\n",
+            "conexao.executescript(' '.join(comandos))\n",
+            "conexao.execute(sql='DELETE FROM ' + tabela)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "SQL montado", "web/db.py")
+        self.nao_acusa(
+            "conexao.execute('SELECT * FROM runs WHERE run_id = ?', (run_id,))\n",
+            "web/db.py",
+        )
+        self.nao_acusa("conexao.executescript(SCHEMA)\n", "web/db.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
