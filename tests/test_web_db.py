@@ -396,5 +396,97 @@ class TestListagemPorStatus(BaseBanco):
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
 
+def rej(linha: int, campo: str, motivo: str) -> dict:
+    return {"linha": linha, "campo": campo, "valor": "v", "motivo": motivo}
+
+
+class TestGruposDeRejeicao(BaseBanco):
+    RUN = "20261218T100000Z-0123abcd"
+
+    def gravar_rejeicoes(self, conexao, rejeicoes, run_id=RUN):
+        db.gravar_relatorio(conexao, relatorio(run_id, rejeicoes=rejeicoes), "x")
+
+    def test_grupos_por_campo_e_motivo_com_contagem_mais_frequente_primeiro(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(
+            conexao,
+            [
+                rej(2, "placa", "formato inválido"),
+                rej(3, "data", "data futura"),
+                rej(4, "placa", "formato inválido"),
+                rej(5, "placa", "obrigatório"),
+                rej(6, "data", "data futura"),
+                rej(7, "nf", "NF duplicada no lote"),
+            ],
+        )
+        self.assertEqual(
+            db.agrupar_rejeicoes(conexao, self.RUN, 10),
+            {
+                "grupos": [
+                    {"campo": "data", "motivo": "data futura", "total": 2},
+                    {"campo": "placa", "motivo": "formato inválido", "total": 2},
+                    {"campo": "nf", "motivo": "NF duplicada no lote", "total": 1},
+                    {"campo": "placa", "motivo": "obrigatório", "total": 1},
+                ],
+                "total_grupos": 4,
+                "total_rejeicoes": 6,
+            },
+        )
+
+    def test_teto_de_grupos_com_totais_de_todos(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(n, f"c{n}", "m") for n in range(2, 9)])
+        agrupado = db.agrupar_rejeicoes(conexao, self.RUN, 3)
+        self.assertEqual(len(agrupado["grupos"]), 3)
+        self.assertEqual(agrupado["total_grupos"], 7)
+        self.assertEqual(agrupado["total_rejeicoes"], 7)
+        cortado = db.agrupar_rejeicoes(conexao, self.RUN, 10**6)
+        self.assertLessEqual(len(cortado["grupos"]), db.MAX_GRUPOS)
+
+    def test_teto_padrao_de_grupos(self):
+        self.assertEqual(db.MAX_GRUPOS, 50)
+
+    def test_sem_rejeicao_ou_run_inexistente_da_vazio(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [])
+        vazio = {"grupos": [], "total_grupos": 0, "total_rejeicoes": 0}
+        self.assertEqual(db.agrupar_rejeicoes(conexao, self.RUN, 10), vazio)
+        self.assertEqual(db.agrupar_rejeicoes(conexao, PAYLOAD_SQL, 10), vazio)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+    def test_grupos_so_da_propria_execucao(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(2, "placa", "m")])
+        self.gravar_rejeicoes(
+            conexao, [rej(2, "data", "m")], run_id="20261218T100001Z-0123abcd"
+        )
+        grupos = db.agrupar_rejeicoes(conexao, self.RUN, 10)["grupos"]
+        self.assertEqual([g["campo"] for g in grupos], ["placa"])
+
+    def test_detalhe_filtrado_por_campo_com_total_do_filtro(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(
+            conexao,
+            [rej(2, "placa", "m"), rej(3, "data", "m"), rej(4, "placa", "m")],
+        )
+        detalhe = db.buscar_execucao(conexao, self.RUN, 10, 0, campo="placa")
+        self.assertEqual([r["linha"] for r in detalhe["rejeicoes"]], [2, 4])
+        self.assertEqual(detalhe["rejeicoes_registradas"], 2)
+        segunda = db.buscar_execucao(conexao, self.RUN, 1, 1, campo="placa")
+        self.assertEqual([r["linha"] for r in segunda["rejeicoes"]], [4])
+
+    def test_campo_sem_rejeicao_traz_a_execucao_sem_linhas(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(2, "placa", "m")])
+        for campo in ("nf", PAYLOAD_SQL):
+            with self.subTest(campo=campo):
+                detalhe = db.buscar_execucao(conexao, self.RUN, 10, 0, campo=campo)
+                self.assertEqual(detalhe["rejeicoes"], [])
+                self.assertEqual(detalhe["rejeicoes_registradas"], 0)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+
 if __name__ == "__main__":
     unittest.main()

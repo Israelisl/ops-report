@@ -15,6 +15,8 @@ from ops_report.models import STATUS_FALHA
 VERSAO_SCHEMA = 1
 BUSY_TIMEOUT_MS = 5000
 MAX_LIMITE = 100
+# Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
+MAX_GRUPOS = 50
 CONTAGENS = (
     "entregas",
     "validas",
@@ -99,6 +101,27 @@ FROM runs LEFT JOIN rejections ON rejections.run_id = runs.run_id
 WHERE runs.run_id = ?
 ORDER BY rejections.linha, rejections.id
 LIMIT ? OFFSET ?
+"""
+# Igual à de cima, com o filtro no ON: sem rejeição do campo, a execução
+# ainda vem, com as colunas de rejeição nulas.
+SQL_DETALHE_POR_CAMPO = """
+SELECT runs.*, COUNT(rejections.id) OVER () AS rejeicoes_registradas,
+    rejections.linha, rejections.campo, rejections.valor, rejections.motivo
+FROM runs LEFT JOIN rejections
+    ON rejections.run_id = runs.run_id AND rejections.campo = ?
+WHERE runs.run_id = ?
+ORDER BY rejections.linha, rejections.id
+LIMIT ? OFFSET ?
+"""
+# As janelas rodam depois do GROUP BY e antes do LIMIT: contam todos os grupos.
+SQL_GRUPOS = """
+SELECT campo, motivo, COUNT(*) AS total,
+    COUNT(*) OVER () AS grupos,
+    SUM(COUNT(*)) OVER () AS rejeicoes
+FROM rejections WHERE run_id = ?
+GROUP BY campo, motivo
+ORDER BY total DESC, campo, motivo
+LIMIT ?
 """
 
 
@@ -261,17 +284,51 @@ def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:
     }
 
 
+def agrupar_rejeicoes(conexao: sqlite3.Connection, run_id: str, limite: int) -> dict:
+    """Rejeições da execução por (campo, motivo), mais frequentes primeiro.
+
+    Vêm no máximo MAX_GRUPOS grupos; total_grupos e total_rejeicoes contam
+    todos, para quem mostra saber quanto ficou de fora.
+    """
+    limite = max(1, min(limite, MAX_GRUPOS))
+    linhas = conexao.execute(SQL_GRUPOS, (run_id, limite)).fetchall()
+    if not linhas:
+        return {"grupos": [], "total_grupos": 0, "total_rejeicoes": 0}
+    return {
+        "grupos": [
+            {
+                "campo": linha["campo"],
+                "motivo": linha["motivo"],
+                "total": inteiro_lido(linha["total"]),
+            }
+            for linha in linhas
+        ],
+        "total_grupos": inteiro_lido(linhas[0]["grupos"]),
+        "total_rejeicoes": inteiro_lido(linhas[0]["rejeicoes"]),
+    }
+
+
 def buscar_execucao(
-    conexao: sqlite3.Connection, run_id: str, limite: int, deslocamento: int
+    conexao: sqlite3.Connection,
+    run_id: str,
+    limite: int,
+    deslocamento: int,
+    campo: str | None = None,
 ) -> dict | None:
     """Execução com uma página de rejeições, por linha do CSV; None se não há.
 
-    Página além do fim também dá None: quem chama responde 404 nos dois casos.
+    Com campo, só as rejeições dele; quem chama valida o valor. Página além
+    do fim também dá None: quem chama responde 404 nos dois casos.
     """
     limite = max(1, min(limite, MAX_LIMITE))
-    linhas = conexao.execute(
-        SQL_DETALHE, (run_id, limite, max(0, deslocamento))
-    ).fetchall()
+    deslocamento = max(0, deslocamento)
+    if campo is None:
+        linhas = conexao.execute(SQL_DETALHE, (run_id, limite, deslocamento))
+    else:
+        linhas = conexao.execute(
+            SQL_DETALHE_POR_CAMPO, (campo, run_id, limite, deslocamento)
+        )
+    linhas = linhas.fetchall()
     if not linhas:
         return None
     execucao = _execucao(linhas[0])
