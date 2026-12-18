@@ -579,5 +579,97 @@ class TesteAbrirArquivoComum(unittest.TestCase):
             self.abrir(self.link)
 
 
+class TesteAbrirParaAnexar(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.log = self.raiz / "ops.log"
+        self.fora = self.raiz / "fora.txt"
+        self.fora.write_text("original")
+
+    def anexar(self, texto: str, caminho: Path | None = None) -> None:
+        with arquivos.abrir_para_anexar(caminho or self.log) as arquivo:
+            arquivo.write(texto)
+
+    def test_cria_em_0600_mesmo_com_umask_zero_e_anexa(self):
+        with umask(0):
+            self.anexar("um\n")
+            self.anexar("dois\n")
+        self.assertEqual(self.log.read_text(), "um\ndois\n")
+        self.assertEqual(modo(self.log), 0o600)
+
+    def test_arquivo_existente_com_permissao_aberta_volta_a_0600(self):
+        self.log.write_text("antes\n")
+        self.log.chmod(0o644)
+        self.anexar("depois\n")
+        self.assertEqual(self.log.read_text(), "antes\ndepois\n")
+        self.assertEqual(modo(self.log), 0o600)
+
+    def test_link_no_nome_e_recusado_sem_tocar_no_alvo(self):
+        self.log.symlink_to(self.fora)
+        with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+            self.anexar("x")
+        self.assertEqual(erro.exception.motivo, arquivos.NAO_COMUM)
+        self.assertEqual(self.fora.read_text(), "original")
+
+    def test_link_na_pasta_e_recusado_sem_criar_nada_no_alvo(self):
+        alvo = self.raiz / "alvo"
+        alvo.mkdir()
+        (self.raiz / "logs").symlink_to(alvo)
+        with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+            self.anexar("x", self.raiz / "logs" / "ops.log")
+        self.assertEqual(erro.exception.motivo, arquivos.CAMINHO_COM_LINK)
+        self.assertEqual(list(alvo.iterdir()), [])
+
+    def test_fifo_e_pasta_no_nome_sao_recusadas_sem_bloquear(self):
+        fifo = self.raiz / "fifo.log"
+        os.mkfifo(fifo)
+        pasta = self.raiz / "pasta.log"
+        pasta.mkdir()
+        for caminho in (fifo, pasta):
+            with (
+                self.subTest(caminho=caminho.name),
+                limite_de_tempo(2),
+                self.assertRaises(arquivos.ArquivoRecusado) as erro,
+            ):
+                self.anexar("x", caminho)
+            self.assertEqual(erro.exception.motivo, arquivos.NAO_COMUM)
+
+    def test_fifo_trocada_depois_do_lstat_e_recusada_sem_bloquear(self):
+        lstat = os.lstat
+
+        def trocar(nome, *args, **kwargs):
+            resultado = lstat(nome, *args, **kwargs)
+            os.unlink(nome, dir_fd=kwargs["dir_fd"])
+            os.mkfifo(nome, dir_fd=kwargs["dir_fd"])
+            return resultado
+
+        self.log.write_text("")
+        with (
+            mock.patch.object(arquivos.os, "lstat", side_effect=trocar),
+            limite_de_tempo(2),
+            self.assertRaises(arquivos.ArquivoRecusado),
+        ):
+            self.anexar("x")
+
+    def test_arquivo_de_outro_dono_e_recusado(self):
+        self.log.write_text("")
+        fstat = os.fstat
+
+        def de_outro(descritor):
+            campos = list(fstat(descritor))
+            campos[4] = os.getuid() + 1
+            return os.stat_result(campos)
+
+        with (
+            mock.patch.object(arquivos.os, "fstat", side_effect=de_outro),
+            self.assertRaises(arquivos.ArquivoRecusado) as erro,
+        ):
+            self.anexar("x")
+        self.assertEqual(erro.exception.motivo, arquivos.OUTRO_DONO)
+        self.assertEqual(self.log.read_text(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

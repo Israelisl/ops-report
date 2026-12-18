@@ -100,6 +100,48 @@ def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> b
     return conteudo
 
 
+FLAGS_ANEXAR = (
+    os.O_WRONLY
+    | os.O_APPEND
+    | os.O_CREAT
+    | os.O_NONBLOCK
+    | os.O_NOFOLLOW
+    | os.O_CLOEXEC
+)
+
+
+def abrir_para_anexar(caminho: Path) -> TextIO:
+    """Abre o arquivo para acrescentar texto, criando-o em 0600; o do log.
+
+    A pasta é aberta parte a parte sem seguir link. Como na leitura, o lstat
+    vem antes de abrir e o fstat confere o que foi aberto: link, FIFO, pasta
+    ou arquivo de outro usuário são recusados sem escrever nada. Um arquivo
+    já existente com permissão aberta volta a 0600.
+    """
+    with abrir_pasta(caminho.parent) as pasta:
+        with contextlib.suppress(FileNotFoundError):
+            if not stat.S_ISREG(os.lstat(caminho.name, dir_fd=pasta).st_mode):
+                raise ArquivoRecusado(NAO_COMUM)
+        try:
+            descritor = os.open(caminho.name, FLAGS_ANEXAR, 0o600, dir_fd=pasta)
+        except OSError as erro:
+            if erro.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
+                raise ArquivoRecusado(NAO_COMUM) from None
+            raise
+    try:
+        info = os.fstat(descritor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ArquivoRecusado(NAO_COMUM)
+        if info.st_uid != os.getuid():
+            raise ArquivoRecusado(OUTRO_DONO)
+        os.fchmod(descritor, 0o600)
+        os.set_blocking(descritor, True)
+    except BaseException:
+        os.close(descritor)
+        raise
+    return open(descritor, "a", encoding="utf-8", errors="backslashreplace")
+
+
 def _abrir_parte(pasta: int, parte: str, criar: bool, modo: int) -> int:
     try:
         try:
