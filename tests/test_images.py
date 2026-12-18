@@ -53,6 +53,12 @@ def salvar(caminho: Path, formato: str, tamanho=(80, 60), modo="RGB") -> Path:
     return caminho
 
 
+def cortar_ao_meio(caminho: Path) -> Path:
+    dados = salvar(caminho, "JPEG", tamanho=(400, 300)).read_bytes()
+    caminho.write_bytes(dados[: len(dados) // 2])
+    return caminho
+
+
 class TesteAbrirImagem(BaseComPastas):
     def test_jpeg_e_png_validos_abrem_com_pixels_carregados(self):
         for nome, formato in (("a.jpg", "JPEG"), ("b.jpeg", "JPEG"), ("c.png", "PNG")):
@@ -91,10 +97,7 @@ class TesteAbrirImagem(BaseComPastas):
             images.abrir_imagem(caminho)
 
     def test_imagem_corrompida_e_recusada(self):
-        inteira = salvar(self.origem / "inteira.jpg", "JPEG", tamanho=(400, 300))
-        dados = inteira.read_bytes()
-        cortada = self.origem / "cortada.jpg"
-        cortada.write_bytes(dados[: len(dados) // 2])
+        cortada = cortar_ao_meio(self.origem / "cortada.jpg")
         with self.assertRaisesRegex(images.ImagemInvalida, "corrompida"):
             images.abrir_imagem(cortada)
 
@@ -116,6 +119,163 @@ class TesteAbrirImagem(BaseComPastas):
             with self.assertRaisesRegex(images.ImagemInvalida, "limite de pixels"):
                 images.abrir_imagem(caminho)
         carregar.assert_not_called()
+
+
+class TesteParaRgb(unittest.TestCase):
+    def test_transparencia_vira_fundo_branco(self):
+        rgba = Image.new("RGBA", (2, 1), (255, 0, 0, 255))
+        rgba.putpixel((1, 0), (0, 0, 0, 0))
+        la = Image.new("LA", (2, 1), (0, 255))
+        la.putpixel((1, 0), (0, 0))
+        paleta = Image.new("P", (2, 1), 0)
+        paleta.putpalette([255, 0, 0, 0, 0, 0])
+        paleta.putpixel((1, 0), 1)
+        paleta.info["transparency"] = 1
+        for imagem, cor in (
+            (rgba, (255, 0, 0)),
+            (la, (0, 0, 0)),
+            (paleta, (255, 0, 0)),
+        ):
+            with self.subTest(modo=imagem.mode):
+                rgb = images.para_rgb(imagem)
+                self.assertEqual(rgb.mode, "RGB")
+                self.assertEqual(rgb.getpixel((0, 0)), cor)
+                self.assertEqual(rgb.getpixel((1, 0)), (255, 255, 255))
+
+    def test_imagem_sem_transparencia_so_muda_de_modo(self):
+        for modo in ("L", "1", "CMYK", "RGB"):
+            with self.subTest(modo=modo):
+                self.assertEqual(images.para_rgb(Image.new(modo, (3, 3))).mode, "RGB")
+
+
+class TesteProcessarImagens(BaseComPastas):
+    def setUp(self):
+        super().setUp()
+        self.saida = self.raiz / "saida"
+
+    def processar(self, nomes):
+        return images.processar_imagens(self.origem, nomes, self.saida)
+
+    def test_grava_jpeg_reduzido_e_miniatura_mantendo_a_proporcao(self):
+        salvar(self.origem / "larga.png", "PNG", tamanho=(3200, 1600), modo="RGBA")
+        resultado = self.processar(["larga.png"])
+        self.assertEqual(resultado.rejeicoes, [])
+        [processada] = resultado.processadas
+        self.assertEqual(processada.imagem, self.saida / "larga.jpg")
+        self.assertEqual(processada.miniatura, self.saida / "miniaturas" / "larga.jpg")
+        with Image.open(processada.imagem) as imagem:
+            self.assertEqual((imagem.format, imagem.size), ("JPEG", (1600, 800)))
+        with Image.open(processada.miniatura) as miniatura:
+            self.assertEqual((miniatura.format, miniatura.size), ("JPEG", (200, 100)))
+
+    def test_imagem_pequena_nao_e_ampliada(self):
+        salvar(self.origem / "pequena.jpg", "JPEG", tamanho=(120, 90))
+        [processada] = self.processar(["pequena.jpg"]).processadas
+        with Image.open(processada.imagem) as imagem:
+            self.assertEqual(imagem.size, (120, 90))
+
+    def test_originais_nao_sao_alterados(self):
+        original = salvar(self.origem / "foto.jpg", "JPEG", tamanho=(2400, 1800))
+        antes = original.read_bytes()
+        self.processar(["foto.jpg"])
+        self.assertEqual(original.read_bytes(), antes)
+        self.assertEqual(sorted(p.name for p in self.origem.iterdir()), ["foto.jpg"])
+
+    def test_pasta_de_saida_nao_pode_se_misturar_com_a_de_origem(self):
+        for saida in (self.origem, self.origem / "saida", self.raiz):
+            with self.subTest(saida=saida):
+                with self.assertRaises(ValueError):
+                    images.processar_imagens(self.origem, [], saida)
+
+    def test_lote_misto_e_processado_ate_o_fim(self):
+        salvar(self.origem / "boa.jpg", "JPEG")
+        cortar_ao_meio(self.origem / "corrompida.jpg")
+        (self.origem / "falsa.png").write_text("não sou imagem")
+        (self.origem / "gigante.png").write_bytes(generator.criar_png_gigante())
+        nomes = [
+            "boa.jpg",
+            "corrompida.jpg",
+            "falsa.png",
+            "gigante.png",
+            "../../etc/passwd",
+            "..",
+            "sumida.jpg",
+        ]
+        with self.assertLogs("ops_report.images", "WARNING") as logs:
+            resultado = self.processar(nomes)
+        self.assertEqual([p.nome for p in resultado.processadas], ["boa.jpg"])
+        motivos = {r.nome: r.motivo for r in resultado.rejeicoes}
+        self.assertEqual(list(motivos), nomes[1:])
+        self.assertIn("corrompida", motivos["corrompida.jpg"])
+        self.assertIn("não é JPEG nem PNG", motivos["falsa.png"])
+        self.assertIn("limite de pixels", motivos["gigante.png"])
+        self.assertIn("nome inválido", motivos["../../etc/passwd"])
+        self.assertIn("nome inválido", motivos[".."])
+        self.assertIn("não encontrado", motivos["sumida.jpg"])
+        self.assertIn("'../../etc/passwd'", "\n".join(logs.output))
+
+    def test_erro_inesperado_numa_foto_nao_derruba_o_lote(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        salvar(self.origem / "b.jpg", "JPEG")
+        abrir_original = images.abrir_imagem
+
+        def abrir(caminho):
+            if caminho.name == "a.jpg":
+                raise RuntimeError("falha qualquer")
+            return abrir_original(caminho)
+
+        with (
+            mock.patch.object(images, "abrir_imagem", side_effect=abrir),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
+            resultado = self.processar(["a.jpg", "b.jpg"])
+        self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
+        )
+
+    def test_nome_repetido_e_processado_uma_vez(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        resultado = self.processar(["a.jpg", "a.jpg"])
+        self.assertEqual(len(resultado.processadas), 1)
+        self.assertEqual(resultado.rejeicoes, [])
+
+    def test_nomes_que_gerariam_a_mesma_saida_nao_se_sobrescrevem(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        salvar(self.origem / "a.png", "PNG")
+        with self.assertLogs("ops_report.images", "WARNING"):
+            resultado = self.processar(["a.jpg", "a.png"])
+        self.assertEqual([p.nome for p in resultado.processadas], ["a.jpg"])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [images.RejeicaoImagem("a.png", "saída a.jpg já usada por outra foto")],
+        )
+
+
+class TesteImagensDoGerador(unittest.TestCase):
+    def test_pasta_do_gerador_com_maliciosos_e_processada_ate_o_fim(self):
+        with tempfile.TemporaryDirectory() as temporaria:
+            raiz = Path(temporaria)
+            generator.gerar(raiz / "input", maliciosos=True)
+            origem = raiz / "input" / "imagens"
+            cortar_ao_meio(origem / "corrompida.jpg")
+            salvar(origem / "disfarcada.jpg", "PNG")
+            validas = [f"comprovante_{n:03d}.jpg" for n in range(1, 21)]
+            maliciosas = [e.foto_comprovante for e in generator.criar_maliciosas(1)]
+            nomes = validas + maliciosas + ["corrompida.jpg", "disfarcada.jpg"]
+            with self.assertLogs("ops_report.images", "WARNING"):
+                resultado = images.processar_imagens(origem, nomes, raiz / "saida")
+        self.assertEqual([p.nome for p in resultado.processadas], validas)
+        self.assertEqual(
+            [r.nome for r in resultado.rejeicoes],
+            [
+                "../../etc/passwd",
+                generator.FOTO_GIGANTE,
+                "corrompida.jpg",
+                "disfarcada.jpg",
+            ],
+        )
 
 
 if __name__ == "__main__":
