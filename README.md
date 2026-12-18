@@ -2,7 +2,7 @@
 
 Aplicação prática de automação Python, administração de sistemas e servidor MCP.
 
-O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
+O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. É um projeto de estudo pessoal que aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic, sem vínculo com essas empresas nem aprovação delas.
 
 **Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos, o relatório em PDF e o envio por e-mail.
 
