@@ -98,6 +98,27 @@ class TesteGravacaoAtomica(unittest.TestCase):
         self.assertEqual(temporario.read_bytes(), b"de outra pessoa")
 
 
+class TesteCriarPastas(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+
+    def test_cria_a_pasta_e_as_ancestrais_em_0750(self):
+        with umask(0):
+            arquivos.criar_pastas(self.raiz / "a" / "b" / "c")
+        for parte in ("a", "a/b", "a/b/c"):
+            with self.subTest(parte=parte):
+                modo = stat.S_IMODE((self.raiz / parte).stat().st_mode)
+                self.assertEqual(modo, 0o750)
+
+    def test_pasta_existente_mantem_o_modo(self):
+        pasta = self.raiz / "a"
+        pasta.mkdir(mode=0o700)
+        arquivos.criar_pastas(pasta / "b")
+        self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o700)
+
+
 class TesteLerArquivoComum(unittest.TestCase):
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()

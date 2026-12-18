@@ -11,6 +11,7 @@ NAO_COMUM = "não é um arquivo comum"
 ACIMA_DO_LIMITE = "acima do limite de bytes"
 PERMISSAO_ABERTA = "com permissão aberta para grupo ou outros"
 OUTRO_DONO = "pertence a outro usuário"
+MODO_PASTA = 0o750
 
 
 class ArquivoRecusado(Exception):
@@ -93,6 +94,13 @@ def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> b
             ACIMA_DO_LIMITE, f"passou de {maximo} bytes durante a leitura"
         )
     return conteudo
+
+
+def criar_pastas(pasta: Path) -> None:
+    """Cria em 0750 a pasta e as ancestrais que faltam; as que existem não mudam."""
+    for parte in reversed([pasta, *pasta.parents]):
+        if not parte.exists():
+            parte.mkdir(mode=MODO_PASTA, exist_ok=True)
 
 
 @contextlib.contextmanager

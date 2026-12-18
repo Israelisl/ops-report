@@ -168,6 +168,19 @@ class TesteProcessarImagens(BaseComPastas):
     def processar(self, nomes):
         return images.processar_imagens(self.origem, nomes, self.saida)
 
+    def test_pastas_de_saida_e_ancestrais_saem_em_0750_mesmo_com_umask_zero(self):
+        saida = self.raiz / "a" / "b" / "saida"
+        with umask(0):
+            images.processar_imagens(self.origem, [], saida)
+        for pasta in (
+            self.raiz / "a",
+            self.raiz / "a" / "b",
+            saida,
+            saida / "miniaturas",
+        ):
+            with self.subTest(pasta=pasta.name):
+                self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o750)
+
     def test_grava_jpeg_reduzido_e_miniatura_mantendo_a_proporcao(self):
         salvar(self.origem / "larga.png", "PNG", tamanho=(3200, 1600), modo="RGBA")
         resultado = self.processar(["larga.png"])

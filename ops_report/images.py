@@ -6,7 +6,13 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
+from ops_report.arquivos import (
+    MODO_PASTA,
+    ArquivoRecusado,
+    criar_pastas,
+    gravacao_atomica,
+    ler_arquivo_comum,
+)
 from ops_report.validation import FOTO
 
 logger = logging.getLogger(__name__)
@@ -25,7 +31,6 @@ FORMATOS_ACEITOS = ("JPEG", "PNG")
 LADO_MAXIMO = 1600
 LADO_MINIATURA = 200
 QUALIDADE_JPEG = 85
-MODO_PASTA = 0o750
 
 
 class ImagemInvalida(Exception):
@@ -171,7 +176,7 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
     if base.is_relative_to(saida) or saida.is_relative_to(base):
         raise ValueError("a pasta de saída não pode conter nem estar na de origem")
     miniaturas = saida / "miniaturas"
-    saida.mkdir(mode=MODO_PASTA, parents=True, exist_ok=True)
+    criar_pastas(saida)
     miniaturas.mkdir(mode=MODO_PASTA, exist_ok=True)
     if miniaturas.is_symlink() or not miniaturas.is_dir():
         raise ValueError("a pasta de miniaturas não pode ser link nem arquivo")

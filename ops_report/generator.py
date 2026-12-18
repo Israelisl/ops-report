@@ -14,7 +14,7 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
-from ops_report.arquivos import gravacao_atomica
+from ops_report.arquivos import criar_pastas, gravacao_atomica
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -26,7 +26,6 @@ QTD_LINHAS_LOG = 300
 QTD_IMAGENS = 20
 PROPORCAO_ERROS = 0.1
 
-MODO_PASTA = 0o750
 LADO_GIGANTE = 20_000
 FOTO_GIGANTE = "comprovante_gigante.png"
 
@@ -237,9 +236,7 @@ def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
 
 def _criar_pastas(pasta: Path, nome: str) -> None:
     """Cria em 0750 a pasta e as ancestrais que faltam; recusa link no lugar."""
-    for parte in reversed([pasta, *pasta.parents]):
-        if not parte.exists():
-            parte.mkdir(mode=MODO_PASTA, exist_ok=True)
+    criar_pastas(pasta)
     if pasta.is_symlink() or not pasta.is_dir():
         raise ValueError(f"a pasta {nome} não pode ser link nem arquivo")
 
