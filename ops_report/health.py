@@ -23,14 +23,16 @@ from ops_report.mailer import enviar, montar_mensagem
 
 logger = logging.getLogger(__name__)
 
-# Caminho fixo: o disco medido nunca vem de dado externo.
-DISCO = Path("/")
+# Caminho fixo, derivado do código: o disco medido nunca vem do .env nem de
+# argumento. É onde o projeto grava; sem data/, mede a pasta do projeto.
+RAIZ_PROJETO = Path(__file__).resolve().parent.parent
+DISCO = RAIZ_PROJETO / "data"
 # Com intervalo, cpu_percent mede o uso nesse período; sem ele, compara com a
 # chamada anterior, e a primeira chamada do processo sempre devolve 0.0.
 INTERVALO_CPU = 1.0
 INTERVALO_ALERTA = 3600
 MAX_BYTES_ESTADO = 4096
-CAMINHO_ESTADO = Path(__file__).resolve().parent.parent / "data" / "health_estado.json"
+CAMINHO_ESTADO = RAIZ_PROJETO / "data" / "health_estado.json"
 NOMES = ("cpu", "memoria", "disco")
 
 
@@ -66,7 +68,8 @@ def medir(limites: LimitesHealth) -> Saude:
     """CPU no intervalo, memória em uso e espaço livre do disco fixo."""
     cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
     memoria = psutil.virtual_memory().percent
-    disco_livre = 100.0 - psutil.disk_usage(str(DISCO)).percent
+    disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
+    disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
     return avaliar(cpu, memoria, disco_livre, limites)
 
 

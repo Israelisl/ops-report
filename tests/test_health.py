@@ -71,12 +71,58 @@ class TestMedir(unittest.TestCase):
         with mock.patch("ops_report.health.psutil", falso):
             saude = medir(LIMITES)
         falso.cpu_percent.assert_called_once_with(interval=INTERVALO_CPU)
-        falso.disk_usage.assert_called_once_with(str(DISCO))
+        esperado = DISCO if DISCO.is_dir() else health.RAIZ_PROJETO
+        falso.disk_usage.assert_called_once_with(str(esperado))
         self.assertGreater(INTERVALO_CPU, 0)
         self.assertTrue(DISCO.is_absolute())
         self.assertEqual((saude.cpu, saude.memoria), (12.5, 40.0))
         self.assertAlmostEqual(saude.disco_livre, 30.0)
         self.assertEqual(saude.estado, "ok")
+
+    def test_disco_medido_e_a_pasta_data_do_projeto(self):
+        raiz = Path(health.__file__).resolve().parent.parent
+        self.assertEqual(health.RAIZ_PROJETO, raiz)
+        self.assertEqual(DISCO, raiz / "data")
+        existente = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+        with (
+            mock.patch.object(health, "DISCO", existente),
+            mock.patch("ops_report.health.psutil", falso),
+        ):
+            medir(LIMITES)
+        falso.disk_usage.assert_called_once_with(str(existente))
+
+    def test_sem_a_pasta_data_mede_a_pasta_do_projeto(self):
+        ausente = Path(self.enterContext(tempfile.TemporaryDirectory())) / "data"
+        falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+        with (
+            mock.patch.object(health, "DISCO", ausente),
+            mock.patch("ops_report.health.psutil", falso),
+        ):
+            medir(LIMITES)
+        falso.disk_usage.assert_called_once_with(str(health.RAIZ_PROJETO))
+
+    def test_disco_nao_muda_com_variaveis_do_env(self):
+        esperado = str(DISCO if DISCO.is_dir() else health.RAIZ_PROJETO)
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = pasta / ".env"
+        extras = {"DISCO": "/", "HEALTH_DISCO": "/etc", "PASTA_DADOS": str(pasta)}
+        env.write_text(
+            "SMTP_HOST=localhost\nSMTP_PORTA=1025\n"
+            "SMTP_REMETENTE=ops@exemplo.test\nSMTP_DESTINATARIOS=ana@exemplo.test\n"
+            + "".join(f"{nome}={valor}\n" for nome, valor in extras.items())
+        )
+        os.chmod(env, 0o600)
+        falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+        with (
+            mock.patch.dict(os.environ, extras),
+            mock.patch("ops_report.health.psutil", falso),
+            mock.patch("ops_report.health.enviar", return_value=True),
+            mock.patch.object(health, "CAMINHO_ESTADO", pasta / "estado.json"),
+            limite_de_tempo(5),
+        ):
+            self.assertEqual(health.main(["--env", str(env)]), 0)
+        falso.disk_usage.assert_called_once_with(esperado)
 
     def test_disco_nao_vem_de_parametro(self):
         with self.assertRaises(TypeError):
