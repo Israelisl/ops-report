@@ -271,10 +271,23 @@ Com `API_TOKEN` no `.env`, o `executar` manda o resumo de cada execução para `
 - O cliente ignora proxy e `~/.netrc` do ambiente: o token vai só para a `API_URL`.
 - API recusada ou fora do ar vira o aviso `API: relatório não registrado` no log e no resumo local, sem mudar o código de saída. O resumo em `data/output/<run_id>/` guarda o lote mesmo sem a API.
 
+## Painel
+
+Painel somente leitura do histórico, servido pela mesma API em `http://127.0.0.1:5000/painel/`. Fica ligado só com `PAINEL_SENHA` no `.env` (de 16 a 256 caracteres visíveis, diferente do `API_TOKEN`); sem ela, `/painel/` responde `404` e a API segue normal.
+
+- Acesso por HTTP Basic com o usuário fixo `operador` e a senha do `.env`, comparada em bytes com `hmac.compare_digest`. Sem credencial ou com credencial errada, `401`; cada IP tem até 5 respostas `401` por minuto no painel antes do `429`.
+- Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
+- Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, sem stack trace, caminho ou versão.
+- Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
+- Sem JavaScript. A CSP só permite CSS, fontes e imagens do próprio servidor, sem estilo ou script inline, e a página não pode ser embutida em outro site.
+- Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto e selos; 3:1 para foco e borda).
+- A partir de 360 px de largura, a lista vira cartões e a tabela de rejeições rola dentro do próprio bloco.
+
 ## Verificações
 
 ```bash
 python -m unittest discover -s tests -v
+python -m scripts.contraste
 bandit -r ops_report -ll
 pip-audit -r requirements.txt
 ruff format --check .
