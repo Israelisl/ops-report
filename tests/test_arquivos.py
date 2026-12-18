@@ -188,6 +188,14 @@ class TesteAbrirPasta(unittest.TestCase):
             with self.subTest(parte=parte):
                 self.assertEqual(modo(self.raiz / parte), 0o750)
 
+    def test_cria_com_o_modo_pedido(self):
+        destino = self.raiz / "a" / "b"
+        with umask(0), arquivos.abrir_pasta(destino, criar=True, modo=0o700):
+            pass
+        self.assertEqual(modo(self.raiz / "a"), 0o700)
+        self.assertEqual(modo(destino), 0o700)
+        self.assertEqual(arquivos.MODO_DATA, 0o700)
+
     def test_pasta_existente_mantem_o_modo(self):
         (self.raiz / "a").mkdir(mode=0o700)
         with arquivos.abrir_pasta(self.raiz / "a" / "b", criar=True):

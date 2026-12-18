@@ -246,12 +246,17 @@ class TesteGravacaoSegura(unittest.TestCase):
     def modo(self, caminho: Path) -> int:
         return stat.S_IMODE(caminho.lstat().st_mode)
 
-    def test_com_umask_zero_arquivos_saem_0600_e_pastas_0750(self):
+    def test_com_umask_zero_arquivos_0600_data_0700_e_subpastas_0750(self):
         with umask(0):
             generator.gerar(self.pasta, maliciosos=True)
-        for pasta in (self.raiz / "data", self.pasta, self.pasta / "imagens"):
+        esperados = {
+            self.raiz / "data": 0o700,
+            self.pasta: 0o750,
+            self.pasta / "imagens": 0o750,
+        }
+        for pasta, esperado in esperados.items():
             with self.subTest(pasta=str(pasta.relative_to(self.raiz))):
-                self.assertEqual(self.modo(pasta), 0o750)
+                self.assertEqual(self.modo(pasta), esperado)
         arquivos = [p for p in self.pasta.rglob("*") if p.is_file()]
         self.assertEqual(len(arquivos), 3 + generator.QTD_IMAGENS)
         for arquivo in arquivos:

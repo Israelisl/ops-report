@@ -16,7 +16,7 @@ from ops_report.health import (
     medir,
     verificar,
 )
-from tests.apoio import limite_de_tempo
+from tests.apoio import limite_de_tempo, umask
 
 LIMITES = LimitesHealth(cpu_max=80.0, memoria_max=90.0, disco_livre_min=20.0)
 SMTP = ConfigSMTP(
@@ -248,6 +248,12 @@ class TestVerificar(BaseVerificar):
         self.agora += 60
         self.rodar(cpu=95.0, disco_usado=95.0)
         self.assertEqual(self.enviar.call_count, 2)
+
+    def test_pasta_do_estado_e_data_criada_em_0700_mesmo_com_umask_zero(self):
+        self.assertEqual(health.CAMINHO_ESTADO.parent, health.RAIZ_PROJETO / "data")
+        with umask(0):
+            self.rodar(cpu=95.0)
+        self.assertEqual(os.stat(self.estado.parent).st_mode & 0o777, 0o700)
 
     def test_estado_gravado_em_0600(self):
         self.rodar(cpu=95.0)

@@ -14,6 +14,7 @@ PERMISSAO_ABERTA = "com permissão aberta para grupo ou outros"
 OUTRO_DONO = "pertence a outro usuário"
 CAMINHO_COM_LINK = "caminho com link ou com parte que não é pasta"
 MODO_PASTA = 0o750
+MODO_DATA = 0o700
 FLAGS_PASTA = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -97,7 +98,7 @@ def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> b
     return conteudo
 
 
-def _abrir_parte(pasta: int, parte: str, criar: bool) -> int:
+def _abrir_parte(pasta: int, parte: str, criar: bool, modo: int) -> int:
     try:
         try:
             return os.open(parte, FLAGS_PASTA, dir_fd=pasta)
@@ -105,7 +106,7 @@ def _abrir_parte(pasta: int, parte: str, criar: bool) -> int:
             if not criar:
                 raise
         with contextlib.suppress(FileExistsError):
-            os.mkdir(parte, mode=MODO_PASTA, dir_fd=pasta)
+            os.mkdir(parte, mode=modo, dir_fd=pasta)
         return os.open(parte, FLAGS_PASTA, dir_fd=pasta)
     except OSError as erro:
         if erro.errno in (errno.ENOTDIR, errno.ELOOP):
@@ -115,14 +116,18 @@ def _abrir_parte(pasta: int, parte: str, criar: bool) -> int:
 
 @contextlib.contextmanager
 def abrir_pasta(
-    pasta: Path, *, criar: bool = False, dentro: int | None = None
+    pasta: Path,
+    *,
+    criar: bool = False,
+    dentro: int | None = None,
+    modo: int = MODO_PASTA,
 ) -> Iterator[int]:
     """Entrega o descritor da pasta, aberta parte a parte sem seguir link.
 
     Sem dentro, o caminho parte de / (o relativo, da pasta atual). Com dentro,
     é relativo a esse descritor e não pode ter .. nem ser absoluto. Link ou
     arquivo em qualquer parte é recusado. Com criar, as partes que faltam são
-    criadas em 0750 pelo descritor da parte anterior. Quem grava ou lê pelo
+    criadas com modo (0750 por padrão) pelo descritor da parte anterior. Quem grava ou lê pelo
     descritor continua na pasta aberta, mesmo que o caminho seja trocado
     depois.
     """
@@ -136,7 +141,7 @@ def abrir_pasta(
         atual = os.dup(dentro)
     try:
         for parte in partes:
-            proxima = _abrir_parte(atual, parte, criar)
+            proxima = _abrir_parte(atual, parte, criar, modo)
             os.close(atual)
             atual = proxima
         yield atual

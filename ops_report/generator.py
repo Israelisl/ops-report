@@ -16,7 +16,12 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
-from ops_report.arquivos import ArquivoRecusado, abrir_pasta, gravacao_atomica
+from ops_report.arquivos import (
+    MODO_DATA,
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+)
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -236,12 +241,10 @@ def _gravar_jpeg(pasta: int, nome: str, imagem: Image.Image) -> None:
         imagem.save(arquivo, "JPEG", quality=80)
 
 
-def _abrir(
-    pilha: contextlib.ExitStack, pasta: Path, nome: str, dentro: int | None = None
-) -> int:
-    """Abre (criando em 0750) a pasta uma única vez; link ou arquivo é recusado."""
+def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int:
+    """Abre (criando se faltar) a pasta uma única vez; link ou arquivo é recusado."""
     try:
-        return pilha.enter_context(abrir_pasta(pasta, criar=True, dentro=dentro))
+        return pilha.enter_context(abrir_pasta(pasta, criar=True, **opcoes))
     except ArquivoRecusado:
         raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
 
@@ -252,7 +255,10 @@ def gerar(
     proporcao_erros: float = PROPORCAO_ERROS,
     maliciosos: bool = False,
 ) -> None:
-    """Grava os dados sintéticos em pasta, tudo pelo descritor das pastas abertas."""
+    """Grava os dados sintéticos em pasta, tudo pelo descritor das pastas abertas.
+
+    A pasta acima de pasta (data/) é criada em 0700; pasta e imagens/, em 0750.
+    """
     rng = random.Random(seed)  # nosec B311
     entregas = inserir_erros(rng, criar_entregas(rng, QTD_ENTREGAS), proporcao_erros)
     log = criar_log(rng, QTD_LINHAS_LOG)
@@ -260,7 +266,8 @@ def gerar(
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
     with contextlib.ExitStack() as pilha:
-        destino = _abrir(pilha, pasta, "de destino")
+        dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA)
+        destino = _abrir(pilha, Path(pasta.name), "de destino", dentro=dados)
         imagens = _abrir(pilha, Path("imagens"), "de imagens", dentro=destino)
         gravar_csv(destino, "entregas.csv", entregas)
         _gravar_bytes(destino, "operacoes.log", ("\n".join(log) + "\n").encode())

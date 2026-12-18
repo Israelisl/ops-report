@@ -11,6 +11,7 @@ from pathlib import Path
 import psutil
 
 from ops_report.arquivos import (
+    MODO_DATA,
     ArquivoRecusado,
     abrir_pasta,
     gravacao_atomica,
@@ -134,7 +135,7 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
 def _gravar_estado(caminho: Path, alertas: tuple[str, ...], agora: float) -> None:
     try:
         with (
-            abrir_pasta(caminho.parent, criar=True) as pasta,
+            abrir_pasta(caminho.parent, criar=True, modo=MODO_DATA) as pasta,
             gravacao_atomica(pasta, caminho.name) as arquivo,
         ):
             arquivo.write(
