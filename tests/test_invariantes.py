@@ -663,6 +663,45 @@ def violacoes_do_pacote(pacote: Path) -> list[str]:
     return achados
 
 
+IGNORADO_GITLEAKS = re.compile(r"([0-9a-f]{40}):([^:\s]+):([a-z0-9-]+):([0-9]+)")
+# Exceção do Gitleaks só para teste ou para o próprio arquivo de exceções:
+# segredo achado em código ou configuração é corrigido, não ignorado.
+LUGARES_IGNORAVEIS = ("tests/", ".gitleaksignore")
+
+
+def violacoes_gitleaksignore(texto: str, existe) -> list[str]:
+    """Cada exceção: commit, arquivo, regra e linha exatos, com comentário antes.
+
+    existe(commit, arquivo) diz se o arquivo existe naquele commit; uma linha
+    com caminho curinga, sem commit ou fora dos lugares permitidos é acusada.
+    """
+    achados = []
+    anterior = ""
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        linha = linha.strip()
+        if linha and not linha.startswith("#"):
+            casou = IGNORADO_GITLEAKS.fullmatch(linha)
+            if not casou:
+                achados.append(f"{numero}: formato inválido")
+            elif not anterior.startswith("#") or len(anterior) < 10:
+                achados.append(f"{numero}: sem comentário de justificativa")
+            elif not casou[2].startswith(LUGARES_IGNORAVEIS):
+                achados.append(f"{numero}: exceção fora de tests/")
+            elif not existe(casou[1], casou[2]):
+                achados.append(f"{numero}: commit ou arquivo inexistente")
+        anterior = linha
+    return achados
+
+
+def _existe_no_git(commit: str, arquivo: str) -> bool:
+    resultado = subprocess.run(  # nosec B603 B607
+        ["git", "cat-file", "-e", f"{commit}:{arquivo}"],
+        cwd=RAIZ,
+        capture_output=True,
+    )
+    return resultado.returncode == 0
+
+
 class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
         achados = violacoes_do_pacote(PACOTE)
@@ -692,6 +731,35 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
                 continue
             achados += violacoes_texto(str(caminho.relative_to(RAIZ)), texto)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+
+class TesteGitleaksIgnore(unittest.TestCase):
+    COMMIT = "0" * 40
+
+    def acusa(self, texto: str, regra: str, existe: bool = True) -> None:
+        achados = violacoes_gitleaksignore(texto, lambda _c, _a: existe)
+        self.assertTrue(any(regra in a for a in achados), achados)
+
+    def test_arquivo_versionado_respeita_o_formato(self):
+        texto = (RAIZ / ".gitleaksignore").read_text("utf-8")
+        self.assertEqual(violacoes_gitleaksignore(texto, _existe_no_git), [])
+
+    def test_regras_falham_quando_violadas(self):
+        bom = f"# justificativa revisada\n{self.COMMIT}:tests/x.py:generic-api-key:3\n"
+        self.assertEqual(violacoes_gitleaksignore(bom, lambda _c, _a: True), [])
+        self.acusa(
+            "# justificativa revisada\ntests/x.py:generic-api-key:3\n", "formato"
+        )
+        self.acusa(
+            f"# justificativa revisada\n{self.COMMIT}:*:generic-api-key:3\n", "fora"
+        )
+        self.acusa(f"# justificativa revisada\n{self.COMMIT}:tests/*\n", "formato")
+        self.acusa(f"{self.COMMIT}:tests/x.py:generic-api-key:3\n", "comentário")
+        self.acusa(
+            f"# justificativa revisada\n{self.COMMIT}:ops_report/web/app.py:generic-api-key:3\n",
+            "fora de tests/",
+        )
+        self.acusa(bom, "inexistente", existe=False)
 
 
 class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
