@@ -4,7 +4,7 @@ Aplicação prática de automação Python, administração de sistemas e servid
 
 O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
 
-**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos e a validação do CSV.
+**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos e o relatório em PDF.
 
 ## Requisitos
 
@@ -81,6 +81,18 @@ Uma foto é recusada, sem interromper as demais, quando:
 - a imagem tem mais de 24 milhões de pixels (checado antes de decodificar);
 - os dados estão corrompidos;
 - dois nomes gerariam o mesmo arquivo de saída (`a.jpg` e `a.png`).
+
+## Relatório PDF
+
+O relatório de cada execução se chama `relatorio-AAAA-MM-DD-<run_id>.pdf`. O `run_id` só aceita letras, dígitos, `_` e `-` (até 64 caracteres), porque entra no nome do arquivo. O PDF traz:
+
+- cabeçalho com o `run_id` e a data;
+- totais: entregas no arquivo, válidas, rejeitadas, falhas técnicas, peso total e frete total (os dois somam só as válidas);
+- tabela de rejeições com linha, campo, valor e motivo (até 500; as demais são só contadas);
+- resumo do log: linhas por nível, erros por tipo e por hora, linhas fora do padrão com as amostras, ou o motivo de o log não ter sido analisado;
+- miniaturas dos comprovantes (até 40) e o número de fotos recusadas.
+
+Todo texto que vem do CSV ou do log é escapado antes de virar parágrafo, então marcação como `<script>`, `<img src="file:...">` ou `<a href>` aparece como texto e nunca é interpretada. Uma miniatura ilegível é pulada com um aviso no log, sem impedir o relatório. O arquivo é gravado primeiro com o sufixo `.tmp` e só depois renomeado, para que um PDF pela metade nunca fique com o nome final.
 
 ## Verificações
 
