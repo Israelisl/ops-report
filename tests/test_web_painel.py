@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hmac
 import re
 import sqlite3
 import tempfile
@@ -9,7 +10,7 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 from ops_report.config import ConfigAPI
-from ops_report.web import db
+from ops_report.web import db, painel
 from ops_report.web.app import create_app
 from ops_report.web.painel import (
     COMANDO_EXECUTAR,
@@ -101,6 +102,20 @@ class TestHttpBasic(BasePainel):
         ):
             with self.subTest(headers=headers):
                 self.assertPaginaGenerica(self.get(headers=headers), 401)
+
+    def test_comparacao_sempre_entre_resumos_de_32_bytes(self):
+        tamanhos = []
+        original = hmac.compare_digest
+
+        def comparar(a, b):
+            tamanhos.append((len(a), len(b)))
+            return original(a, b)
+
+        with mock.patch.object(painel.hmac, "compare_digest", comparar):
+            for senha in ("x", SENHA_PAINEL, "y" * 200, ""):
+                self.get(headers=basic(USUARIO, senha))
+        self.assertTrue(tamanhos)
+        self.assertEqual(set(tamanhos), {(32, 32)})
 
     def test_senha_nao_aparece_no_log(self):
         with self.assertLogs("ops_report.web", "WARNING") as logs:

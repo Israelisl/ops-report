@@ -6,6 +6,7 @@ veio do CSV e é dado não confiável: sai só pelo autoescape do Jinja.
 
 import base64
 import binascii
+import hashlib
 import hmac
 import logging
 from datetime import datetime
@@ -85,17 +86,23 @@ def ler_basic(cabecalho: str | None) -> tuple[bytes, bytes] | None:
     return usuario, senha
 
 
-def credenciais_validas(cabecalho: str | None, senha: str) -> bool:
-    """Usuário e senha comparados em bytes, sem parar no primeiro que falha.
+def _resumo(valor: bytes) -> bytes:
+    return hashlib.sha256(valor).digest()
 
-    Em bytes porque compare_digest com str recusa texto fora do ASCII, e uma
-    senha com acento viraria 500 em vez de 401.
+
+def credenciais_validas(cabecalho: str | None, senha: str) -> bool:
+    """Usuário e senha comparados pelo SHA-256, sem parar no primeiro que falha.
+
+    compare_digest leva tempo constante só entre valores do mesmo tamanho; com
+    tamanhos diferentes, o tempo revelaria o comprimento da senha. O resumo
+    tem sempre 32 bytes. Em bytes porque compare_digest com str recusa texto
+    fora do ASCII, e uma senha com acento viraria 500 em vez de 401.
     """
     par = ler_basic(cabecalho)
     if par is None:
         return False
-    usuario_ok = hmac.compare_digest(par[0], USUARIO.encode("utf-8"))
-    senha_ok = hmac.compare_digest(par[1], senha.encode("utf-8"))
+    usuario_ok = hmac.compare_digest(_resumo(par[0]), _resumo(USUARIO.encode("utf-8")))
+    senha_ok = hmac.compare_digest(_resumo(par[1]), _resumo(senha.encode("utf-8")))
     return usuario_ok & senha_ok
 
 
