@@ -273,6 +273,23 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertIn("PLACA249", texto)
         self.assertIn("R$ 25.000,00", texto)
 
+    def test_dez_mil_rejeicoes_geram_pdf_de_tamanho_limitado(self):
+        # Sem o teto, 10.000 linhas de 200 caracteres dariam cerca de 1,5 MB.
+        validacao = ResultadoValidacao(
+            rejeicoes=[
+                Rejeicao(i, "motorista", f"V{i:05d}" + "x" * 200, "formato inválido")
+                for i in range(10_000)
+            ]
+        )
+        conteudo = self.gerar(validacao=validacao)[1]
+        self.assertLess(len(conteudo), 300_000)
+        texto = texto_do_pdf(conteudo)
+        ultima = report_pdf.MAX_REJEICOES_PDF - 1
+        self.assertIn(f"V{ultima:05d}", texto)
+        self.assertNotIn(f"V{ultima + 1:05d}", texto)
+        omitidas = 10_000 - report_pdf.MAX_REJEICOES_PDF
+        self.assertIn(f"Mais {omitidas} rejeições fora do PDF.", texto)
+
     def test_script_vira_texto_literal(self):
         payload = "<script>alert(1)</script>"
         conteudo = self.gerar(validacao=self.rejeicao_de_motorista(payload))[1]
