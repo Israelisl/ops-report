@@ -6,12 +6,31 @@
   hosts: local
   vars_files:
     - vars.yml
+  vars:
+    # Deslocamento do fuso local em minutos, de ansible_facts (ex.: -0300 -> -180).
+    fuso: "{{ ansible_facts.date_time.tz_offset }}"
+    deslocamento_min: "{{ (fuso[0] ~ '1') | int * ((fuso[1:3] | int) * 60 + (fuso[3:5] | int)) }}"
+    minutos_execucao: "{{ (execucao_hora_utc * 60 + execucao_minuto_utc + deslocamento_min | int) % 1440 }}"
+    minutos_backup: "{{ (backup_hora_utc * 60 + backup_minuto_utc + deslocamento_min | int) % 1440 }}"
+    log_cron: "{{ projeto_dir }}/data/logs/cron.log"
   tasks:
     - name: Recusar execução como root
       ansible.builtin.assert:
         that: ansible_facts.user_uid | int != 0
         fail_msg: rode como o usuário comum; o become fica só na tarefa de pacotes
         quiet: true
+
+    - name: Validar os horários do vars.yml
+      ansible.builtin.assert:
+        that:
+          - item.hora is integer and 0 <= item.hora <= 23
+          - item.minuto is integer and 0 <= item.minuto <= 59
+          - fuso is match('^[+-][0-9]{4}$')
+        fail_msg: horário inválido no vars.yml (hora 0-23, minuto 0-59, inteiros)
+        quiet: true
+      loop:
+        - { hora: "{{ execucao_hora_utc }}", minuto: "{{ execucao_minuto_utc }}" }
+        - { hora: "{{ backup_hora_utc }}", minuto: "{{ backup_minuto_utc }}" }
 
     - name: Ler os caminhos do projeto sem seguir link
       ansible.builtin.stat:
@@ -112,3 +131,32 @@
       loop: "{{ caminhos.results | selectattr('stat.exists') | selectattr('item', 'match', 'data/ops-report[.]db') | list }}"
       loop_control:
         label: "{{ item.stat.path }}"
+
+    # O systemd sobe o cron no boot (unidade habilitada) e o reinicia se cair;
+    # aqui só se confere, sem become.
+    - name: Ler o estado dos serviços
+      ansible.builtin.service_facts:
+
+    - name: Conferir que o cron está habilitado e rodando
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['cron.service'].state == 'running'
+          - ansible_facts.services['cron.service'].status == 'enabled'
+        fail_msg: "cron parado ou desabilitado: sudo systemctl enable --now cron"
+        quiet: true
+
+    # Cada tarefa abre o log com umask 077 (o cron usa 022) e roda com TZ=UTC.
+    # O flock fica dentro dos scripts: uma segunda instância sai sem fazer nada.
+    - name: Agendar a execução diária
+      ansible.builtin.cron:
+        name: "ops-report: execução diária"
+        minute: "{{ minutos_execucao | int % 60 }}"
+        hour: "{{ minutos_execucao | int // 60 }}"
+        job: "umask 077; TZ=UTC {{ (projeto_dir ~ '/scripts/run_daily.sh') | quote }} >> {{ log_cron | quote }} 2>&1"
+
+    - name: Agendar o backup diário do banco
+      ansible.builtin.cron:
+        name: "ops-report: backup do banco"
+        minute: "{{ minutos_backup | int % 60 }}"
+        hour: "{{ minutos_backup | int // 60 }}"
+        job: "umask 077; TZ=UTC {{ (projeto_dir ~ '/scripts/backup_db.sh') | quote }} >> {{ log_cron | quote }} 2>&1"
