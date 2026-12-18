@@ -263,6 +263,21 @@ class TesteProcessarImagens(BaseComPastas):
             self.assertNotIn(trecho, texto)
         self.assertTrue(all(r.exc_info is None for r in logs.records))
 
+    def test_rejeicoes_acima_do_teto_de_log_viram_uma_linha_de_resumo(self):
+        nomes = [f"sumida{i}.jpg" for i in range(5)]
+        with (
+            mock.patch.object(images, "MAX_LINHAS_LOG", 2),
+            self.assertLogs("ops_report.images", "DEBUG") as logs,
+        ):
+            resultado = self.processar(nomes)
+        self.assertEqual(len(resultado.rejeicoes), 5)
+        self.assertEqual(len(logs.records), 3)
+        self.assertIn("3 foto(s) rejeitada(s) sem linha própria", logs.output[-1])
+        self.assertIn("teto de 2", logs.output[-1])
+
+    def test_teto_padrao_de_linhas_de_log(self):
+        self.assertEqual(images.MAX_LINHAS_LOG, 100)
+
     def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
         nomes = [f"f{i}.jpg" for i in range(6)]
         for nome in nomes:

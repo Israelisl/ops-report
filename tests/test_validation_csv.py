@@ -168,6 +168,39 @@ class TesteLoteMisto(ComArquivo):
         self.assertTrue(all(r.exc_info is None for r in log.records))
 
 
+class TesteTetoDeLinhasDeLog(ComArquivo):
+    def test_acima_do_teto_vira_uma_linha_de_resumo_e_o_resultado_fica_completo(self):
+        invalidas = [linha(id="abc", nf=f"20000000{i}") for i in range(4)]
+        conteudo = "\n".join([CABECALHO, *invalidas]).encode() + b"\n"
+        conteudo += b"\n".join(
+            linha(id=str(i), nf=f"30000000{i}").encode().replace(b"Ana", b"\xffAna")
+            for i in (8, 9)
+        )
+        with (
+            mock.patch.object(validation, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            resultado = validar_csv(self.gravar(conteudo), HOJE)
+        self.assertEqual(len(resultado.rejeicoes), 4)
+        self.assertEqual(len(resultado.falhas), 2)
+        self.assertEqual(len(log.records), 4)
+        self.assertIn("3 ocorrência(s)", log.output[-1])
+        self.assertIn("teto de 3", log.output[-1])
+
+    def test_no_teto_nao_ha_linha_de_resumo(self):
+        invalidas = [linha(id="abc", nf=f"20000000{i}") for i in range(3)]
+        with (
+            mock.patch.object(validation, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            validar_csv(self.gravar("\n".join([CABECALHO, *invalidas])), HOJE)
+        self.assertEqual(len(log.records), 3)
+        self.assertNotIn("teto", "\n".join(log.output))
+
+    def test_teto_padrao(self):
+        self.assertEqual(validation.MAX_LINHAS_LOG, 100)
+
+
 class TesteArquivo(ComArquivo):
     def test_cabecalho_diferente_do_contrato_e_recusado(self):
         for conteudo in ("", "id,data\n", CABECALHO.upper() + "\n"):

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 COLUNAS = tuple(campo.name for campo in fields(Entrega))
 MAX_BYTES_CSV = 5 * 1024 * 1024
 MAX_LINHAS_CSV = 10_000
+MAX_LINHAS_LOG = 100
 MOTIVO_COLUNAS = f"esperadas {len(COLUNAS)} colunas"
 MOTIVO_MALFORMADA = "linha malformada"
 
@@ -216,21 +217,36 @@ def _falha_de_leitura(campos: list[str]) -> str | None:
     return None
 
 
+def _ocorrencias(resultado: ResultadoValidacao) -> int:
+    return len(resultado.rejeicoes) + len(resultado.falhas)
+
+
 def _registrar(resultado: ResultadoValidacao, rejeicoes: list[Rejeicao]) -> None:
     for rejeicao in rejeicoes:
-        logger.warning(
-            "linha %d rejeitada: campo %s, %s, valor %r",
-            rejeicao.linha,
-            rejeicao.campo,
-            rejeicao.motivo,
-            rejeicao.valor,
-        )
-    resultado.rejeicoes.extend(rejeicoes)
+        if _ocorrencias(resultado) < MAX_LINHAS_LOG:
+            logger.warning(
+                "linha %d rejeitada: campo %s, %s, valor %r",
+                rejeicao.linha,
+                rejeicao.campo,
+                rejeicao.motivo,
+                rejeicao.valor,
+            )
+        resultado.rejeicoes.append(rejeicao)
 
 
 def _registrar_falha(resultado: ResultadoValidacao, linha: int, motivo: str) -> None:
-    logger.error("linha %d: falha técnica, %s", linha, motivo)
+    if _ocorrencias(resultado) < MAX_LINHAS_LOG:
+        logger.error("linha %d: falha técnica, %s", linha, motivo)
     resultado.falhas.append(FalhaTecnica(linha, motivo))
+
+
+def _resumir_excedente(resultado: ResultadoValidacao) -> None:
+    if (excedente := _ocorrencias(resultado) - MAX_LINHAS_LOG) > 0:
+        logger.warning(
+            "%d ocorrência(s) sem linha própria no log: teto de %d",
+            excedente,
+            MAX_LINHAS_LOG,
+        )
 
 
 def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
@@ -268,6 +284,7 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
         if entrega is not None:
             resultado.validas.append(entrega)
         _registrar(resultado, rejeicoes)
+    _resumir_excedente(resultado)
     return resultado
 
 

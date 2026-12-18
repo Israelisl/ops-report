@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 MAX_BYTES_IMAGEM = 10 * 1024 * 1024
 MAX_FOTOS = 1000
+MAX_LINHAS_LOG = 100
 MOTIVO_LIMITE_FOTOS = "limite de fotos por execução"
 # Cerca de 24 megapixels, folga para foto de celular. Acima disso o Pillow avisa
 # (DecompressionBombWarning) e, acima do dobro, recusa (DecompressionBombError).
@@ -154,7 +155,8 @@ def _processar(
 
 
 def _rejeitar(resultado: ResultadoImagens, nome: str, motivo: str) -> None:
-    logger.warning("foto %r rejeitada: %s", nome, motivo)
+    if len(resultado.rejeicoes) < MAX_LINHAS_LOG:
+        logger.warning("foto %r rejeitada: %s", nome, motivo)
     resultado.rejeicoes.append(RejeicaoImagem(nome, motivo))
 
 
@@ -187,6 +189,12 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
             _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
             continue
         resultado.processadas.append(processada)
+    if (excedente := len(resultado.rejeicoes) - MAX_LINHAS_LOG) > 0:
+        logger.warning(
+            "%d foto(s) rejeitada(s) sem linha própria no log: teto de %d",
+            excedente,
+            MAX_LINHAS_LOG,
+        )
     for nome in unicos[MAX_FOTOS:]:
         resultado.rejeicoes.append(RejeicaoImagem(nome, MOTIVO_LIMITE_FOTOS))
     if len(unicos) > MAX_FOTOS:
