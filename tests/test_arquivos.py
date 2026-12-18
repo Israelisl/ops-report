@@ -192,5 +192,38 @@ class TesteLerArquivoComum(unittest.TestCase):
             self.recusa("durante a leitura", maximo=20)
 
 
+class TesteAbrirArquivoComum(unittest.TestCase):
+    """O leitor de texto (CSV e log) também não segue link simbólico."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.alvo = self.raiz / "segredo.txt"
+        self.alvo.write_text("chave privada\n", encoding="utf-8")
+        self.link = self.raiz / "entregas.csv"
+        self.link.symlink_to(self.alvo)
+
+    def abrir(self, caminho: Path):
+        with limite_de_tempo(5):
+            return arquivos.abrir_arquivo_comum(caminho, 100, errors="strict")
+
+    def test_le_arquivo_comum(self):
+        with self.abrir(self.alvo) as arquivo:
+            self.assertEqual(arquivo.read(), "chave privada\n")
+
+    def test_link_e_recusado_sem_ler_o_alvo(self):
+        with self.assertRaisesRegex(arquivos.ArquivoRecusado, "não é um arquivo comum"):
+            self.abrir(self.link)
+
+    def test_link_trocado_depois_do_stat_e_recusado(self):
+        comum = os.lstat(self.alvo)
+        with (
+            mock.patch.object(arquivos.os, "lstat", return_value=comum),
+            self.assertRaises(OSError),
+        ):
+            self.abrir(self.link)
+
+
 if __name__ == "__main__":
     unittest.main()

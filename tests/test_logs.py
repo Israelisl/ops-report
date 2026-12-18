@@ -308,7 +308,7 @@ class TesteAnalisarLog(unittest.TestCase):
         os.mkfifo(self.caminho)
         falso = stat_falso(self.caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             limite_de_tempo(5),
             self.assertLogs("ops_report.logs", "ERROR"),
         ):
@@ -319,7 +319,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.caminho.write_bytes(b"x" * (logs.MAX_BYTES_LOG + 1))
         falso = stat_falso(self.caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             self.assertLogs("ops_report.logs", "ERROR"),
         ):
             resumo = logs.analisar_log(self.caminho)
@@ -330,7 +330,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.caminho.write_bytes(linha * (logs.MAX_BYTES_LOG // len(linha) + 10))
         falso = stat_falso(self.caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             mock.patch.object(arquivos.os, "fstat", return_value=falso),
             self.assertLogs("ops_report.logs", "ERROR"),
         ):

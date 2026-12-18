@@ -42,9 +42,9 @@ def _conferir(info: os.stat_result, maximo: int, privado: bool = False) -> None:
             raise ArquivoRecusado(OUTRO_DONO)
 
 
-def sem_bloquear(caminho: str, flags: int) -> int:
-    """Opener do open(): abrir uma FIFO sem quem escreva volta na hora."""
-    return os.open(caminho, flags | os.O_NONBLOCK)
+def _sem_bloquear_nem_seguir_link(caminho: str, flags: int) -> int:
+    """Opener do open(): FIFO sem quem escreva volta na hora; link dá ELOOP."""
+    return os.open(caminho, flags | os.O_NONBLOCK | os.O_NOFOLLOW)
 
 
 def abrir_arquivo_comum(
@@ -52,15 +52,20 @@ def abrir_arquivo_comum(
 ) -> TextIO:
     """Abre para leitura em UTF-8 só se for arquivo comum de até maximo bytes.
 
-    O stat vem antes de abrir porque abrir uma FIFO bloqueia e um dispositivo
-    como /dev/zero informa tamanho 0. O O_NONBLOCK cobre a troca por uma FIFO
-    entre o stat e a abertura, e o fstat no descritor confere de novo o que
-    foi de fato aberto. O arquivo ainda pode crescer depois: quem lê mantém
-    um teto cumulativo.
+    O lstat vem antes de abrir porque abrir uma FIFO bloqueia, um dispositivo
+    como /dev/zero informa tamanho 0 e um link levaria a outro arquivo. O
+    O_NONBLOCK e o O_NOFOLLOW cobrem a troca por FIFO ou link entre o lstat e
+    a abertura, e o fstat no descritor confere de novo o que foi de fato
+    aberto. O arquivo ainda pode crescer depois: quem lê mantém um teto
+    cumulativo.
     """
-    _conferir(os.stat(caminho), maximo)
+    _conferir(os.lstat(caminho), maximo)
     arquivo = open(
-        caminho, encoding="utf-8", errors=errors, newline=newline, opener=sem_bloquear
+        caminho,
+        encoding="utf-8",
+        errors=errors,
+        newline=newline,
+        opener=_sem_bloquear_nem_seguir_link,
     )
     try:
         _conferir(os.fstat(arquivo.fileno()), maximo)
@@ -68,10 +73,6 @@ def abrir_arquivo_comum(
         arquivo.close()
         raise
     return arquivo
-
-
-def _sem_bloquear_nem_seguir_link(caminho: str, flags: int) -> int:
-    return os.open(caminho, flags | os.O_NONBLOCK | os.O_NOFOLLOW)
 
 
 def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> bytes:

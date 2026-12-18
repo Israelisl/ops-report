@@ -195,7 +195,7 @@ class TesteArquivo(ComArquivo):
         os.mkfifo(caminho)
         falso = stat_falso(caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             limite_de_tempo(5),
             self.assertRaisesRegex(ArquivoInvalido, "comum"),
         ):
@@ -205,7 +205,7 @@ class TesteArquivo(ComArquivo):
         caminho = self.gravar("x" * (validation.MAX_BYTES_CSV + 1))
         falso = stat_falso(caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             self.assertRaisesRegex(ArquivoInvalido, "bytes"),
         ):
             validar_csv(caminho, HOJE)
@@ -217,7 +217,7 @@ class TesteArquivo(ComArquivo):
         caminho = self.gravar(CABECALHO + "\n" + uma * quantas)
         falso = stat_falso(caminho, 10)
         with (
-            mock.patch.object(arquivos.os, "stat", return_value=falso),
+            mock.patch.object(arquivos.os, "lstat", return_value=falso),
             mock.patch.object(arquivos.os, "fstat", return_value=falso),
             mock.patch.object(validation, "MAX_LINHAS_CSV", quantas + 10),
             mock.patch.object(validation, "validar_linha") as validar_linha,
