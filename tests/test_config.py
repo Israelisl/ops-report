@@ -340,6 +340,11 @@ class TestCarregarApi(BaseEnv):
         with self.assertRaises(ConfigInvalida):
             ConfigAPI(token=None)
 
+    def test_env_example_versionado_e_recusado(self):
+        """Quem copia o exemplo sem gerar um token não sobe a API."""
+        exemplo = Path(__file__).resolve().parent.parent / ".env.example"
+        self.assertIn("API_TOKEN", self.falha_api(exemplo.read_text("utf-8")))
+
     def test_token_nao_aparece_no_repr(self):
         self.assertNotIn(TOKEN, repr(ConfigAPI(token=TOKEN)))
 
