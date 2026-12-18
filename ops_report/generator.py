@@ -224,7 +224,7 @@ def gerar(
     proporcao_erros: float = PROPORCAO_ERROS,
     maliciosos: bool = False,
 ) -> None:
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # nosec B311
     entregas = inserir_erros(rng, criar_entregas(rng, QTD_ENTREGAS), proporcao_erros)
     log = criar_log(rng, QTD_LINHAS_LOG)
     if maliciosos:
