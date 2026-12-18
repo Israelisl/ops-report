@@ -1449,5 +1449,81 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         self.nao_acusa("import secrets\nsecrets.token_hex(8)")
 
 
+# CSP do painel escrita por extenso: mudar a política exige mudar este teste.
+CSP_PAINEL_FIXA = (
+    "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+    "script-src 'none'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
+HOSTIS = (
+    "<script>alert(1)</script>",
+    '<img src=x style="color:red" onerror="alert(1)">',
+    "javascript:alert(1)",
+)
+TAG_HTML = re.compile(r"<[^>]*>")
+
+
+class TestePainelRenderizado(unittest.TestCase):
+    """As regras de interface valem também para o HTML que sai, com dado hostil.
+
+    Texto escapado não tem "<", então só as tags (onde ficam os atributos)
+    são conferidas: um "style=" escapado dentro do texto é inofensivo.
+    """
+
+    def setUp(self):
+        from tests.test_web_db import relatorio
+        from tests.test_web_painel import BasePainel, CERTA
+
+        self.base = BasePainel()
+        self.base.setUp()
+        self.addCleanup(self.base.doCleanups)
+        self.certa = CERTA
+        self.run = "20261218T100000Z-0123abcd"
+        self.base.gravar(
+            relatorio(
+                self.run,
+                avisos=list(HOSTIS),
+                rejeicoes=[
+                    {"linha": n, "campo": "placa", "valor": h, "motivo": h}
+                    for n, h in enumerate(HOSTIS, 2)
+                ],
+            ),
+            relatorio("20261218T100001Z-0123abcd", status="falha"),
+        )
+
+    def paginas(self):
+        detalhe = f"/painel/execucoes/{self.run}"
+        return (
+            "/painel/",
+            "/painel/?status=falha",
+            "/painel/?status=%3Cscript%3E",
+            detalhe,
+            f"{detalhe}?pagina=1",
+            "/painel/nada",
+        )
+
+    def test_html_renderizado_sem_script_estilo_inline_nem_on(self):
+        for caminho in self.paginas():
+            with self.subTest(caminho=caminho):
+                resposta = self.base.cliente.get(caminho, headers=self.certa)
+                html = resposta.get_data(as_text=True)
+                self.assertNotIn("<script", html.lower())
+                tags = "\n".join(TAG_HTML.findall(html))
+                achados = [
+                    regra
+                    for padrao, regra in REGRAS_DE_INTERFACE
+                    if padrao.search(tags)
+                ]
+                self.assertEqual(achados, [])
+
+    def test_csp_do_painel_identica_em_toda_pagina(self):
+        for caminho in self.paginas():
+            with self.subTest(caminho=caminho):
+                resposta = self.base.cliente.get(caminho, headers=self.certa)
+                self.assertEqual(
+                    resposta.headers["Content-Security-Policy"], CSP_PAINEL_FIXA
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

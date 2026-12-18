@@ -882,6 +882,29 @@ class TestAcessibilidade(BasePainel):
             '<meta name="viewport" content="width=device-width, initial-scale=1">', html
         )
 
+    def test_layout_a_390px_sem_largura_fixa_maior_que_a_tela(self):
+        regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
+        for seletor, corpo in regras:
+            if ".rolagem" in seletor:
+                continue  # a tabela de rejeições rola dentro do próprio bloco
+            for valor, unidade in re.findall(
+                r"(?<![-\w])(?:min-)?width:\s*([\d.]+)(rem|px)", corpo
+            ):
+                px = float(valor) * (16 if unidade == "rem" else 1)
+                with self.subTest(seletor=seletor.strip()[-40:]):
+                    self.assertLessEqual(px, 390)
+        self.assertLessEqual(LARGURA_BARRA, 200)
+
+    def test_no_celular_chips_e_resultado_quebram_linha_e_abrir_fica_visivel(self):
+        celular = self.css.split("@media (max-width: 40rem)", 1)[1]
+        self.assertRegex(celular, r"\.abrir \{[^}]*opacity: 1;")
+        self.assertRegex(
+            celular,
+            r"\.tabela-execucoes tr \{[^}]*box-shadow: inset 4px 0 0 var\(--faixa\);",
+        )
+        self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.resultado-conteudo \{[^}]*flex-wrap: wrap;")
+
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
         self.assertIn("font-size: 100%", self.css)
         self.assertIn("font-size: 1rem", self.css)
