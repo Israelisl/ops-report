@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from ops_report.arquivos import gravacao_atomica
+from ops_report.arquivos import gravacao_atomica, sem_bloquear
 from ops_report.validation import FOTO
 
 logger = logging.getLogger(__name__)
@@ -84,9 +84,10 @@ def abrir_imagem(caminho: Path) -> Image.Image:
     """Abre a foto e devolve a imagem com os pixels já carregados em memória.
 
     Antes de decodificar qualquer pixel confere, nesta ordem: tamanho em bytes,
-    formato real pelo conteúdo, extensão compatível e número de pixels.
+    formato real pelo conteúdo, extensão compatível e número de pixels. Abre
+    sem bloquear: se a foto virou FIFO depois do is_file(), o fstat recusa.
     """
-    with caminho.open("rb") as arquivo:
+    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
         info = os.fstat(arquivo.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ImagemInvalida("não é um arquivo comum")

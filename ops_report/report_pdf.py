@@ -22,7 +22,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ops_report.arquivos import gravacao_atomica
+from ops_report.arquivos import gravacao_atomica, ler_arquivo_comum
 from ops_report.images import ResultadoImagens
 from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
+# A miniatura gravada tem 200 px de lado e poucos KB; o teto é folgado.
+MAX_BYTES_MINIATURA = 1024 * 1024
 # O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
 MAX_TIPOS_PDF = 21
 MARGEM = 2 * cm
@@ -212,7 +214,7 @@ def _secao_log(resumo: dict) -> list:
 
 def _miniatura(nome: str, caminho: Path) -> list | None:
     try:
-        conteudo = caminho.read_bytes()
+        conteudo = ler_arquivo_comum(caminho, MAX_BYTES_MINIATURA)
         largura, altura = ImageReader(io.BytesIO(conteudo)).getSize()
     except Exception as erro:  # noqa: BLE001 - foto ilegível não derruba o PDF
         logger.warning("miniatura %r ignorada: %s", nome, type(erro).__name__)

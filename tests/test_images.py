@@ -8,7 +8,7 @@ from unittest import mock
 from PIL import Image
 
 from ops_report import generator, images
-from tests.apoio import umask
+from tests.apoio import limite_de_tempo, umask
 
 
 class BaseComPastas(unittest.TestCase):
@@ -111,6 +111,16 @@ class TesteAbrirImagem(BaseComPastas):
                 caminho.write_bytes(generator.criar_png_gigante(lado))
                 with self.assertRaisesRegex(images.ImagemInvalida, "limite de pixels"):
                     images.abrir_imagem(caminho)
+
+    def test_fifo_no_lugar_da_foto_e_recusada_sem_bloquear(self):
+        # resolver_caminho confere is_file(), mas a foto pode virar FIFO depois.
+        caminho = self.origem / "a.jpg"
+        os.mkfifo(caminho)
+        with (
+            limite_de_tempo(5),
+            self.assertRaisesRegex(images.ImagemInvalida, "não é um arquivo comum"),
+        ):
+            images.abrir_imagem(caminho)
 
     def test_tamanho_e_conferido_antes_de_carregar_os_pixels(self):
         caminho = salvar(self.origem / "a.png", "PNG")

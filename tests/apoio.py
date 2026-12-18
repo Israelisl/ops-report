@@ -6,8 +6,8 @@ import string
 from pathlib import Path
 
 
-class TempoEsgotado(Exception):
-    pass
+class TempoEsgotado(BaseException):
+    """BaseException para nenhum "except Exception" do código engolir o estouro."""
 
 
 @contextlib.contextmanager

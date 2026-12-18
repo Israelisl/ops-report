@@ -1,5 +1,6 @@
 import base64
 import dataclasses
+import os
 import re
 import stat
 import tempfile
@@ -442,6 +443,40 @@ class TesteTetoDeTiposNoPdf(unittest.TestCase):
         self.assertEqual([t[1] for t in tipos], ["2", "1"])
         textos = [p.text for p in story if isinstance(p, Paragraph)]
         self.assertFalse(any("tipos fora do PDF" in t for t in textos))
+
+
+class TesteLeituraDasMiniaturas(unittest.TestCase):
+    """A miniatura é relida do disco: FIFO ou arquivo enorme não trava o PDF."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def gerar_com_miniatura(self, miniatura: Path) -> tuple[bytes, list[str]]:
+        imagens = ResultadoImagens(processadas=[processada("a.jpg", miniatura)])
+        dados = preparar(imagens=imagens, saida=self.pasta)
+        with (
+            limite_de_tempo(10),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as registro,
+        ):
+            caminho = report_pdf.gerar_pdf(dados, self.pasta)
+        return caminho.read_bytes(), registro.output
+
+    def test_fifo_no_lugar_da_miniatura_vira_aviso_sem_bloquear(self):
+        fifo = self.pasta / "a.jpg"
+        os.mkfifo(fifo)
+        conteudo, avisos = self.gerar_com_miniatura(fifo)
+        self.assertNotIn(b"/Subtype /Image", conteudo)
+        self.assertIn("ArquivoRecusado", avisos[0])
+
+    def test_miniatura_acima_do_teto_vira_aviso(self):
+        grande = self.pasta / "a.jpg"
+        with grande.open("wb") as arquivo:
+            arquivo.truncate(report_pdf.MAX_BYTES_MINIATURA + 1)
+        conteudo, avisos = self.gerar_com_miniatura(grande)
+        self.assertNotIn(b"/Subtype /Image", conteudo)
+        self.assertIn("ArquivoRecusado", avisos[0])
 
 
 class TesteDestinoDoPdf(unittest.TestCase):

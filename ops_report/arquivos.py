@@ -17,7 +17,8 @@ def _conferir(info: os.stat_result, maximo: int) -> None:
         raise ArquivoRecusado(f"com {info.st_size} bytes, acima de {maximo}")
 
 
-def _sem_bloquear(caminho: str, flags: int) -> int:
+def sem_bloquear(caminho: str, flags: int) -> int:
+    """Opener do open(): abrir uma FIFO sem quem escreva volta na hora."""
     return os.open(caminho, flags | os.O_NONBLOCK)
 
 
@@ -34,7 +35,7 @@ def abrir_arquivo_comum(
     """
     _conferir(os.stat(caminho), maximo)
     arquivo = open(
-        caminho, encoding="utf-8", errors=errors, newline=newline, opener=_sem_bloquear
+        caminho, encoding="utf-8", errors=errors, newline=newline, opener=sem_bloquear
     )
     try:
         _conferir(os.fstat(arquivo.fileno()), maximo)
@@ -42,6 +43,16 @@ def abrir_arquivo_comum(
         arquivo.close()
         raise
     return arquivo
+
+
+def ler_arquivo_comum(caminho: Path, maximo: int) -> bytes:
+    """Lê em bytes um arquivo comum de até maximo bytes, sem travar em FIFO."""
+    with open(caminho, "rb", opener=sem_bloquear) as arquivo:
+        _conferir(os.fstat(arquivo.fileno()), maximo)
+        conteudo = arquivo.read(maximo + 1)
+    if len(conteudo) > maximo:
+        raise ArquivoRecusado(f"passou de {maximo} bytes durante a leitura")
+    return conteudo
 
 
 @contextlib.contextmanager
