@@ -479,6 +479,37 @@ class TesteLeituraDasMiniaturas(unittest.TestCase):
         self.assertIn("ArquivoRecusado", avisos[0])
 
 
+class TesteMiniaturaTrocadaDepoisDaConferencia(unittest.TestCase):
+    def test_saida_trocada_por_link_antes_da_leitura_e_ignorada(self):
+        raiz = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saida, fora = raiz / "saida", raiz / "fora"
+        for pasta in (saida, fora):
+            (pasta / "miniaturas").mkdir(parents=True)
+            Image.new("RGB", (20, 10)).save(pasta / "miniaturas" / "a.jpg", "JPEG")
+        ler_real = report_pdf.ler_arquivo_comum
+        lidos = []
+
+        def trocar_e_ler(caminho, maximo):
+            os.rename(saida, raiz / "movida")
+            os.symlink(fora, saida)
+            lidos.append(ler_real(caminho, maximo))
+            return lidos[-1]
+
+        with (
+            mock.patch.object(report_pdf, "ler_arquivo_comum", trocar_e_ler),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as logs,
+        ):
+            [(nome, caminho)] = report_pdf._miniaturas_da_saida(
+                ResultadoImagens(
+                    processadas=[processada("a.jpg", saida / "miniaturas" / "a.jpg")]
+                ),
+                saida,
+            )
+            self.assertIsNone(report_pdf._miniatura(nome, caminho))
+        self.assertEqual(lidos, [])
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+
+
 class TesteDestinoDoPdf(unittest.TestCase):
     """O PDF só é gravado dentro da pasta de relatórios, nunca através de link."""
 

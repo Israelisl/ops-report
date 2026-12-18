@@ -7,7 +7,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import generator, images
+from ops_report import arquivos, generator, images
 from tests.apoio import limite_de_tempo, umask
 
 
@@ -290,6 +290,29 @@ class TesteProcessarImagens(BaseComPastas):
 
     def test_teto_padrao_de_linhas_de_log(self):
         self.assertEqual(images.MAX_LINHAS_LOG, 100)
+
+    def test_origem_trocada_por_link_entre_conferencia_e_leitura_e_recusada(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        salvar(fora / "a.jpg", "JPEG", tamanho=(31, 17))
+        ler_real = images.ler_arquivo_comum
+
+        def trocar_e_ler(caminho, maximo):
+            os.rename(self.origem, self.raiz / "movida")
+            os.symlink(fora, self.origem)
+            return ler_real(caminho, maximo)
+
+        with (
+            mock.patch.object(images, "ler_arquivo_comum", trocar_e_ler),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
+            resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.processadas, [])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [images.RejeicaoImagem("a.jpg", arquivos.CAMINHO_COM_LINK)],
+        )
 
     def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
         nomes = [f"f{i}.jpg" for i in range(6)]
