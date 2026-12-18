@@ -15,12 +15,15 @@ from flask import Blueprint, Response, abort, g, render_template, request
 
 from ops_report.config import ConfigAPI
 from ops_report.models import (
+    RUN_ID,
     STATUS_AVISOS,
     STATUS_CONCLUIDO,
     STATUS_FALHA,
     STATUS_REJEICOES,
+    texto_visivel,
 )
 from ops_report.web import db
+from ops_report.web.relatorio import MAX_REJEICOES
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,9 @@ ROTULOS_STATUS = {
     STATUS_FALHA: "Falha técnica",
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
+REJEICOES_POR_PAGINA = db.MAX_LIMITE
+# Teto por campo exibido, contado depois da troca dos invisíveis por \uXXXX.
+MAX_EXIBIDO = 200
 
 
 def ler_basic(cabecalho: str | None) -> tuple[bytes, bytes] | None:
@@ -103,6 +109,17 @@ def numero_da_pagina() -> int:
     return int(valor)
 
 
+def visivel(texto: object) -> str:
+    """Texto do banco para o HTML: invisíveis neutralizados e teto de caracteres.
+
+    O escape de HTML fica com o autoescape do Jinja, depois deste filtro.
+    """
+    texto = texto_visivel(str(texto))
+    if len(texto) > MAX_EXIBIDO:
+        return texto[: MAX_EXIBIDO - 1] + "\u2026"
+    return texto
+
+
 def criar_painel(config: ConfigAPI) -> Blueprint:
     painel = Blueprint(
         "painel",
@@ -127,6 +144,8 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     def _rotulo_status(status: str) -> str:
         return ROTULOS_STATUS.get(status, "Status desconhecido")
 
+    painel.add_app_template_filter(visivel, "visivel")
+
     @painel.before_request
     def _exigir_senha():
         cabecalho = request.headers.get("Authorization")
@@ -150,6 +169,30 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             pagina=pagina,
             proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
             comando=COMANDO_EXECUTAR,
+        )
+
+    @painel.get("/execucoes/<run_id>")
+    def detalhe(run_id: str):
+        if not RUN_ID.fullmatch(run_id):
+            abort(404)
+        pagina = numero_da_pagina()
+        execucao = db.buscar_execucao(
+            conexao(),
+            run_id,
+            REJEICOES_POR_PAGINA,
+            (pagina - 1) * REJEICOES_POR_PAGINA,
+        )
+        if execucao is None:
+            abort(404)
+        total = execucao["rejeicoes_registradas"]
+        return render_template(
+            "detalhe.html",
+            e=execucao,
+            pagina=pagina,
+            proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
+            # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
+            limitada=total >= MAX_REJEICOES,
+            max_rejeicoes=MAX_REJEICOES,
         )
 
     return painel

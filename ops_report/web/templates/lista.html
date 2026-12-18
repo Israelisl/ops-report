@@ -19,7 +19,7 @@
 <tbody>
 {% for e in execucoes %}
 <tr>
-<th scope="row" class="mono" data-rotulo="Execução">{{ e.run_id }}</th>
+<th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a></th>
 <td data-rotulo="Início (UTC)"><time datetime="{{ e.inicio }}">{{ e.inicio }}</time></td>
 <td data-rotulo="Status">{{ e.status|rotulo_status }}</td>
 <td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>

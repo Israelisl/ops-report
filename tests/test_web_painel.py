@@ -3,11 +3,18 @@ import contextlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ops_report.config import ConfigAPI
 from ops_report.web import db
 from ops_report.web.app import create_app
-from ops_report.web.painel import COMANDO_EXECUTAR, POR_PAGINA, USUARIO
+from ops_report.web.painel import (
+    COMANDO_EXECUTAR,
+    MAX_EXIBIDO,
+    POR_PAGINA,
+    USUARIO,
+)
+from ops_report.web.relatorio import MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
@@ -163,6 +170,124 @@ class TestLista(BasePainel):
             with self.subTest(pagina=pagina):
                 resposta = self.get(f"/painel/?pagina={pagina}")
                 self.assertEqual(resposta.status_code, 404)
+
+
+RUN = "20261218T100000Z-0123abcd"
+DETALHE = f"/painel/execucoes/{RUN}"
+XSS = "<script>alert(1)</script>"
+
+
+def rejeicao(linha: int, valor: str = "ZZZ") -> dict:
+    return {
+        "linha": linha,
+        "campo": "placa",
+        "valor": valor,
+        "motivo": "placa inválida",
+    }
+
+
+class TestDetalhe(BasePainel):
+    def inserir_direto(self, valor: str, motivo: str = "motivo") -> None:
+        """Grava sem passar pela validação da API nem da S02."""
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            with conexao:
+                conexao.execute(
+                    "INSERT INTO rejections (run_id, linha, campo, valor, motivo)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (RUN, 99, valor, valor, motivo),
+                )
+
+    def html(self, caminho: str = DETALHE) -> str:
+        resposta = self.get(caminho)
+        self.assertEqual(resposta.status_code, 200)
+        return resposta.get_data(as_text=True)
+
+    def test_detalhe_mostra_totais_avisos_e_rejeicoes(self):
+        self.gravar(relatorio())
+        html = self.html()
+        self.assertIn(RUN, html)
+        self.assertIn("Com rejeições", html)
+        self.assertIn("e-mail não enviado", html)
+        self.assertIn("placa inválida", html)
+        self.assertIn('<th scope="col">Motivo</th>', html)
+        self.assertNotIn("Lista limitada", html)
+
+    def test_lista_aponta_para_o_detalhe(self):
+        self.gravar(relatorio())
+        self.assertIn(f'href="{DETALHE}"', self.get().get_data(as_text=True))
+
+    def test_detalhe_sem_rejeicoes_nao_tem_tabela(self):
+        self.gravar(relatorio(rejeicoes=[], status="concluido"))
+        html = self.html()
+        self.assertIn("Nenhuma rejeição registrada", html)
+        self.assertNotIn("<table", html)
+
+    def test_1000_rejeicoes_mostram_lista_limitada(self):
+        rejeicoes = [rejeicao(n) for n in range(MAX_REJEICOES)]
+        self.gravar(relatorio(rejeicoes=rejeicoes))
+        self.assertIn("Lista limitada a 1000 rejeições", self.html())
+        ultima = self.html(f"{DETALHE}?pagina={MAX_REJEICOES // 100}")
+        self.assertIn("Lista limitada a 1000 rejeições", ultima)
+        self.assertNotIn("Próxima página", ultima)
+
+    def test_rejeicoes_paginadas(self):
+        self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(150)]))
+        primeira = self.html()
+        self.assertEqual(primeira.count("placa inválida"), 100)
+        self.assertIn(f"{DETALHE}?pagina=2", primeira)
+        self.assertEqual(self.html(f"{DETALHE}?pagina=2").count("placa inválida"), 50)
+        self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
+
+    def test_xss_gravado_direto_sai_escapado(self):
+        self.gravar(relatorio(rejeicoes=[], avisos=[XSS]))
+        self.inserir_direto(XSS, motivo='"><img src=x onerror=alert(1)>')
+        html = self.html()
+        self.assertNotIn("<script>alert", html)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+        self.assertIn("&#34;&gt;&lt;img src=x onerror=alert(1)&gt;", html)
+
+    def test_unicode_invisivel_gravado_direto_e_neutralizado(self):
+        self.gravar(relatorio(rejeicoes=[], avisos=["aviso\u202eoculto"]))
+        self.inserir_direto("ABC\u202e1234\u200b", motivo="m\u2028n")
+        html = self.html()
+        for invisivel in ("\u202e", "\u200b", "\u2028"):
+            self.assertNotIn(invisivel, html)
+        self.assertIn("ABC\\u202e1234\\u200b", html)
+        self.assertIn("aviso\\u202eoculto", html)
+
+    def test_campo_longo_e_cortado_no_teto(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        self.inserir_direto("A" * 5000)
+        html = self.html()
+        self.assertNotIn("A" * MAX_EXIBIDO, html)
+        self.assertIn("A" * (MAX_EXIBIDO - 1) + "\u2026", html)
+
+    def test_run_id_invalido_ou_inexistente_da_404(self):
+        self.gravar(relatorio())
+        for caminho in (
+            "/painel/execucoes/20261218T100000Z-ffffffff",
+            "/painel/execucoes/x'%20OR%201=1--",
+            "/painel/execucoes/" + "1" * 300,
+            f"{DETALHE}?pagina=0",
+        ):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(self.get(caminho).status_code, 404)
+
+    def test_detalhe_faz_no_maximo_2_consultas(self):
+        self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(50)]))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.html()
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 2, selects)
 
 
 class TestPainelDesligado(unittest.TestCase):
