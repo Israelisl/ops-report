@@ -29,6 +29,8 @@ from ops_report.web.painel import (
     USUARIO,
     data_por_extenso,
     larguras_barra,
+    milhar,
+    percentual,
 )
 from ops_report.web.relatorio import MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
@@ -507,6 +509,156 @@ class TestEstatico(BasePainel):
                     self.assertTrue(destino.path.startswith("/painel/static/"))
                 self.assertNotIn(b"import", resposta.data)
                 self.assertNotIn(b"root:", resposta.data)
+
+
+class TestResumoEFiltro(BasePainel):
+    def gravar_status(self, *status: str) -> None:
+        self.gravar(*(relatorio(run_id(n), status=s) for n, s in enumerate(status)))
+
+    def test_resumo_no_topo_com_os_quatro_numeros(self):
+        self.gravar(
+            relatorio(run_id(0), status="falha", inicio="2026-12-17T08:00:00Z"),
+            relatorio(run_id(1)),
+            relatorio(run_id(2), inicio="2026-12-18T09:30:00Z"),
+        )
+        html = self.get().get_data(as_text=True)
+        resumo = html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+        self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
+        self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
+        self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
+        self.assertIn("18 de dezembro de 2026, 09:30 UTC", resumo)
+        self.assertLess(html.index("resumo-geral"), html.index("<table"))
+
+    def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA + 5)))
+        html = self.get().get_data(as_text=True)
+        self.assertIn(
+            f'<dt>Execuções</dt><dd class="numero">{POR_PAGINA + 5}</dd>', html
+        )
+
+    def test_resumo_ignora_o_filtro(self):
+        self.gravar_status("falha", "concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn('<dt>Execuções</dt><dd class="numero">2</dd>', html)
+
+    def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
+        self.gravar_status("falha", "falha", "concluido")
+        html = self.get().get_data(as_text=True)
+        filtros = html.split('<nav class="filtros"', 1)[1].split("</nav>")[0]
+        self.assertIn('aria-label="Filtrar por status"', filtros)
+        self.assertIn(
+            '<a class="chip" href="/painel/" aria-current="page">Todas'
+            ' <span class="chip-contagem">3</span></a>',
+            filtros,
+        )
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=falha">Falha técnica'
+            ' <span class="chip-contagem">2</span></a>',
+            filtros,
+        )
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=concluido_com_avisos">'
+            'Concluído com avisos <span class="chip-contagem">0</span></a>',
+            filtros,
+        )
+        self.assertEqual(filtros.count('class="chip"'), 5)
+
+    def test_filtro_mostra_so_o_status_e_marca_o_chip(self):
+        self.gravar_status("falha", "concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn(run_id(0), html)
+        self.assertNotIn(run_id(1), html.split("<table", 1)[1])
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=falha" aria-current="page">', html
+        )
+        self.assertIn("com status Falha técnica", html)
+
+    def test_status_fora_da_lista_e_ignorado_e_nao_volta_no_html(self):
+        self.gravar_status("falha", "concluido")
+        for valor in (
+            "xyz",
+            "<script>alert(1)</script>",
+            "FALHA",
+            "falha ",
+            "x" * 5000,
+        ):
+            with self.subTest(valor=valor[:20]):
+                resposta = self.cliente.get(
+                    "/painel/", query_string={"status": valor}, headers=CERTA
+                )
+                self.assertEqual(resposta.status_code, 200)
+                html = resposta.get_data(as_text=True)
+                self.assertIn(run_id(0), html)
+                self.assertIn(run_id(1), html)
+                self.assertIn('href="/painel/" aria-current="page"', html)
+                self.assertNotIn(valor, html.replace("falha", ""))
+                self.assertNotIn("<script>alert", html)
+
+    def test_status_gravado_fora_da_lista_nao_vira_chip(self):
+        self.gravar_status("concluido")
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            with conexao:
+                conexao.execute(
+                    "UPDATE runs SET status = ?", ("<script>alert(1)</script>",)
+                )
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="chip"'), 5)
+        self.assertNotIn("<script>alert", html)
+
+    def test_paginacao_mantem_o_filtro(self):
+        self.gravar_status(*["falha"] * (POR_PAGINA + 2), "concluido")
+        primeira = self.get("/painel/?status=falha").get_data(as_text=True)
+        proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
+        self.assertEqual(
+            sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
+            ["pagina=2", "status=falha"],
+        )
+        segunda = self.get("/painel/?status=falha&pagina=2").get_data(as_text=True)
+        self.assertEqual(segunda.count('<th scope="row"'), 2)
+        anterior = re.search(r'<a href="([^"]+)" rel="prev">', segunda).group(1)
+        self.assertIn("status=falha", anterior)
+        self.assertEqual(self.get("/painel/?status=falha&pagina=3").status_code, 404)
+
+    def test_filtro_sem_execucoes_mostra_aviso_e_nao_o_comando(self):
+        self.gravar_status("concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn("Nenhuma execução com o status Falha técnica.", html)
+        self.assertNotIn(COMANDO_EXECUTAR, html)
+        self.assertIn('class="chip"', html)
+
+    def test_lista_vazia_nao_mostra_resumo_nem_chips(self):
+        html = self.get().get_data(as_text=True)
+        self.assertNotIn("resumo-geral", html)
+        self.assertNotIn('class="chip"', html)
+
+    def test_lista_faz_no_maximo_3_consultas(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(30)))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.assertEqual(
+                self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
+            )
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 3, selects)
+
+
+class TestFormatos(unittest.TestCase):
+    def test_percentual_com_uma_casa_e_virgula(self):
+        self.assertEqual(percentual(1, 3), "33,3%")
+        self.assertEqual(percentual(0, 7), "0,0%")
+        self.assertEqual(percentual(5, 5), "100,0%")
+        self.assertEqual(percentual(0, 0), "0,0%")
+
+    def test_milhar_com_ponto(self):
+        self.assertEqual(milhar(0), "0")
+        self.assertEqual(milhar(1234567), "1.234.567")
 
 
 class TestLargurasDaBarra(unittest.TestCase):

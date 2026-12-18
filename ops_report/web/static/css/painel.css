@@ -57,6 +57,7 @@
   /* Componente */
   --tabela-borda: var(--cor-borda);
   --tabela-cabecalho: var(--cor-texto-secundario);
+  --chip-borda: var(--cor-texto-secundario);
   --selo-sucesso-texto: var(--cor-sucesso-texto);
   --selo-sucesso-fundo: var(--cor-sucesso-fundo);
   --selo-neutro-texto: var(--cor-neutro-texto);
@@ -273,6 +274,54 @@ h2 {
   flex-wrap: wrap;
   gap: 1rem 2rem;
   margin-top: 1.5rem;
+}
+
+/* Filtro por status: chips são links comuns; o atual tem aria-current e
+   inverte texto e fundo, então não depende só de matiz. */
+.filtros ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border: 1px solid var(--chip-borda);
+  background: var(--cor-superficie);
+  color: var(--cor-texto);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.chip-contagem {
+  color: var(--cor-texto-secundario);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip:hover {
+  border-color: var(--cor-acento);
+  color: var(--cor-acento);
+}
+
+.chip[aria-current="page"] {
+  border-color: var(--cor-texto);
+  background: var(--cor-texto);
+  color: var(--cor-superficie);
+}
+
+.chip[aria-current="page"] .chip-contagem {
+  color: inherit;
+}
+
+.resumo-geral {
+  margin-bottom: 0.5rem;
 }
 
 .vazio pre {

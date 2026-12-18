@@ -1,10 +1,28 @@
 {% extends "base.html" %}
-{% block titulo %}Execuções{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
+{% block titulo %}Execuções{% if status %}, {{ status|rotulo_status }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
 {% block conteudo %}
 <h1>Execuções</h1>
+{% if resumo.total %}
+<section aria-labelledby="titulo-resumo">
+<h2 id="titulo-resumo">Resumo de todas as execuções</h2>
+<dl class="resumo resumo-geral">
+<div><dt>Execuções</dt><dd class="numero">{{ resumo.total|milhar }}</dd></div>
+<div><dt>Com falha técnica</dt><dd class="numero">{{ falhas }}</dd></div>
+<div><dt>Linhas rejeitadas</dt><dd class="numero">{{ resumo.rejeicoes|milhar }}</dd></div>
+<div><dt>Última execução</dt><dd class="data"><time datetime="{{ resumo.ultima }}">{{ resumo.ultima|extenso }}</time></dd></div>
+</dl>
+</section>
+<nav class="filtros" aria-label="Filtrar por status">
+<ul>
+{% for chave, rotulo, quantidade in chips %}
+<li><a class="chip" href="{{ url_for('painel.lista', status=chave) }}"{% if chave == status %} aria-current="page"{% endif %}>{{ rotulo }} <span class="chip-contagem">{{ quantidade|milhar }}</span></a></li>
+{% endfor %}
+</ul>
+</nav>
+{% endif %}
 {% if execucoes %}
 <table class="tabela tabela-execucoes">
-<caption>Execuções registradas, da mais recente para a mais antiga. Página {{ pagina }}.</caption>
+<caption>Execuções{% if status %} com status {{ status|rotulo_status }}{% endif %}, da mais recente para a mais antiga. Página {{ pagina }}.</caption>
 <thead>
 <tr>
 <th scope="col">Execução</th>
@@ -31,9 +49,11 @@
 </tbody>
 </table>
 <nav class="paginacao" aria-label="Páginas">
-{% if pagina > 1 %}<a href="{{ url_for('painel.lista', pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ url_for('painel.lista', pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ url_for('painel.lista', status=status, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ url_for('painel.lista', status=status, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
+{% elif status %}
+<p class="vazio-filtro">Nenhuma execução com o status {{ status|rotulo_status }}.</p>
 {% else %}
 <section class="vazio">
 <h2>Nenhuma execução registrada</h2>

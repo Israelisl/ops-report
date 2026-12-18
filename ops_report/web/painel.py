@@ -160,6 +160,23 @@ def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
     return dict(zip(PARTES_BARRA, larguras))
 
 
+def percentual(parte: int, total: int) -> str:
+    """Uma casa decimal com vírgula: 1 de 3 vira 33,3%; total zero vira 0,0%."""
+    valor = parte * 100 / total if total else 0.0
+    return f"{valor:.1f}%".replace(".", ",")
+
+
+def milhar(numero: int) -> str:
+    """Separador de milhar em português: 1234567 vira 1.234.567."""
+    return f"{numero:,}".replace(",", ".")
+
+
+def status_do_filtro() -> str | None:
+    """?status= só vale se for um dos status conhecidos; o resto mostra todas."""
+    valor = request.args.get("status")
+    return valor if valor in ROTULOS_STATUS else None
+
+
 def visivel(texto: object) -> str:
     """Texto do banco para o HTML: invisíveis neutralizados e teto de caracteres.
 
@@ -232,6 +249,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     painel.add_app_template_filter(visivel, "visivel")
     painel.add_app_template_filter(data_por_extenso, "extenso")
+    painel.add_app_template_filter(milhar, "milhar")
 
     @painel.before_request
     def _exigir_senha():
@@ -244,18 +262,30 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     @painel.get("/")
     def lista():
         pagina = numero_da_pagina()
+        status = status_do_filtro()
         # Um a mais que a página: se vier, existe a seguinte.
         execucoes = db.listar_execucoes(
-            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA
+            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA, status
         )
         if pagina > 1 and not execucoes:
             abort(404)
+        resumo = db.resumir_execucoes(conexao())
+        por_status = db.contar_por_status(conexao())
+        # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
+        chips = [(None, "Todas", resumo["total"])] + [
+            (chave, rotulo, por_status.get(chave, 0))
+            for chave, rotulo in ROTULOS_STATUS.items()
+        ]
         return render_template(
             "lista.html",
             execucoes=execucoes[:POR_PAGINA],
             pagina=pagina,
             proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
             comando=COMANDO_EXECUTAR,
+            status=status,
+            resumo=resumo,
+            falhas=percentual(resumo["falhas"], resumo["total"]),
+            chips=chips,
         )
 
     @painel.get("/sair")
