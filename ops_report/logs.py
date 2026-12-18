@@ -1,8 +1,10 @@
 import logging
 import re
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,20 @@ def _falha(motivo: str) -> dict:
     return _resumo_vazio(motivo)
 
 
+def _linhas_limitadas(arquivo: TextIO) -> Iterator[str]:
+    """Lê cada linha com teto de caracteres, sem nunca carregá-la inteira.
+
+    Uma linha maior que o teto sai cortada (e por isso fica fora do padrão), e o
+    resto dela é lido em pedaços e descartado, sem virar linhas novas.
+    """
+    limite = TAMANHO_MAXIMO_LINHA + 1
+    while linha := arquivo.readline(limite):
+        yield linha
+        resto = linha
+        while not resto.endswith("\n") and len(resto) == limite:
+            resto = arquivo.readline(limite)
+
+
 def analisar_log(caminho: Path) -> dict:
     """Lê o log linha a linha e devolve o resumo para o relatório.
 
@@ -81,7 +97,7 @@ def analisar_log(caminho: Path) -> dict:
         por_hora: Counter[str] = Counter()
         # errors="replace": um byte inválido vira U+FFFD só naquela linha.
         with caminho.open(encoding="utf-8", errors="replace") as arquivo:
-            for numero, linha in enumerate(arquivo, start=1):
+            for numero, linha in enumerate(_linhas_limitadas(arquivo), start=1):
                 linha = linha.rstrip("\r\n")
                 if not linha:
                     continue

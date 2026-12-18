@@ -1,5 +1,6 @@
 import random
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -151,6 +152,34 @@ class TesteAnalisarLog(unittest.TestCase):
         amostras = resumo["amostras_fora_do_padrao"]
         self.assertEqual(len(amostras), logs.MAX_AMOSTRAS)
         self.assertEqual(amostras[0]["texto"], "y" * logs.TAMANHO_AMOSTRA)
+
+    def test_linha_de_um_milhao_de_caracteres_nao_e_carregada_inteira(self):
+        conteudo = "x" * 1_000_000 + "\n" + LINHAS_VALIDAS[0] + "\n"
+        self.caminho.write_text(conteudo, encoding="utf-8")
+        tracemalloc.start()
+        try:
+            with self.assertLogs("ops_report.logs", "WARNING"):
+                resumo = logs.analisar_log(self.caminho)
+            _, pico = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(pico, 200_000)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 1))
+        self.assertEqual(resumo["por_nivel"]["INFO"], 1)
+        amostra = resumo["amostras_fora_do_padrao"][0]
+        self.assertEqual(amostra["linha"], 1)
+        self.assertLessEqual(len(amostra["texto"]), logs.TAMANHO_AMOSTRA + 2)
+
+    def test_linha_longa_sem_quebra_no_fim_do_arquivo_conta_uma_vez(self):
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar(LINHAS_VALIDAS[0] + "\n" + "y" * 5000)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 1))
+
+    def test_linha_no_limite_exato_ainda_e_interpretada(self):
+        prefixo = "2026-12-01 06:00:00 INFO "
+        linha = prefixo + "m" * (logs.TAMANHO_MAXIMO_LINHA - len(prefixo))
+        resumo = self.analisar(linha + "\n" + linha)
+        self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 0))
 
     def test_linhas_em_branco_nao_contam(self):
         resumo = self.analisar("\n" + LINHAS_VALIDAS[0] + "\n\n")
