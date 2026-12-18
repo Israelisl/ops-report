@@ -39,6 +39,16 @@ METODOS_DE_ARQUIVO = {
 }
 MODULOS_DE_ARQUIVO = {"tempfile", "shutil"}
 PROIBIDAS = {"os.system", "eval", "exec", "yaml.load"}
+IDENTIDADE_DA_MAQUINA = {
+    "gethostname",
+    "getfqdn",
+    "gethostbyaddr",
+    "platform.node",
+    "platform.uname",
+    "os.uname",
+    "uname",
+}
+SMTP = {"SMTP", "SMTP_SSL", "LMTP"}
 CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
 CONTROLES_PERMITIDOS = {"\n", "\r", "\t"}
 NIVEIS_DE_LOG = {"debug", "info", "warning", "error", "critical", "exception", "log"}
@@ -410,9 +420,16 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
             acusar(no, "shell=True", nome)
         if nome in PROIBIDAS or nome.split(".")[0] == "pickle":
             acusar(no, "chamada proibida", nome)
-        if nome.endswith("smtplib.SMTP") or nome in ("SMTP", "SMTP_SSL"):
+        ultimo = nome.rpartition(".")[2]
+        if ultimo in SMTP:
             if _palavra_chave(no, "local_hostname") is None:
                 acusar(no, "SMTP sem local_hostname", nome)
+        if nome in IDENTIDADE_DA_MAQUINA or nome.endswith(
+            (".gethostname", ".getfqdn", ".gethostbyaddr")
+        ):
+            acusar(no, "identidade da máquina", nome)
+        if ultimo == "make_msgid" and _palavra_chave(no, "domain") is None:
+            acusar(no, "identidade da máquina", nome)
     return achados
 
 
@@ -544,11 +561,29 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "")
-        self.nao_acusa("subprocess.run(['ls'], shell=False)")
+        self.nao_acusa("subprocess.run(['ls'], shell=False, timeout=5)")
 
     def test_d_smtp_sem_local_hostname(self):
-        self.acusa("smtplib.SMTP('h', 25)", "SMTP sem local_hostname")
-        self.nao_acusa("smtplib.SMTP('h', 25, local_hostname='exemplo.com')")
+        self.acusa("smtplib.SMTP('h', 25, timeout=5)", "SMTP sem local_hostname")
+        self.acusa("SMTP_SSL('h', timeout=5)", "SMTP sem local_hostname")
+        self.nao_acusa("smtplib.SMTP('h', 25, local_hostname='exemplo.com', timeout=5)")
+
+    def test_d2_identidade_da_maquina(self):
+        regra = "identidade da máquina"
+        for fonte in (
+            "socket.gethostname()",
+            "socket.getfqdn()",
+            "gethostname()",
+            "socket.gethostbyaddr('127.0.0.1')",
+            "platform.node()",
+            "platform.uname()",
+            "os.uname()",
+            "make_msgid()",
+            "email.utils.make_msgid(idstring='x')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        self.nao_acusa("make_msgid(domain='exemplo.com')")
 
     def test_e_caractere_invisivel_em_texto(self):
         exemplos = [
