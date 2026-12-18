@@ -289,6 +289,38 @@ def violacoes_motivo(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def _eh_dois(no: ast.AST | None) -> bool:
+    return isinstance(no, ast.Constant) and no.value == 2 and type(no.value) is int
+
+
+def violacoes_codigo_dois(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """O código 2 ("concluído com rejeições") só sai da função executar."""
+    pais = {
+        filho: pai for pai in ast.walk(arvore) for filho in ast.iter_child_nodes(pai)
+    }
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Return) and _eh_dois(no.value):
+            forma = "return 2"
+        elif isinstance(no, ast.Call) and _nome(no.func) in (
+            "sys.exit",
+            "exit",
+            "SystemExit",
+            "os._exit",
+        ):
+            if not (no.args and _eh_dois(no.args[0])):
+                continue
+            forma = f"{_nome(no.func)}(2)"
+        else:
+            continue
+        funcao = pais.get(no)
+        while funcao is not None and not isinstance(funcao, DEFINICOES):
+            funcao = pais.get(funcao)
+        if getattr(funcao, "name", None) != "executar":
+            achados.append((no, "código 2 fora do executar", forma))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -301,6 +333,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         violacoes_log_em_laco(arvore)
         + violacoes_erro_no_log(arvore)
         + violacoes_motivo(arvore)
+        + violacoes_codigo_dois(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -533,6 +566,26 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "raise ImagemInvalida(erro.motivo)",
             "def rejeitar(r, nome, motivo):\n    r.append(RejeicaoImagem(nome, motivo))\n"
             "rejeitar(r, f'{nome}', MOTIVO_INESPERADO)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_i_codigo_dois_fora_do_executar(self):
+        regra = "código 2 fora do executar"
+        for fonte in (
+            "def main():\n    return 2",
+            "def main():\n    sys.exit(2)",
+            "raise SystemExit(2)",
+            "def executar():\n    def interna():\n        return 2",
+            "def main():\n    os._exit(2)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "def executar():\n    return 2",
+            "def executar():\n    sys.exit(2)",
+            "def main():\n    return 1",
+            "def main():\n    sys.exit(main())",
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
