@@ -326,6 +326,9 @@ class TestEstadoHostil(BaseVerificar):
             ).encode(),
             "horario_booleano": b'{"alertas": ["cpu"], "enviado_em": true}',
             "horario_nan": b'{"alertas": ["cpu"], "enviado_em": NaN}',
+            "horario_inteiro_enorme": b'{"alertas": ["cpu"], "enviado_em": -'
+            + b"9" * 400
+            + b"}",
             "horario_futuro": json.dumps(
                 {"alertas": ["cpu"], "enviado_em": AGORA + 10}
             ).encode(),
