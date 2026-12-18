@@ -144,13 +144,6 @@ def abrir_pasta(
         os.close(atual)
 
 
-def criar_pastas(pasta: Path) -> None:
-    """Cria em 0750 a pasta e as ancestrais que faltam; as que existem não mudam."""
-    for parte in reversed([pasta, *pasta.parents]):
-        if not parte.exists():
-            parte.mkdir(mode=MODO_PASTA, exist_ok=True)
-
-
 def _conferir_nome(nome: str) -> None:
     if nome in ("", ".", "..") or "/" in nome or "\0" in nome:
         raise ValueError("nome de arquivo inválido para gravação")

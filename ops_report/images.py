@@ -1,5 +1,7 @@
+import contextlib
 import io
 import logging
+import os
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -7,10 +9,8 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from ops_report.arquivos import (
-    MODO_PASTA,
     ArquivoRecusado,
     abrir_pasta,
-    criar_pastas,
     gravacao_atomica,
     ler_arquivo_comum,
 )
@@ -129,22 +129,24 @@ def para_rgb(imagem: Image.Image) -> Image.Image:
     return fundo
 
 
-def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
+def _gravar(imagem: Image.Image, lado: int, pasta: int, nome: str) -> None:
     copia = imagem.copy()
     copia.thumbnail((lado, lado))
     try:
-        with (
-            abrir_pasta(destino.parent) as pasta,
-            gravacao_atomica(pasta, destino.name) as arquivo,
-        ):
+        with gravacao_atomica(pasta, nome) as arquivo:
             copia.save(arquivo, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
     except FileExistsError:
         raise ImagemInvalida("temporário da saída já existe") from None
 
 
 def _processar(
-    origem: Path, nome: str, saida: Path, saidas_usadas: set[str]
+    origem: Path,
+    nome: str,
+    saida: Path,
+    pastas: tuple[int, int],
+    saidas_usadas: set[str],
 ) -> ImagemProcessada:
+    pasta_saida, pasta_miniaturas = pastas
     caminho = resolver_caminho(origem, nome)
     destino = saida / Path(nome).with_suffix(".jpg").name
     if destino.name in saidas_usadas:
@@ -152,12 +154,13 @@ def _processar(
     miniatura = saida / "miniaturas" / destino.name
     with abrir_imagem(caminho) as imagem:
         rgb = para_rgb(imagem)
-    _gravar(rgb, LADO_MAXIMO, destino)
+    _gravar(rgb, LADO_MAXIMO, pasta_saida, destino.name)
     try:
-        _gravar(rgb, LADO_MINIATURA, miniatura)
+        _gravar(rgb, LADO_MINIATURA, pasta_miniaturas, miniatura.name)
     except BaseException:
         # Tudo ou nada: sem a miniatura, o JPEG já gravado também sai.
-        destino.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(destino.name, dir_fd=pasta_saida)
         raise
     saidas_usadas.add(destino.name)
     return ImagemProcessada(nome, destino, miniatura)
@@ -174,23 +177,35 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
 
     Os originais só são lidos. Cada foto recusada vira uma rejeição registrada
     e o lote segue até o fim. Acima de MAX_FOTOS, as demais são rejeitadas sem
-    tocar no disco, com um único aviso no log. Levanta ValueError se as pastas se misturarem.
+    tocar no disco, com um único aviso no log. A saída e as miniaturas são
+    abertas uma vez, e toda gravação e remoção usa esses descritores. Levanta
+    ValueError se as pastas se misturarem ou se houver link no caminho delas.
     """
     base, saida = origem.resolve(), saida.resolve()
     if base.is_relative_to(saida) or saida.is_relative_to(base):
         raise ValueError("a pasta de saída não pode conter nem estar na de origem")
-    miniaturas = saida / "miniaturas"
-    criar_pastas(saida)
-    miniaturas.mkdir(mode=MODO_PASTA, exist_ok=True)
-    if miniaturas.is_symlink() or not miniaturas.is_dir():
-        raise ValueError("a pasta de miniaturas não pode ser link nem arquivo")
+    with contextlib.ExitStack() as pilha:
+        try:
+            pasta_saida = pilha.enter_context(abrir_pasta(saida, criar=True))
+            pasta_miniaturas = pilha.enter_context(
+                abrir_pasta(Path("miniaturas"), criar=True, dentro=pasta_saida)
+            )
+        except ArquivoRecusado:
+            raise ValueError(
+                "a pasta de saída e a de miniaturas não podem ser link nem arquivo"
+            ) from None
+        return _processar_todas(base, nomes, saida, (pasta_saida, pasta_miniaturas))
 
+
+def _processar_todas(
+    base: Path, nomes: list[str], saida: Path, pastas: tuple[int, int]
+) -> ResultadoImagens:
     resultado = ResultadoImagens()
     saidas_usadas: set[str] = set()
     unicos = list(dict.fromkeys(nomes))
     for nome in unicos[:MAX_FOTOS]:
         try:
-            processada = _processar(base, nome, saida, saidas_usadas)
+            processada = _processar(base, nome, saida, pastas, saidas_usadas)
         except ImagemInvalida as erro:
             _rejeitar(resultado, nome, str(erro))
             continue
