@@ -211,10 +211,15 @@ class TesteArquivo(ComArquivo):
         caminho = self.pasta / "grande.csv"
         with caminho.open("wb") as arquivo:
             arquivo.truncate(validation.MAX_BYTES_CSV + 1)
+        abrir_real = os.open
+
+        def so_pastas(nome, flags, *args, **kwargs):
+            if not flags & os.O_DIRECTORY:
+                raise AssertionError("aberto")
+            return abrir_real(nome, flags, *args, **kwargs)
+
         with (
-            mock.patch.object(
-                arquivos.os, "open", side_effect=AssertionError("aberto")
-            ),
+            mock.patch.object(arquivos.os, "open", so_pastas),
             self.assertRaisesRegex(ArquivoInvalido, "bytes"),
         ):
             validar_csv(caminho, HOJE)

@@ -309,6 +309,56 @@ class TesteLerArquivoComum(unittest.TestCase):
             self.recusa("durante a leitura", maximo=20)
 
 
+class TesteLeituraRelativaAPasta(unittest.TestCase):
+    """Os dois leitores abrem a pasta sem seguir link e leem pelo descritor."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.pasta = self.raiz / "dados"
+        self.pasta.mkdir()
+        (self.pasta / "a.txt").write_text("original\n", encoding="utf-8")
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+        (self.fora / "a.txt").write_text("de fora\n", encoding="utf-8")
+
+    def ler(self, leitor: str, caminho: Path) -> str:
+        if leitor == "binario":
+            return arquivos.ler_arquivo_comum(caminho, 100).decode()
+        with arquivos.abrir_arquivo_comum(caminho, 100, errors="strict") as arquivo:
+            return arquivo.read()
+
+    def test_link_numa_pasta_ancestral_e_recusado_sem_ler_o_alvo(self):
+        (self.raiz / "link").symlink_to(self.fora)
+        for leitor in ("binario", "texto"):
+            with self.subTest(leitor=leitor):
+                with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+                    self.ler(leitor, self.raiz / "link" / "a.txt")
+                self.assertEqual(erro.exception.motivo, arquivos.CAMINHO_COM_LINK)
+
+    def test_pasta_trocada_por_link_depois_de_aberta_nao_desvia_a_leitura(self):
+        lstat_real = os.lstat
+        for leitor in ("binario", "texto"):
+            with self.subTest(leitor=leitor):
+                movida = self.raiz / f"movida-{leitor}"
+                trocada = []
+
+                def trocar_e_conferir(*args, **kwargs):
+                    if not trocada:
+                        trocada.append(True)
+                        os.rename(self.pasta, movida)
+                        os.symlink(self.fora, self.pasta)
+                    return lstat_real(*args, **kwargs)
+
+                with mock.patch.object(arquivos.os, "lstat", trocar_e_conferir):
+                    self.assertEqual(
+                        self.ler(leitor, self.pasta / "a.txt"), "original\n"
+                    )
+                self.pasta.unlink()
+                movida.rename(self.pasta)
+
+
 class TesteAbrirArquivoComum(unittest.TestCase):
     """O leitor de texto (CSV e log) também não segue link simbólico."""
 

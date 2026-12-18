@@ -46,9 +46,27 @@ def _conferir(info: os.stat_result, maximo: int, privado: bool = False) -> None:
             raise ArquivoRecusado(OUTRO_DONO)
 
 
-def _sem_bloquear_nem_seguir_link(caminho: str, flags: int) -> int:
-    """Opener do open(): FIFO sem quem escreva volta na hora; link dá ELOOP."""
-    return os.open(caminho, flags | os.O_NONBLOCK | os.O_NOFOLLOW)
+FLAGS_LEITURA = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _abrir_para_ler(caminho: Path, maximo: int, privado: bool = False) -> int:
+    """Abre o arquivo pelo descritor da pasta e devolve o descritor conferido.
+
+    A pasta é aberta parte a parte sem seguir link. O lstat vem antes de abrir
+    porque abrir uma FIFO bloqueia, um dispositivo como /dev/zero informa
+    tamanho 0 e um link levaria a outro arquivo. O O_NONBLOCK e o O_NOFOLLOW
+    cobrem a troca por FIFO ou link entre o lstat e a abertura, e o fstat
+    confere de novo o que foi de fato aberto.
+    """
+    with abrir_pasta(caminho.parent) as pasta:
+        _conferir(os.lstat(caminho.name, dir_fd=pasta), maximo, privado)
+        descritor = os.open(caminho.name, FLAGS_LEITURA, dir_fd=pasta)
+    try:
+        _conferir(os.fstat(descritor), maximo, privado)
+    except BaseException:
+        os.close(descritor)
+        raise
+    return descritor
 
 
 def abrir_arquivo_comum(
@@ -56,41 +74,21 @@ def abrir_arquivo_comum(
 ) -> TextIO:
     """Abre para leitura em UTF-8 só se for arquivo comum de até maximo bytes.
 
-    O lstat vem antes de abrir porque abrir uma FIFO bloqueia, um dispositivo
-    como /dev/zero informa tamanho 0 e um link levaria a outro arquivo. O
-    O_NONBLOCK e o O_NOFOLLOW cobrem a troca por FIFO ou link entre o lstat e
-    a abertura, e o fstat no descritor confere de novo o que foi de fato
-    aberto. O arquivo ainda pode crescer depois: quem lê mantém um teto
+    O arquivo ainda pode crescer depois de aberto: quem lê mantém um teto
     cumulativo.
     """
-    _conferir(os.lstat(caminho), maximo)
-    arquivo = open(
-        caminho,
-        encoding="utf-8",
-        errors=errors,
-        newline=newline,
-        opener=_sem_bloquear_nem_seguir_link,
-    )
-    try:
-        _conferir(os.fstat(arquivo.fileno()), maximo)
-    except BaseException:
-        arquivo.close()
-        raise
-    return arquivo
+    descritor = _abrir_para_ler(caminho, maximo)
+    return open(descritor, encoding="utf-8", errors=errors, newline=newline)
 
 
 def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> bytes:
     """Lê em bytes um arquivo comum de até maximo bytes; o único leitor binário.
 
-    O lstat vem antes de abrir: FIFO, dispositivo e link são recusados sem
-    abrir. O O_NOFOLLOW e o O_NONBLOCK cobrem a troca por link ou FIFO entre o
-    lstat e a abertura, e o fstat confere o descritor de fato aberto. A leitura
-    para em maximo + 1 bytes, o que recusa o arquivo que cresceu depois. Com
-    privado, exige dono igual ao usuário e nenhuma permissão de grupo ou outros.
+    A leitura para em maximo + 1 bytes, o que recusa o arquivo que cresceu
+    depois. Com privado, exige dono igual ao usuário e nenhuma permissão de
+    grupo ou outros.
     """
-    _conferir(os.lstat(caminho), maximo, privado)
-    with open(caminho, "rb", opener=_sem_bloquear_nem_seguir_link) as arquivo:
-        _conferir(os.fstat(arquivo.fileno()), maximo, privado)
+    with open(_abrir_para_ler(caminho, maximo, privado), "rb") as arquivo:
         conteudo = arquivo.read(maximo + 1)
     if len(conteudo) > maximo:
         raise ArquivoRecusado(
