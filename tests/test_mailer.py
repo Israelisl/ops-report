@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from ops_report import mailer
+from ops_report.arquivos import ACIMA_DO_LIMITE
 from ops_report.config import ConfigSMTP
 from ops_report.mailer import (
     ESPERAS,
@@ -309,6 +310,24 @@ class TestEnviarRelatorio(BaseSmtp):
                 self.assertFalse(self.relatorio())
         self.classe.assert_not_called()
         self.assertTrue(any(NOME_PDF in linha for linha in logs.output))
+        texto = "\n".join(logs.output)
+        self.assertIn(ACIMA_DO_LIMITE, texto)
+        self.assertNotIn(str(len(PDF)), texto)
+
+    def test_mensagem_invalida_vira_erro_com_o_motivo_constante(self):
+        with self.assertLogs("ops_report.mailer", "ERROR") as logs:
+            self.assertFalse(self.relatorio(assunto="a\nBcc: x@exemplo.com"))
+        self.classe.assert_not_called()
+        self.assertEqual(
+            logs.output,
+            ["ERROR:ops_report.mailer:e-mail não enviado: " + mailer.MOTIVO_ASSUNTO],
+        )
+
+    def test_mensagem_invalida_guarda_o_motivo(self):
+        with self.assertRaises(MensagemInvalida) as contexto:
+            mensagem(corpo="x" * (mailer.MAX_CORPO + 1))
+        self.assertEqual(contexto.exception.motivo, mailer.MOTIVO_CORPO)
+        self.assertEqual(str(contexto.exception), mailer.MOTIVO_CORPO)
 
     def test_limite_padrao_do_anexo(self):
         self.assertEqual(mailer.MAX_BYTES_ANEXO, 10 * 1024 * 1024)

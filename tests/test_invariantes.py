@@ -25,6 +25,9 @@ CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
 CONTROLES_PERMITIDOS = {"\n", "\r", "\t"}
 NIVEIS_DE_LOG = {"debug", "info", "warning", "error", "critical", "exception", "log"}
 TETOS_DE_LOG = {"MAX_LINHAS_LOG"}
+# Formas aceitas de citar a exceção no log: o tipo, o motivo constante
+# (ArquivoRecusado, MensagemInvalida, ImagemInvalida) e o tipo com o código SMTP.
+DESCRITORES_DE_ERRO = {"_descrever"}
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -184,6 +187,55 @@ def violacoes_log_em_laco(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def _uso_aceito_do_erro(no: ast.Name, pais: dict) -> bool:
+    pai = pais.get(no)
+    if isinstance(pai, ast.Attribute) and pai.attr == "motivo":
+        return True
+    if isinstance(pai, ast.Call) and no in pai.args:
+        if _nome(pai.func) in DESCRITORES_DE_ERRO:
+            return True
+        avo = pais.get(pai)
+        return (
+            _nome(pai.func) == "type"
+            and isinstance(avo, ast.Attribute)
+            and avo.attr == "__name__"
+        )
+    return False
+
+
+def violacoes_erro_no_log(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    pais = {
+        filho: pai for pai in ast.walk(arvore) for filho in ast.iter_child_nodes(pai)
+    }
+    achados = []
+    for no in ast.walk(arvore):
+        if not _eh_log(no):
+            continue
+        if no.func.attr == "exception":
+            achados.append((no, "exceção no log", _nome(no.func)))
+        for chave in no.keywords:
+            if chave.arg in ("exc_info", "stack_info") and not (
+                isinstance(chave.value, ast.Constant) and not chave.value.value
+            ):
+                achados.append((no, "exceção no log", chave.arg))
+        manipuladores = []
+        ancestral = pais.get(no)
+        while ancestral is not None and not isinstance(ancestral, DEFINICOES):
+            if isinstance(ancestral, ast.ExceptHandler) and ancestral.name:
+                manipuladores.append(ancestral.name)
+            ancestral = pais.get(ancestral)
+        argumentos = no.args + [k.value for k in no.keywords]
+        for argumento in argumentos:
+            for nome in ast.walk(argumento):
+                if (
+                    isinstance(nome, ast.Name)
+                    and nome.id in manipuladores
+                    and not _uso_aceito_do_erro(nome, pais)
+                ):
+                    achados.append((no, "exceção no log", nome.id))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -192,7 +244,9 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         achados.append(f"{arquivo}:{no.lineno}: {regra} ({chamada})")
 
     arvore = ast.parse(fonte)
-    for no, regra, chamada in violacoes_log_em_laco(arvore):
+    for no, regra, chamada in violacoes_log_em_laco(arvore) + violacoes_erro_no_log(
+        arvore
+    ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
         if isinstance(no, (ast.Import, ast.ImportFrom)):
@@ -368,6 +422,36 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
+
+    def test_g_excecao_no_log(self):
+        regra = "exceção no log"
+
+        def em_except(chamada: str) -> str:
+            return f"try:\n    f()\nexcept Exception as erro:\n    {chamada}"
+
+        for chamada in (
+            "logger.warning('%s', erro)",
+            "logger.warning('%r', erro)",
+            "logger.error('%s', str(erro))",
+            "logger.error('%s', repr(erro))",
+            "logger.error(f'falhou: {erro}')",
+            "logger.error('falhou: ' + str(erro))",
+            "logger.info('%s', erro.args[0])",
+            "logger.info('%s', outro(erro))",
+            "logger.exception('falhou')",
+            "logger.error('falhou', exc_info=True)",
+            "logger.error('falhou', exc_info=erro)",
+        ):
+            with self.subTest(chamada=chamada):
+                self.acusa(em_except(chamada), regra)
+        for chamada in (
+            "logger.warning('%s', type(erro).__name__)",
+            "logger.warning('%s', erro.motivo)",
+            "logger.warning('%s', _descrever(erro))",
+            "logger.warning('falhou', exc_info=False)",
+        ):
+            with self.subTest(chamada=chamada):
+                self.nao_acusa(em_except(chamada))
 
 
 if __name__ == "__main__":

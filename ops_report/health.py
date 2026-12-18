@@ -124,7 +124,7 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
     except FileNotFoundError:
         return None
     except ArquivoRecusado as erro:
-        logger.warning("estado do health check ignorado: %s", erro)
+        logger.warning("estado do health check ignorado: %s", erro.motivo)
         return None
     except (OSError, ValueError, KeyError, TypeError) as erro:
         logger.warning("estado do health check ignorado: %s", type(erro).__name__)

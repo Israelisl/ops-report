@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ops_report import health
+from ops_report.arquivos import PERMISSAO_ABERTA
 from ops_report.config import ConfigSMTP, LimitesHealth
 from ops_report.health import (
     DISCO,
@@ -341,6 +342,15 @@ class TestEstadoHostil(BaseVerificar):
         conteudo = json.dumps({"alertas": ["cpu"], "enviado_em": AGORA - 60})
         self.gravar_estado(conteudo.encode(), 0o666)
         self.assertEnviaComAviso()
+
+    def test_aviso_de_estado_recusado_leva_so_o_motivo_constante(self):
+        conteudo = json.dumps({"alertas": ["cpu"], "enviado_em": AGORA - 60})
+        self.gravar_estado(conteudo.encode(), 0o666)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            self.rodar(cpu=95.0)
+        texto = "\n".join(logs.output)
+        self.assertIn(PERMISSAO_ABERTA, texto)
+        self.assertNotIn("0666", texto)
 
     def test_estado_que_e_diretorio_e_ignorado(self):
         self.estado.mkdir(parents=True)

@@ -23,10 +23,17 @@ MAX_BYTES_ANEXO = 10 * 1024 * 1024
 MAX_ASSUNTO = 200
 MAX_CORPO = 100_000
 NOME_ANEXO = re.compile(r"[A-Za-z0-9._-]{1,120}\.pdf")
+MOTIVO_ASSUNTO = "assunto vazio, longo ou com caractere de controle"
+MOTIVO_CORPO = "corpo acima do limite de caracteres"
+MOTIVO_NOME_ANEXO = "nome do anexo fora do formato"
 
 
 class MensagemInvalida(ValueError):
     """Assunto, corpo ou nome do anexo recusado antes de montar a mensagem."""
+
+    def __init__(self, motivo: str) -> None:
+        super().__init__(motivo)
+        self.motivo = motivo
 
 
 def montar_mensagem(
@@ -43,11 +50,11 @@ def montar_mensagem(
     abriria um cabeçalho novo (por exemplo, Bcc).
     """
     if not assunto or len(assunto) > MAX_ASSUNTO or not assunto.isprintable():
-        raise MensagemInvalida("assunto vazio, longo ou com caractere de controle")
+        raise MensagemInvalida(MOTIVO_ASSUNTO)
     if len(corpo) > MAX_CORPO:
-        raise MensagemInvalida(f"corpo acima de {MAX_CORPO} caracteres")
+        raise MensagemInvalida(MOTIVO_CORPO)
     if anexo is not None and not NOME_ANEXO.fullmatch(nome_anexo or ""):
-        raise MensagemInvalida("nome do anexo fora do formato")
+        raise MensagemInvalida(MOTIVO_NOME_ANEXO)
     mensagem = EmailMessage()
     mensagem["From"] = config.remetente
     mensagem["To"] = ", ".join(config.destinatarios)
@@ -154,7 +161,7 @@ def enviar_relatorio(
     try:
         conteudo = ler_arquivo_comum(caminho_pdf, MAX_BYTES_ANEXO)
     except ArquivoRecusado as erro:
-        logger.warning("anexo %r não enviado: %s", nome, erro)
+        logger.warning("anexo %r não enviado: %s", nome, erro.motivo)
         return False
     except OSError as erro:
         logger.warning("anexo %r não enviado: %s", nome, type(erro).__name__)
@@ -162,7 +169,7 @@ def enviar_relatorio(
     try:
         mensagem = montar_mensagem(config, assunto, corpo, conteudo, nome)
     except MensagemInvalida as erro:
-        logger.error("e-mail não enviado: %s", erro)
+        logger.error("e-mail não enviado: %s", erro.motivo)
         return False
     return enviar(config, mensagem, esperar=esperar)
 
