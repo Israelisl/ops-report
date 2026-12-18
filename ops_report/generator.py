@@ -281,8 +281,8 @@ def montar_pasta(
 
 
 def limpar_sobras(dados: int, nome: str) -> None:
-    """Apaga, pelo descritor de dados, as pastas antigas que uma troca interrompida deixou."""
-    sobra = re.compile(rf"\.{re.escape(nome)}\.antiga-[0-9a-f]{{8}}")
+    """Apaga, pelo descritor de dados, as pastas antiga e nova de uma geração interrompida."""
+    sobra = re.compile(rf"\.{re.escape(nome)}\.(antiga|nova)-[0-9a-f]{{8}}")
     for entrada in os.listdir(dados):
         if sobra.fullmatch(entrada):
             remover_pasta(dados, entrada)

@@ -456,6 +456,30 @@ class TesteLimparSobras(unittest.TestCase):
             with self.subTest(mantida=pasta.name):
                 self.assertTrue(pasta.is_dir())
 
+    def test_remove_a_pasta_de_montagem_e_apaga_links_sem_seguir(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        nova = self.sobra(".input.nova-0123abcd")
+        (nova / "imagens" / "link").symlink_to(fora)
+        (nova / "link_arquivo").symlink_to(fora / "f.txt")
+        parecidos = [
+            self.sobra(nome)
+            for nome in (
+                ".input.nova-0123abc",
+                ".input.nova-0123abcde",
+                ".input.nova-0123ABCD",
+                ".input.novas-0123abcd",
+                ".input2.nova-0123abcd",
+            )
+        ]
+        generator.limpar_sobras(self.fd, "input")
+        self.assertFalse(nova.exists())
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+        for pasta in parecidos:
+            with self.subTest(mantida=pasta.name):
+                self.assertTrue(pasta.is_dir())
+
     def test_sobra_que_e_link_e_recusada_sem_tocar_no_alvo(self):
         fora = self.raiz / "fora"
         fora.mkdir()
