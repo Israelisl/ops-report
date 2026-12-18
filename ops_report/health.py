@@ -5,7 +5,7 @@ import math
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import psutil
@@ -51,6 +51,7 @@ class Saude:
     disco_livre: float
     alertas: tuple[str, ...]
     falha: str | None = None
+    alerta_nao_enviado: bool = False
 
 
 def avaliar(
@@ -171,21 +172,23 @@ def alertar(
     *,
     agora: Callable[[], float] = time.time,
     esperar: Callable[[float], None] = time.sleep,
-) -> bool:
+) -> bool | None:
     """Envia o alerta, salvo se o mesmo alerta saiu há menos de INTERVALO_ALERTA.
 
-    O estado só é gravado depois de um envio bem-sucedido, para que uma falha
-    no e-mail seja tentada de novo na próxima execução. Nunca levanta.
+    Devolve True se enviou, False se o envio falhou e None se não precisava
+    enviar (sem alerta ou repetido no intervalo). O estado só é gravado depois
+    de um envio bem-sucedido, para que uma falha no e-mail seja tentada de
+    novo na próxima execução. Nunca levanta.
     """
     if not saude.alertas:
-        return False
+        return None
     instante = agora()
     anterior = _ler_estado(caminho_estado, instante)
     if anterior is not None:
         alertas, enviado_em = anterior
         if alertas == saude.alertas and instante - enviado_em < INTERVALO_ALERTA:
             logger.info("alerta repetido dentro do intervalo; e-mail não enviado")
-            return False
+            return None
     assunto = "ops-report: alerta de saúde (" + ", ".join(saude.alertas) + ")"
     mensagem = montar_mensagem(config, assunto, _corpo(saude, limites))
     if not enviar(config, mensagem, esperar=esperar):
@@ -202,7 +205,11 @@ def verificar(
     agora: Callable[[], float] = time.time,
     esperar: Callable[[float], None] = time.sleep,
 ) -> Saude:
-    """Mede, registra o estado no log e alerta por e-mail se preciso."""
+    """Mede, registra o estado no log e alerta por e-mail se preciso.
+
+    Se o alerta precisava sair e o envio falhou, a Saude volta com
+    alerta_nao_enviado, para quem chama registrar o aviso.
+    """
     saude = medir(limites)
     if saude.falha:
         return saude
@@ -213,7 +220,11 @@ def verificar(
         saude.memoria,
         saude.disco_livre,
     )
-    alertar(saude, limites, config, caminho_estado, agora=agora, esperar=esperar)
+    enviado = alertar(
+        saude, limites, config, caminho_estado, agora=agora, esperar=esperar
+    )
+    if enviado is False:
+        return replace(saude, alerta_nao_enviado=True)
     return saude
 
 

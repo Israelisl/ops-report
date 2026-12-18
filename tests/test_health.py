@@ -202,6 +202,29 @@ class BaseVerificar(unittest.TestCase):
         return mensagem.get_content()
 
 
+class TestAlertaNaoEnviado(BaseVerificar):
+    def test_envio_do_alerta_que_falha_fica_marcado(self):
+        self.enviar.return_value = False
+        saude = self.rodar(cpu=95.0)
+        self.assertTrue(saude.alerta_nao_enviado)
+        self.assertFalse(self.estado.exists())
+
+    def test_alerta_enviado_nao_fica_marcado(self):
+        self.assertFalse(self.rodar(cpu=95.0).alerta_nao_enviado)
+
+    def test_sem_alerta_nao_fica_marcado(self):
+        self.assertFalse(self.rodar().alerta_nao_enviado)
+        self.enviar.assert_not_called()
+
+    def test_alerta_repetido_no_intervalo_nao_e_falha(self):
+        self.rodar(cpu=95.0)
+        self.agora += 60
+        self.enviar.return_value = False
+        saude = self.rodar(cpu=96.0)
+        self.assertFalse(saude.alerta_nao_enviado)
+        self.assertEqual(self.enviar.call_count, 1)
+
+
 class TestVerificar(BaseVerificar):
     def test_normal_nao_envia_nem_grava_estado(self):
         saude = self.rodar()
