@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ops_report import cli, generator, models
+from ops_report import cli, generator, health, mailer, models
 
 SENHA = "senha-de-teste-que-nao-pode-vazar"
 ENV_LOCAL = (
@@ -24,10 +24,11 @@ ENV_COM_SENHA = (
     "SMTP_USUARIO=ops\n"
     f"SMTP_SENHA={SENHA}\n"
 )
+SAUDE_OK = health.Saude("ok", 10.0, 20.0, 60.0, ())
 
 
 class BaseExecutar(unittest.TestCase):
-    """Roda executar dentro do processo."""
+    """Roda executar dentro do processo, com o health check simulado."""
 
     @classmethod
     def setUpClass(cls):
@@ -44,6 +45,7 @@ class BaseExecutar(unittest.TestCase):
         self.dados = self.raiz / "data"
         self.env = self.raiz / ".env"
         self.escrever_env(ENV_LOCAL)
+        self.verificar = self.patch(cli.health, "verificar", return_value=SAUDE_OK)
 
     def patch(self, alvo, nome, **opcoes):
         remendo = mock.patch.object(alvo, nome, **opcoes)
@@ -95,6 +97,7 @@ class TesteCodigosDeSaida(BaseExecutar):
         self.assertEqual(resumo["avisos"], [])
         self.assertEqual(resumo["contagens"]["entregas"], generator.QTD_ENTREGAS)
         self.assertEqual(resumo["contagens"]["rejeitadas"], 0)
+        self.assertEqual(resumo["health"]["estado"], "ok")
 
     def test_dados_com_erros_saem_com_2(self):
         self.usar_dados("com_erros")
@@ -110,13 +113,14 @@ class TesteCodigosDeSaida(BaseExecutar):
         self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
         self.assertIn("CSV", texto)
 
-    def test_configuracao_invalida_sai_com_1(self):
+    def test_configuracao_invalida_sai_com_1_sem_medir(self):
         self.usar_dados("limpos")
         self.escrever_env("SMTP_HOST=localhost\n")
         codigo, texto = self.executar()
         self.assertEqual(codigo, 1)
         self.assertIn("configuração inválida", texto)
         self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
+        self.verificar.assert_not_called()
 
     def test_env_com_permissao_aberta_sai_com_1(self):
         self.usar_dados("limpos")
@@ -139,6 +143,45 @@ class TesteCodigosDeSaida(BaseExecutar):
     def test_sem_subcomando_sai_com_1(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main([]), 1)
+
+
+class TesteAvisos(BaseExecutar):
+    def test_health_com_falha_do_psutil_vira_aviso(self):
+        self.usar_dados("limpos")
+        self.verificar.return_value = health.Saude(
+            "falha", 0.0, 0.0, 0.0, (), falha=health.MOTIVO_FALHA_MEDICAO
+        )
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        resumo = self.resumo()
+        self.assertEqual(resumo["avisos"], [cli.AVISO_HEALTH])
+        self.assertEqual(resumo["health"]["estado"], "falha")
+
+    def test_excecao_no_health_vira_aviso_sem_o_texto_do_erro(self):
+        self.usar_dados("limpos")
+        self.verificar.side_effect = RuntimeError("detalhe interno")
+        with self.assertLogs("ops_report.cli", "WARNING") as capturado:
+            codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.assertEqual(self.resumo()["avisos"], [cli.AVISO_HEALTH])
+        self.assertIsNone(self.resumo()["health"])
+        self.assertNotIn("detalhe interno", "\n".join(capturado.output))
+
+    def test_nao_repassa_o_codigo_2_do_main_do_mailer_nem_do_health(self):
+        self.usar_dados("limpos")
+        mailer_main = self.patch(mailer, "main", return_value=2)
+        health_main = self.patch(health, "main", return_value=2)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        mailer_main.assert_not_called()
+        health_main.assert_not_called()
+
+    def test_log_ausente_vira_aviso(self):
+        self.usar_dados("limpos")
+        (self.dados / "input" / "operacoes.log").unlink()
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        self.assertEqual(self.resumo()["avisos"], [cli.AVISO_LOG])
 
 
 class TesteSaida(BaseExecutar):

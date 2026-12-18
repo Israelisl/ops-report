@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ops_report import health
 from ops_report.arquivos import (
     MODO_DATA,
     ArquivoRecusado,
@@ -21,8 +22,12 @@ from ops_report.arquivos import (
 from ops_report.config import (
     CAMINHO_ENV,
     ConfigInvalida,
+    ConfigSMTP,
+    LimitesHealth,
+    carregar_health,
     carregar_smtp,
 )
+from ops_report.logs import analisar_log
 from ops_report.models import (
     FORMATO_HORARIO_UTC,
     RUN_ID,
@@ -45,6 +50,11 @@ MAX_BYTES_ARQUIVO_LOG = 1024 * 1024
 ARQUIVOS_LOG_ANTIGOS = 5
 NIVEIS_LOG = ("DEBUG", "INFO", "WARNING", "ERROR")
 FORMATO_LOG = "%(asctime)s %(levelname)s run_id=%(run_id)s %(name)s %(message)s"
+
+# Avisos: texto fixo, nunca com dado externo. Não derrubam a execução nem
+# mudam o código de saída; entram no status e no resumo.
+AVISO_HEALTH = "health check: falha técnica ao medir a máquina"
+AVISO_LOG = "análise do log: falha técnica"
 
 
 class _ArquivoDeLog(logging.handlers.RotatingFileHandler):
@@ -132,6 +142,10 @@ class _Execucao:
     avisos: list[str] = dataclasses.field(default_factory=list)
     health: dict | None = None
 
+    def avisar(self, aviso: str) -> None:
+        logger.warning("%s", aviso)
+        self.avisos.append(aviso)
+
     def concluir(self, falhou: bool = False) -> str:
         """Grava o resumo e devolve o status; resumo não gravado é falha."""
         status = status_da_execucao(falhou, self.contagens.ocorrencias, self.avisos)
@@ -153,24 +167,44 @@ class _Execucao:
         return status
 
 
+def _medir_saude(
+    execucao: _Execucao, limites: LimitesHealth, config: ConfigSMTP, dados: Path
+) -> None:
+    try:
+        saude = health.verificar(limites, config, dados / "health_estado.json")
+    except Exception as erro:  # noqa: BLE001 - falha técnica vira aviso
+        logger.warning("health check: %s", type(erro).__name__)
+        saude = None
+    if saude is not None:
+        execucao.health = dataclasses.asdict(saude)
+    if saude is None or saude.falha:
+        execucao.avisar(AVISO_HEALTH)
+
+
 def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
-    """Confere a configuração e valida o CSV; devolve o status.
+    """Health check, validação e análise do log; devolve o status.
 
     Configuração inválida e CSV que não pode ser lido encerram com falha.
+    Qualquer outra falha técnica vira aviso e a execução segue.
     """
     entrada = dados / "input"
     try:
-        carregar_smtp(env)
+        config = carregar_smtp(env)
+        limites = carregar_health(env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
         logger.error("configuração inválida")
         return execucao.concluir(falhou=True)
+    _medir_saude(execucao, limites, config, dados)
     try:
         validacao = validar_csv(entrada / "entregas.csv")
     except ArquivoInvalido as erro:
         print(f"CSV não processado: {erro}", file=sys.stderr)
         logger.error("CSV de entrada não processado")
         return execucao.concluir(falhou=True)
+    resumo_log = analisar_log(entrada / "operacoes.log")
+    if resumo_log["falha"]:
+        execucao.avisar(AVISO_LOG)
     execucao.contagens = Contagens(
         entregas=len(validacao.validas)
         + validacao.linhas_rejeitadas
