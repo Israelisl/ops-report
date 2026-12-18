@@ -119,6 +119,11 @@ def pagina_de_erro(codigo: int) -> tuple[Response, int]:
     return resposta, codigo
 
 
+def conta_no_limite_de_401(resposta: Response) -> bool:
+    """Todo 401 conta, menos o da saída pedida por quem acertou a senha."""
+    return resposta.status_code == 401 and not g.get("saida_autenticada", False)
+
+
 def numero_da_pagina() -> int:
     """?pagina= de 1 a MAX_PAGINA; qualquer outra coisa é página que não existe."""
     valor = request.args.get("pagina", "1")
@@ -224,6 +229,18 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
             comando=COMANDO_EXECUTAR,
         )
+
+    @painel.get("/sair")
+    def sair():
+        """Responde 401 com o mesmo desafio: o navegador descarta a credencial.
+
+        Só chega aqui quem passou pela senha; sem ela, o before_request já
+        devolveu o 401 comum, que conta no limite.
+        """
+        g.saida_autenticada = True
+        resposta = Response(render_template("saiu.html"), mimetype="text/html")
+        resposta.headers["WWW-Authenticate"] = DESAFIO
+        return resposta, 401
 
     @painel.get("/execucoes/<run_id>")
     def detalhe(run_id: str):

@@ -21,7 +21,7 @@ from werkzeug.exceptions import HTTPException
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
 from ops_report.web import db, dono
-from ops_report.web.painel import criar_painel, pagina_de_erro
+from ops_report.web.painel import conta_no_limite_de_401, criar_painel, pagina_de_erro
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
 logger = logging.getLogger(__name__)
@@ -275,7 +275,7 @@ def create_app(config: ConfigAPI) -> Flask:
         painel = criar_painel(config)
         limiter.limit(
             config.limite_401_painel,
-            deduct_when=lambda resposta: resposta.status_code == 401,
+            deduct_when=conta_no_limite_de_401,
             override_defaults=False,
         )(painel)
         app.register_blueprint(painel)

@@ -643,6 +643,43 @@ class TestServidorReal(unittest.TestCase):
             self.assertEqual(self.pedir("/health", {}), 403)
 
 
+class TestSair(BasePainel):
+    limites = {}
+
+    def test_sair_responde_401_com_desafio_para_o_navegador_esquecer(self):
+        resposta = self.get("/painel/sair")
+        self.assertPaginaGenerica(resposta, 401)
+        self.assertTrue(resposta.headers["WWW-Authenticate"].startswith("Basic realm="))
+        self.assertIn("Você saiu do painel", resposta.get_data(as_text=True))
+
+    def test_toda_pagina_tem_o_link_sair(self):
+        self.assertIn('href="/painel/sair"', self.get().get_data(as_text=True))
+
+    def test_sair_com_a_senha_certa_nao_gasta_o_limite(self):
+        for _ in range(10):
+            self.assertEqual(self.get("/painel/sair").status_code, 401)
+        self.assertEqual(self.get().status_code, 200)
+        errada = basic(USUARIO, "errada-errada-errada")
+        self.assertEqual(self.get(headers=errada).status_code, 401)
+
+    def test_sair_sem_a_senha_conta_no_limite(self):
+        errada = basic(USUARIO, "errada-errada-errada")
+        codigos = [
+            self.get("/painel/sair", headers=errada).status_code for _ in range(7)
+        ]
+        self.assertEqual(codigos[:5], [401] * 5)
+        self.assertEqual(codigos[-1], 429)
+        self.assertNotIn(
+            "Você saiu", self.get("/painel/sair", headers={}).get_data(as_text=True)
+        )
+
+    def test_sair_so_aceita_get(self):
+        for metodo in ("post", "put", "delete"):
+            with self.subTest(metodo=metodo):
+                resposta = getattr(self.cliente, metodo)("/painel/sair", headers=CERTA)
+                self.assertEqual(resposta.status_code, 405)
+
+
 class TestPainelDesligado(unittest.TestCase):
     def test_sem_senha_o_painel_nao_existe(self):
         with tempfile.TemporaryDirectory() as pasta:
