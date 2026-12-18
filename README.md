@@ -127,6 +127,28 @@ No envio:
 
 Uma falha vira aviso no log e o comando termina com código 1, sem levantar exceção; configuração inválida termina com código 2.
 
+## Health check
+
+Mede CPU, memória e disco com `psutil` e manda um e-mail de alerta, pelo mesmo SMTP do relatório, quando algum valor passa do limite:
+
+```bash
+python -m ops_report.health
+```
+
+| Variável | Padrão | Alerta quando |
+|---|---|---|
+| `HEALTH_CPU_MAX` | 80 | o uso de CPU passa do valor |
+| `HEALTH_MEMORIA_MAX` | 90 | o uso de memória passa do valor |
+| `HEALTH_DISCO_LIVRE_MIN` | 20 | o espaço livre do disco fica abaixo do valor |
+
+Os limites são percentuais de 0 a 100, com até duas casas decimais. Sinal, `nan`, `inf`, notação científica e texto são recusados antes da medição, e a mensagem cita só o nome da variável. Um valor igual ao limite não gera alerta.
+
+- A CPU é medida num intervalo de 1 s.
+- O disco medido é sempre a raiz (`/`), um caminho fixo no código.
+- Um alerta igual ao anterior (mesmas métricas fora do limite) não é reenviado antes de 1 hora. O horário do último envio fica em `data/health_estado.json`, com permissão `0600`, e só é gravado quando o e-mail sai. Se esse arquivo estiver ilegível, adulterado, com permissão aberta ou com horário no futuro, ele é ignorado e o alerta é enviado.
+
+O comando termina com código 0 quando tudo está ok, 1 em alerta e 2 com configuração inválida.
+
 ## Verificações
 
 ```bash
