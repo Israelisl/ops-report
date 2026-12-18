@@ -445,7 +445,7 @@ class TestEnviarRelatorio(BaseSmtp):
 
     def test_mensagem_invalida_vira_erro_com_o_motivo_constante(self):
         with self.assertLogs("ops_report.mailer", "ERROR") as logs:
-            self.assertFalse(self.relatorio(assunto="a\nBcc: x@exemplo.com"))
+            self.assertFalse(self.relatorio(assunto="a\nBcc: x@exemplo.test"))
         self.classe.assert_not_called()
         self.assertEqual(
             logs.output,
