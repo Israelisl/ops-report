@@ -184,7 +184,6 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
             _rejeitar(resultado, nome, str(erro))
             continue
         except Exception as erro:  # noqa: BLE001 - nenhuma foto derruba o lote
-            logger.error("foto %r: detalhe da falha %r", nome, str(erro))
             _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
             continue
         resultado.processadas.append(processada)

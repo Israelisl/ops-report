@@ -247,6 +247,22 @@ class TesteProcessarImagens(BaseComPastas):
             [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
         )
 
+    def test_erro_inesperado_registra_so_o_tipo_sem_a_mensagem(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        mensagem = "/home/fulano/segredo.txt \u202e\nERROR falso"
+        with (
+            mock.patch.object(
+                images, "abrir_imagem", side_effect=RuntimeError(mensagem)
+            ),
+            self.assertLogs("ops_report.images", "DEBUG") as logs,
+        ):
+            self.processar(["a.jpg"])
+        texto = "\n".join(logs.output)
+        self.assertIn("RuntimeError", texto)
+        for trecho in ("fulano", "segredo", "\u202e", "ERROR falso", "\\u202e"):
+            self.assertNotIn(trecho, texto)
+        self.assertTrue(all(r.exc_info is None for r in logs.records))
+
     def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
         nomes = [f"f{i}.jpg" for i in range(6)]
         for nome in nomes:

@@ -261,8 +261,6 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
         try:
             entrega, rejeicoes = validar_linha(linha, campos, hoje, nfs_vistas)
         except Exception as erro:  # noqa: BLE001 - nenhuma linha derruba o lote
-            # Sem traceback: a mensagem pode trazer texto do CSV, e vai com %r.
-            logger.error("linha %d: detalhe da falha %r", linha, str(erro))
             _registrar_falha(
                 resultado, linha, f"erro inesperado: {type(erro).__name__}"
             )

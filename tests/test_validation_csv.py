@@ -151,6 +151,22 @@ class TesteLoteMisto(ComArquivo):
         self.assertIn("linha 3", log.output[0])
         self.assertNotIn("Traceback", log.output[0])
 
+    def test_excecao_inesperada_registra_so_o_tipo_sem_a_mensagem(self):
+        mensagem = "/home/fulano/segredo.txt \u202e\nERROR falso"
+        conteudo = "\n".join([CABECALHO, linha(id="1", nf="100000001")])
+        with (
+            mock.patch.object(
+                validation, "validar_semantica", side_effect=RuntimeError(mensagem)
+            ),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            validar_csv(self.gravar(conteudo), HOJE)
+        texto = "\n".join(log.output)
+        self.assertIn("RuntimeError", texto)
+        for trecho in ("fulano", "segredo", "\u202e", "ERROR falso", "\\u202e"):
+            self.assertNotIn(trecho, texto)
+        self.assertTrue(all(r.exc_info is None for r in log.records))
+
 
 class TesteArquivo(ComArquivo):
     def test_cabecalho_diferente_do_contrato_e_recusado(self):
