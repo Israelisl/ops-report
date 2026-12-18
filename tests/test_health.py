@@ -296,7 +296,7 @@ class TestVerificar(BaseVerificar):
         self.assertEqual(self.enviar.call_count, 2)
 
     def test_falha_ao_gravar_estado_vira_aviso(self):
-        self.estado.parent.mkdir()
+        self.estado.parent.mkdir(mode=0o700)
         self.estado.with_name(self.estado.name + ".0badcafe.tmp").write_text("")
         with (
             mock.patch(
@@ -317,6 +317,15 @@ class TestVerificar(BaseVerificar):
         self.assertEqual(saude.estado, "alerta")
         self.assertIn("ArquivoRecusado", "\n".join(logs.output))
         self.assertEqual(list(fora.iterdir()), [])
+
+    def test_pasta_do_estado_aberta_vira_aviso_sem_gravar(self):
+        self.estado.parent.mkdir(mode=0o700)
+        self.estado.parent.chmod(0o755)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            saude = self.rodar(cpu=95.0)
+        self.assertEqual(saude.estado, "alerta")
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+        self.assertEqual(list(self.estado.parent.iterdir()), [])
 
 
 class TestEstadoHostil(BaseVerificar):
@@ -379,13 +388,14 @@ class TestEstadoHostil(BaseVerificar):
         self.assertNotIn("0666", texto)
 
     def test_estado_que_e_diretorio_e_ignorado(self):
-        self.estado.mkdir(parents=True)
+        self.estado.parent.mkdir(mode=0o700)
+        self.estado.mkdir()
         with self.assertLogs("ops_report.health", "WARNING"):
             self.rodar(cpu=95.0)
         self.enviar.assert_called_once()
 
     def test_estado_que_e_fifo_nao_trava(self):
-        self.estado.parent.mkdir()
+        self.estado.parent.mkdir(mode=0o700)
         os.mkfifo(self.estado, 0o600)
         self.assertEnviaComAviso()
 

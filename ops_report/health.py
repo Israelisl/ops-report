@@ -136,7 +136,9 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
 def _gravar_estado(caminho: Path, alertas: tuple[str, ...], agora: float) -> None:
     try:
         with (
-            abrir_pasta(caminho.parent, criar=True, modo=MODO_DATA) as pasta,
+            abrir_pasta(
+                caminho.parent, criar=True, modo=MODO_DATA, privada=True
+            ) as pasta,
             gravacao_atomica(pasta, caminho.name) as arquivo,
         ):
             arquivo.write(

@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ops_report import arquivos as cli_arquivos
 from ops_report import cli, generator, health, mailer, models
 
 SENHA = "senha-de-teste-que-nao-pode-vazar"
@@ -368,6 +369,59 @@ class TesteExecucaoSimultanea(BaseExecutar):
         trava = self.dados / cli.ARQUIVO_TRAVA
         self.assertEqual(stat.S_IMODE(trava.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.dados.stat().st_mode), 0o700)
+
+
+class TestePastasConferidas(BaseExecutar):
+    def test_data_aberta_sai_com_1_e_manda_fechar(self):
+        self.usar_dados("limpos")
+        self.dados.chmod(0o755)
+        codigo, texto = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("chmod 700 data", texto)
+        for nome in ("output", "logs", cli.ARQUIVO_TRAVA):
+            self.assertFalse((self.dados / nome).exists())
+        self.assertEqual(stat.S_IMODE(self.dados.stat().st_mode), 0o755)
+
+    def test_data_de_outro_usuario_sai_com_1(self):
+        self.usar_dados("limpos")
+        with mock.patch.object(
+            cli_arquivos.os, "geteuid", return_value=os.geteuid() + 1
+        ):
+            codigo, texto = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("outro usuário", texto)
+        self.assertFalse((self.dados / "output").exists())
+
+    def test_logs_com_escrita_para_outros_sai_com_1_sem_log(self):
+        self.usar_dados("limpos")
+        (self.dados / "logs").mkdir()
+        (self.dados / "logs").chmod(0o777)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(list((self.dados / "logs").iterdir()), [])
+        self.assertFalse((self.dados / "output").exists())
+
+    def test_output_com_escrita_para_outros_sai_com_1_sem_saida(self):
+        self.usar_dados("limpos")
+        (self.dados / "output").mkdir()
+        (self.dados / "output").chmod(0o777)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(list((self.dados / "output").iterdir()), [])
+
+    def test_gerar_com_data_aberta_sai_com_1_e_manda_fechar(self):
+        self.dados.mkdir()
+        self.dados.chmod(0o755)
+        saida = io.StringIO()
+        with (
+            mock.patch.object(cli, "DADOS", self.dados),
+            contextlib.redirect_stderr(saida),
+            contextlib.redirect_stdout(saida),
+        ):
+            codigo = cli.main(["gerar"])
+        self.assertEqual(codigo, 1)
+        self.assertIn("chmod 700 data", saida.getvalue())
+        self.assertEqual(list(self.dados.iterdir()), [])
 
 
 if __name__ == "__main__":

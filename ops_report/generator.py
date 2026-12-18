@@ -17,6 +17,7 @@ from string import ascii_uppercase, digits
 from PIL import Image, ImageDraw
 
 from ops_report.arquivos import (
+    CAMINHO_COM_LINK,
     MODO_DATA,
     ArquivoRecusado,
     abrir_pasta,
@@ -303,8 +304,11 @@ def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int
     """Abre (criando se faltar) a pasta uma única vez; link ou arquivo é recusado."""
     try:
         return pilha.enter_context(abrir_pasta(pasta, criar=True, **opcoes))
-    except ArquivoRecusado:
-        raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
+    except ArquivoRecusado as erro:
+        if erro.motivo == CAMINHO_COM_LINK:
+            raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
+        # Dono ou permissão: o detalhe é constante e diz o que fazer.
+        raise ValueError(f"a pasta {nome} foi recusada: {erro}") from None
     except OSError as erro:
         raise ValueError(
             f"a pasta {nome} não pôde ser aberta: {type(erro).__name__}"
@@ -330,7 +334,7 @@ def gerar(
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
     with contextlib.ExitStack() as pilha:
-        dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA)
+        dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA, privada=True)
         try:
             pilha.enter_context(travar(dados, ARQUIVO_TRAVA))
         except BlockingIOError:

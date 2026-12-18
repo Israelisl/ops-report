@@ -90,8 +90,8 @@ def registrar_execucao(run_id: str, nivel: str, dados: Path) -> Iterator[None]:
     if not RUN_ID.fullmatch(run_id):
         raise ValueError("run_id fora do padrão")
     with (
-        abrir_pasta(dados, criar=True, modo=MODO_DATA) as pasta_dados,
-        abrir_pasta(Path("logs"), criar=True, dentro=pasta_dados),
+        abrir_pasta(dados, criar=True, modo=MODO_DATA, privada=True) as pasta_dados,
+        abrir_pasta(Path("logs"), criar=True, dentro=pasta_dados, propria=True),
     ):
         pass
     formatador = logging.Formatter(FORMATO_LOG, FORMATO_HORARIO_UTC)
@@ -261,8 +261,11 @@ def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
 def _abrir_saida(dados: Path, run_id: str) -> Path:
     """Cria data/output/<run_id>/ sem seguir link em nenhuma parte."""
     with (
-        abrir_pasta(dados, criar=True, modo=MODO_DATA) as pasta_dados,
-        abrir_pasta(Path("output") / run_id, criar=True, dentro=pasta_dados),
+        abrir_pasta(dados, criar=True, modo=MODO_DATA, privada=True) as pasta_dados,
+        abrir_pasta(
+            Path("output"), criar=True, dentro=pasta_dados, propria=True
+        ) as pasta_saida,
+        abrir_pasta(Path(run_id), criar=True, dentro=pasta_saida, propria=True),
     ):
         pass
     return dados / "output" / run_id
@@ -280,12 +283,18 @@ def executar(args: argparse.Namespace) -> int:
     inicio = datetime.now(UTC)
     with contextlib.ExitStack() as pilha:
         try:
-            dados = pilha.enter_context(abrir_pasta(DADOS, criar=True, modo=MODO_DATA))
+            dados = pilha.enter_context(
+                abrir_pasta(DADOS, criar=True, modo=MODO_DATA, privada=True)
+            )
             pilha.enter_context(travar(dados, ARQUIVO_TRAVA))
         except BlockingIOError:
             print("outra execução em andamento; nada foi feito", file=sys.stderr)
             return 1
-        except (OSError, ArquivoRecusado) as erro:
+        except ArquivoRecusado as erro:
+            # Detalhe constante: dono, permissão (com o chmod a usar) ou link.
+            print(f"pasta de dados recusada: {erro}", file=sys.stderr)
+            return 1
+        except OSError as erro:
             print(f"trava não obtida: {type(erro).__name__}", file=sys.stderr)
             return 1
         try:

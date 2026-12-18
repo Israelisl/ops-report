@@ -312,16 +312,16 @@ class TesteArquivo(ComArquivo):
 
 class TesteDadosDoGerador(ComArquivo):
     def test_lote_padrao_tem_180_validas_e_20_rejeitadas(self):
-        generator.gerar(self.pasta)
-        resultado = validar_csv(self.pasta / "entregas.csv", HOJE)
+        generator.gerar(self.pasta / "input")
+        resultado = validar_csv(self.pasta / "input" / "entregas.csv", HOJE)
         self.assertEqual(len(resultado.validas), 180)
         self.assertEqual(resultado.linhas_rejeitadas, 20)
         self.assertEqual(len(resultado.rejeicoes), 20)
         self.assertEqual(resultado.falhas, [])
 
     def test_payloads_maliciosos_viram_rejeicao_por_formato(self):
-        generator.gerar(self.pasta, maliciosos=True)
-        resultado = validar_csv(self.pasta / "entregas.csv", HOJE)
+        generator.gerar(self.pasta / "input", maliciosos=True)
+        resultado = validar_csv(self.pasta / "input" / "entregas.csv", HOJE)
         self.assertEqual(len(resultado.validas), 181)
         self.assertEqual(resultado.linhas_rejeitadas, 24)
         self.assertEqual(resultado.falhas, [])
