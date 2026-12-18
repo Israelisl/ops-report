@@ -1,3 +1,6 @@
+import contextlib
+import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +10,7 @@ from flask import abort
 from ops_report.config import ConfigAPI
 from ops_report.web.app import MENSAGENS, create_app
 from tests.test_config import TOKEN
+from tests.test_web_db import PAYLOAD_SQL, relatorio
 
 CABECALHOS = {
     "X-Content-Type-Options": "nosniff",
@@ -107,6 +111,172 @@ class TestCabecalhosDeSeguranca(BaseApp):
             for nome, valor in CABECALHOS.items():
                 with self.subTest(caminho=caminho, cabecalho=nome):
                     self.assertEqual(resposta.headers.get(nome), valor)
+
+
+AUTORIZADO = {"Authorization": f"Bearer {TOKEN}"}
+
+
+class BaseReports(BaseApp):
+    def enviar(self, dados=None, headers=AUTORIZADO, **kwargs):
+        if dados is not None:
+            kwargs.setdefault("data", json.dumps(dados))
+        kwargs.setdefault("content_type", "application/json")
+        return self.cliente.post("/v1/reports", headers=headers, **kwargs)
+
+    def listar(self, consulta: str = "", headers=AUTORIZADO):
+        return self.cliente.get(f"/v1/reports{consulta}", headers=headers)
+
+    def contar(self, tabela: str) -> int:
+        with contextlib.closing(sqlite3.connect(self.banco)) as conexao:
+            return conexao.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
+
+
+class TestPostReports(BaseReports):
+    def test_relatorio_com_token_valido_e_gravado_e_aparece_na_listagem(self):
+        resposta = self.enviar(relatorio())
+        self.assertEqual(resposta.status_code, 201)
+        self.assertEqual(resposta.get_json(), {"run_id": relatorio()["run_id"]})
+        listagem = self.listar()
+        self.assertEqual(listagem.status_code, 200)
+        [execucao] = listagem.get_json()["execucoes"]
+        self.assertEqual(execucao["run_id"], relatorio()["run_id"])
+        self.assertEqual(execucao["rejeicoes_registradas"], 1)
+
+    def test_mesmo_relatorio_duas_vezes_da_201_e_409_com_uma_linha(self):
+        self.assertEqual(self.enviar(relatorio()).status_code, 201)
+        self.assertErroGenerico(self.enviar(relatorio()), 409)
+        self.assertEqual(self.contar("runs"), 1)
+        self.assertEqual(self.contar("rejections"), 1)
+
+    def test_payload_de_sql_e_gravado_como_texto_com_tabelas_intactas(self):
+        dados = relatorio(avisos=[PAYLOAD_SQL])
+        dados["rejeicoes"][0]["valor"] = PAYLOAD_SQL
+        self.assertEqual(self.enviar(dados).status_code, 201)
+        [execucao] = self.listar().get_json()["execucoes"]
+        self.assertEqual(execucao["avisos"], [PAYLOAD_SQL])
+        self.assertEqual(self.contar("runs"), 1)
+        self.assertEqual(self.contar("rejections"), 1)
+
+    def test_json_invalido_da_400(self):
+        for corpo in (
+            b"{",
+            b"null",
+            b"[]",
+            b"\xff\xfe\xfa",
+            b'{"run_id": NaN}',
+            b'{"run_id": "a", "run_id": "b"}',
+            b"[" * 200_000,
+            b"1" * 5000,
+        ):
+            with self.subTest(corpo=corpo[:20]):
+                self.assertErroGenerico(self.enviar(data=corpo), 400)
+        self.assertEqual(self.contar("runs"), 0)
+
+    def test_relatorio_fora_do_formato_da_400(self):
+        dados = relatorio()
+        dados["rejeicoes"][0]["valor"] = "v" * 10_000
+        for invalido in (
+            relatorio(extra=1),
+            relatorio(run_id="../../etc/passwd"),
+            relatorio(rejeicoes=relatorio()["rejeicoes"] * 1001),
+            dados,
+        ):
+            with self.subTest():
+                self.assertErroGenerico(self.enviar(invalido), 400)
+
+    def test_content_type_diferente_de_json_da_415(self):
+        corpo = json.dumps(relatorio())
+        for tipo in (None, "text/plain", "application/x-www-form-urlencoded"):
+            with self.subTest(tipo=tipo):
+                resposta = self.cliente.post(
+                    "/v1/reports", headers=AUTORIZADO, data=corpo, content_type=tipo
+                )
+                self.assertErroGenerico(resposta, 415)
+
+    def test_corpo_acima_de_1_mb_da_413(self):
+        corpo = b" " * (1024 * 1024 + 1)
+        self.assertErroGenerico(self.enviar(data=corpo), 413)
+
+
+class TestToken(BaseReports):
+    def test_sem_token_ou_com_token_invalido_da_401(self):
+        for headers in (
+            {},
+            {"Authorization": ""},
+            {"Authorization": "Bearer"},
+            {"Authorization": "Bearer "},
+            {"Authorization": TOKEN},
+            {"Authorization": f"Basic {TOKEN}"},
+            {"Authorization": f"Bearer {TOKEN}x"},
+            {"Authorization": f"Bearer {TOKEN[:-1]}"},
+            {"Authorization": f"Bearer  {TOKEN}"},
+            {"X-Token": TOKEN},
+        ):
+            with self.subTest(headers=headers):
+                self.assertErroGenerico(self.enviar(relatorio(), headers=headers), 401)
+                self.assertErroGenerico(self.listar(headers=headers), 401)
+        self.assertEqual(self.contar("runs"), 0)
+
+    def test_token_com_acento_no_cabecalho_da_401_e_nao_500(self):
+        headers = {"Authorization": f"Bearer {TOKEN[:-1]}\u00e9"}
+        self.assertErroGenerico(self.listar(headers=headers), 401)
+
+    def test_token_na_url_da_401(self):
+        for consulta in (f"?token={TOKEN}", f"?access_token={TOKEN}"):
+            with self.subTest(consulta=consulta[:8]):
+                self.assertErroGenerico(self.listar(consulta, headers={}), 401)
+
+    def test_401_vem_antes_de_ler_o_corpo(self):
+        resposta = self.enviar(data=b"{", headers={}, content_type="text/plain")
+        self.assertErroGenerico(resposta, 401)
+
+    def test_token_nunca_vai_para_o_log(self):
+        quase = TOKEN[:-1] + "Z"
+        with self.assertLogs("ops_report.web", "INFO") as logs:
+            self.listar(headers={"Authorization": f"Bearer {quase}"})
+            self.enviar(relatorio(run_id="x"))
+        texto = "\n".join(logs.output)
+        self.assertNotIn(quase, texto)
+        self.assertNotIn(TOKEN, texto)
+
+
+class TestGetReports(BaseReports):
+    def test_lista_paginada_mais_recente_primeiro(self):
+        ids = [f"20261218T10000{i}Z-0123abcd" for i in range(3)]
+        for run_id in ids:
+            self.assertEqual(self.enviar(relatorio(run_id)).status_code, 201)
+        primeira = self.listar("?limite=2").get_json()
+        self.assertEqual([e["run_id"] for e in primeira["execucoes"]], ids[:0:-1])
+        self.assertEqual((primeira["pagina"], primeira["proxima"]), (1, 2))
+        segunda = self.listar("?limite=2&pagina=2").get_json()
+        self.assertEqual([e["run_id"] for e in segunda["execucoes"]], [ids[0]])
+        self.assertIsNone(segunda["proxima"])
+
+    def test_limite_e_pagina_fora_da_faixa_dao_400(self):
+        for consulta in (
+            "?limite=0",
+            "?limite=101",
+            "?limite=abc",
+            "?limite=-1",
+            "?limite=1e2",
+            "?pagina=0",
+            "?pagina=100001",
+            "?limite=\u0661",
+        ):
+            with self.subTest(consulta=consulta):
+                self.assertErroGenerico(self.listar(consulta), 400)
+
+    def test_listagem_vazia(self):
+        self.assertEqual(
+            self.listar().get_json(),
+            {"execucoes": [], "pagina": 1, "limite": 20, "proxima": None},
+        )
+
+    def test_cabecalhos_de_seguranca_na_api(self):
+        resposta = self.listar()
+        for nome, valor in CABECALHOS.items():
+            with self.subTest(cabecalho=nome):
+                self.assertEqual(resposta.headers.get(nome), valor)
 
 
 if __name__ == "__main__":

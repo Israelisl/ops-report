@@ -5,13 +5,20 @@ segurança; erro devolve só a mensagem genérica do código, sem stack trace,
 caminho nem versão.
 """
 
+import hmac
+import json
 import logging
+import re
+import sqlite3
+from datetime import UTC, datetime
 
-from flask import Flask, Response, jsonify
+from flask import Blueprint, Flask, Response, abort, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from ops_report.config import ConfigAPI
+from ops_report.models import FORMATO_HORARIO_UTC
 from ops_report.web import db
+from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +34,9 @@ MENSAGENS = {
     429: "limite de requisições excedido",
     500: "erro interno",
 }
+LIMITE_PADRAO = 20
+MAX_PAGINA = 100_000
+NUMERO = re.compile(r"[0-9]{1,6}")
 CABECALHOS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
@@ -41,6 +51,112 @@ def _erro(codigo: int) -> tuple[Response, int]:
     if codigo == 401:
         resposta.headers["WWW-Authenticate"] = "Bearer"
     return resposta, codigo
+
+
+def autorizado(cabecalho: str | None, token: str) -> bool:
+    """Só "Authorization: Bearer <token>"; nada de query string ou outro cabeçalho.
+
+    A comparação é em bytes: com str, compare_digest levanta TypeError para
+    texto fora do ASCII (um acento no cabeçalho viraria 500). O errors="replace"
+    troca o que não codifica por "?", que não existe no alfabeto do token.
+    """
+    if not cabecalho:
+        return False
+    esquema, _, recebido = cabecalho.partition(" ")
+    if esquema.lower() != "bearer":
+        return False
+    return hmac.compare_digest(
+        recebido.encode("utf-8", "replace"), token.encode("utf-8", "replace")
+    )
+
+
+def _sem_chave_repetida(pares: list[tuple[str, object]]) -> dict:
+    objeto = dict(pares)
+    if len(objeto) != len(pares):
+        raise ValueError("chave repetida no JSON")
+    return objeto
+
+
+def _recusar_constante(_nome: str) -> float:
+    raise ValueError("NaN e Infinity não são JSON")
+
+
+def _ler_json() -> object:
+    """Content-Type obrigatório (415), corpo até MAX_CORPO (413), JSON estrito (400).
+
+    Recursão funda ("[[[[...") e número gigante também viram 400, nunca 500.
+    """
+    if request.mimetype != "application/json":
+        abort(415)
+    corpo = request.get_data(cache=False)
+    try:
+        return json.loads(
+            corpo,
+            object_pairs_hook=_sem_chave_repetida,
+            parse_constant=_recusar_constante,
+        )
+    except (ValueError, RecursionError):
+        abort(400)
+
+
+def _numero(nome: str, padrao: int, maximo: int) -> int:
+    valor = request.args.get(nome)
+    if valor is None:
+        return padrao
+    if not NUMERO.fullmatch(valor) or not 1 <= int(valor) <= maximo:
+        abort(400)
+    return int(valor)
+
+
+def _rotas_v1(config: ConfigAPI) -> Blueprint:
+    v1 = Blueprint("v1", __name__, url_prefix="/v1")
+
+    def conexao() -> sqlite3.Connection:
+        if "conexao" not in g:
+            g.conexao = db.conectar(config.banco)
+        return g.conexao
+
+    @v1.before_request
+    def _exigir_token():
+        if not autorizado(request.headers.get("Authorization"), config.token):
+            logger.warning("autenticação recusada de %r", request.remote_addr)
+            abort(401)
+
+    @v1.teardown_app_request
+    def _fechar_conexao(_erro):
+        conexao_aberta = g.pop("conexao", None)
+        if conexao_aberta is not None:
+            conexao_aberta.close()
+
+    @v1.post("/reports")
+    def receber_relatorio():
+        try:
+            relatorio = validar_relatorio(_ler_json())
+        except RelatorioInvalido as erro:
+            logger.info("relatório recusado: %s", erro.motivo)
+            abort(400)
+        recebido_em = f"{datetime.now(UTC):{FORMATO_HORARIO_UTC}}"
+        try:
+            db.gravar_relatorio(conexao(), relatorio, recebido_em)
+        except db.RunIdRepetido:
+            abort(409)
+        logger.info("relatório gravado: run_id=%s", relatorio["run_id"])
+        return {"run_id": relatorio["run_id"]}, 201
+
+    @v1.get("/reports")
+    def listar_relatorios():
+        limite = _numero("limite", LIMITE_PADRAO, db.MAX_LIMITE)
+        pagina = _numero("pagina", 1, MAX_PAGINA)
+        execucoes = db.listar_execucoes(conexao(), limite, (pagina - 1) * limite)
+        return {
+            "execucoes": execucoes,
+            "pagina": pagina,
+            "limite": limite,
+            # Página cheia sugere que há mais; a seguinte pode vir vazia.
+            "proxima": pagina + 1 if len(execucoes) == limite else None,
+        }
+
+    return v1
 
 
 def create_app(config: ConfigAPI) -> Flask:
@@ -71,4 +187,5 @@ def create_app(config: ConfigAPI) -> Flask:
     def health():
         return {"status": "ok"}
 
+    app.register_blueprint(_rotas_v1(config))
     return app
