@@ -73,8 +73,12 @@ def preparar_dados(
     validacao: ResultadoValidacao,
     resumo_log: dict,
     imagens: ResultadoImagens,
+    saida_imagens: Path,
 ) -> DadosRelatorio:
-    """Junta o que o relatório mostra, sem nada de ReportLab."""
+    """Junta o que o relatório mostra, sem nada de ReportLab.
+
+    saida_imagens é a pasta onde processar_imagens gravou as miniaturas.
+    """
     totais = Totais(
         entregas=len(validacao.validas)
         + validacao.linhas_rejeitadas
@@ -85,7 +89,7 @@ def preparar_dados(
         peso_total=sum((e.peso_kg for e in validacao.validas), Decimal("0")),
         frete_total=sum((e.valor_frete for e in validacao.validas), Decimal("0")),
     )
-    miniaturas = [(p.nome, p.miniatura) for p in imagens.processadas]
+    miniaturas = _miniaturas_da_saida(imagens, saida_imagens)
     return DadosRelatorio(
         run_id=run_id,
         data=data,
@@ -97,6 +101,27 @@ def preparar_dados(
         miniaturas_omitidas=max(0, len(miniaturas) - MAX_MINIATURAS),
         fotos_recusadas=len(imagens.rejeicoes),
     )
+
+
+def _miniaturas_da_saida(
+    imagens: ResultadoImagens, saida_imagens: Path
+) -> list[tuple[str, Path]]:
+    """Só aceita miniatura cujo caminho real fica na pasta de saída das imagens.
+
+    O resolve() segue links simbólicos, então um link dentro da saída que
+    aponte para fora também é descartado. O PDF lê o caminho já resolvido.
+    """
+    base = saida_imagens.resolve()
+    aceitas = []
+    for processada in imagens.processadas:
+        caminho = processada.miniatura.resolve()
+        if not caminho.is_relative_to(base):
+            logger.warning(
+                "miniatura %r ignorada: fora da pasta de saída", processada.nome
+            )
+            continue
+        aceitas.append((processada.nome, caminho))
+    return aceitas
 
 
 def nome_arquivo(run_id: str, data: date) -> str:

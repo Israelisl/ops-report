@@ -48,14 +48,22 @@ def resumo_log(falha=None) -> dict:
     }
 
 
-def preparar(validacao=None, resumo=None, imagens=None):
+SAIDA_IMAGENS = Path("saida-imagens")
+
+
+def preparar(validacao=None, resumo=None, imagens=None, saida=SAIDA_IMAGENS):
     return report_pdf.preparar_dados(
         RUN_ID,
         DATA,
         validacao or ResultadoValidacao(),
         resumo or resumo_log(),
         imagens or ResultadoImagens(),
+        saida,
     )
+
+
+def processada(nome: str, miniatura: Path) -> ImagemProcessada:
+    return ImagemProcessada(nome, miniatura, miniatura)
 
 
 class TestePrepararDados(unittest.TestCase):
@@ -109,16 +117,50 @@ class TestePrepararDados(unittest.TestCase):
         total = report_pdf.MAX_MINIATURAS + 3
         imagens = ResultadoImagens(
             processadas=[
-                ImagemProcessada(f"f{i}.jpg", Path(f"f{i}.jpg"), Path(f"m{i}.jpg"))
+                processada(f"f{i}.jpg", SAIDA_IMAGENS / "miniaturas" / f"m{i}.jpg")
                 for i in range(total)
             ],
             rejeicoes=[RejeicaoImagem("x.png", "imagem corrompida")],
         )
         dados = preparar(imagens=imagens)
         self.assertEqual(len(dados.miniaturas), report_pdf.MAX_MINIATURAS)
-        self.assertEqual(dados.miniaturas[0], ("f0.jpg", Path("m0.jpg")))
+        self.assertEqual(
+            dados.miniaturas[0],
+            ("f0.jpg", SAIDA_IMAGENS.resolve() / "miniaturas" / "m0.jpg"),
+        )
         self.assertEqual(dados.miniaturas_omitidas, 3)
         self.assertEqual(dados.fotos_recusadas, 1)
+
+    def test_miniatura_fora_da_pasta_de_saida_e_descartada_com_aviso(self):
+        imagens = ResultadoImagens(
+            processadas=[
+                processada("ok.jpg", SAIDA_IMAGENS / "miniaturas" / "ok.jpg"),
+                processada("fora.jpg", Path("/etc/passwd")),
+                processada("volta.jpg", SAIDA_IMAGENS / ".." / "segredo.jpg"),
+                processada("relativo.jpg", Path("outra") / "m.jpg"),
+            ]
+        )
+        with self.assertLogs("ops_report.report_pdf", "WARNING") as registro:
+            dados = preparar(imagens=imagens)
+        self.assertEqual([nome for nome, _ in dados.miniaturas], ["ok.jpg"])
+        self.assertEqual(dados.miniaturas_omitidas, 0)
+        self.assertEqual(len(registro.records), 3)
+        self.assertIn("'fora.jpg'", registro.output[0])
+
+    def test_link_simbolico_na_saida_apontando_para_fora_e_descartado(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        raiz = Path(temporaria.name)
+        saida = raiz / "saida"
+        (saida / "miniaturas").mkdir(parents=True)
+        externo = raiz / "externo.jpg"
+        Image.new("RGB", (10, 10), "red").save(externo, "JPEG")
+        link = saida / "miniaturas" / "m.jpg"
+        link.symlink_to(externo)
+        imagens = ResultadoImagens(processadas=[processada("m.jpg", link)])
+        with self.assertLogs("ops_report.report_pdf", "WARNING"):
+            dados = preparar(imagens=imagens, saida=saida)
+        self.assertEqual(dados.miniaturas, [])
 
 
 class TesteNomeArquivo(unittest.TestCase):
@@ -192,6 +234,7 @@ class TesteGerarPdf(unittest.TestCase):
         self.pasta = Path(temporaria.name)
 
     def gerar(self, **kwargs) -> tuple[Path, bytes]:
+        kwargs.setdefault("saida", self.pasta)
         caminho = report_pdf.gerar_pdf(preparar(**kwargs), self.pasta)
         return caminho, caminho.read_bytes()
 
