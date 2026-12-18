@@ -33,6 +33,10 @@ limpar_saidas() {
 }
 
 principal() {
+    if [[ "$(id -u)" -eq 0 ]]; then
+        avisar "não rode como root"
+        return 1
+    fi
     local raiz
     raiz="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
     cd -- "$raiz"

@@ -130,6 +130,17 @@ class TesteExecucao(BaseRunDaily):
         self.assertEqual(self.chamadas_feitas(), [])
         self.assertEqual(list(alvo.iterdir()), [])
 
+    def test_como_root_sai_sem_executar(self):
+        falsos = self.base / "falsos"
+        falsos.mkdir()
+        id_falso = falsos / "id"
+        id_falso.write_text("#!/usr/bin/env bash\necho 0\n")
+        id_falso.chmod(0o700)
+        resultado = self.rodar(PATH=f"{falsos}:{os.environ['PATH']}")
+        self.assertEqual(resultado.returncode, 1)
+        self.assertIn("root", resultado.stderr)
+        self.assertEqual(self.chamadas_feitas(), [])
+
     def test_script_usa_modo_estrito(self):
         self.assertIn("set -euo pipefail", SCRIPT.read_text())
 
