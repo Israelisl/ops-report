@@ -1,7 +1,8 @@
 import os
 import tempfile
+import time
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -340,6 +341,59 @@ class TesteDadosDoGerador(ComArquivo):
         )
         motivos = {r.motivo for r in resultado.rejeicoes if r.linha > 201}
         self.assertEqual(motivos, {"formato inválido"})
+
+
+class TesteDataDeReferenciaEmUtc(ComArquivo):
+    """Sem hoje explícito, a regra de data futura usa a data UTC.
+
+    UTC-12 e UTC+14 ficam a 26 horas de distância: a qualquer momento, a data
+    local de pelo menos um dos dois difere da data UTC.
+    """
+
+    def setUp(self):
+        super().setUp()
+        anterior = os.environ.get("TZ")
+        self.addCleanup(self._restaurar_tz, anterior)
+
+    @staticmethod
+    def _restaurar_tz(anterior):
+        if anterior is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = anterior
+        time.tzset()
+
+    def test_hoje_utc_aceito_e_amanha_utc_rejeitado_em_qualquer_fuso(self):
+        for fuso in ("Etc/GMT+12", "Etc/GMT-14"):
+            with self.subTest(fuso=fuso):
+                os.environ["TZ"] = fuso
+                time.tzset()
+                hoje = datetime.now(UTC).date()
+                amanha = hoje + timedelta(days=1)
+                sem_foto = {"status": "pendente", "foto_comprovante": ""}
+                caminho = self.gravar(
+                    "\n".join(
+                        [
+                            CABECALHO,
+                            linha(id="1", data=hoje.isoformat(), **sem_foto),
+                            linha(
+                                id="2",
+                                data=amanha.isoformat(),
+                                nf="100000002",
+                                **sem_foto,
+                            ),
+                        ]
+                    )
+                    + "\n"
+                )
+                resultado = validar_csv(caminho)
+                if datetime.now(UTC).date() != hoje:
+                    self.skipTest("a data UTC virou durante o teste")
+                self.assertEqual([e.id for e in resultado.validas], [1])
+                self.assertEqual(
+                    [(r.linha, r.motivo) for r in resultado.rejeicoes],
+                    [(3, "data futura")],
+                )
 
 
 if __name__ == "__main__":
