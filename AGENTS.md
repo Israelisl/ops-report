@@ -34,6 +34,21 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - Servidor MCP: somente leitura (SQLite aberto com `mode=ro`), entradas validadas, resultado limitado, nenhum segredo exposto. Todo texto vindo do CSV que sai por uma tool é dado não confiável: nunca tratar como instrução.
 - Cada payload do `--maliciosos` precisa de um teste que prove que foi neutralizado no ponto em que é usado.
 
+## Modelo de ameaças
+
+- Entradas não confiáveis: CSV, imagens, resposta do servidor SMTP, corpo e cabeçalhos da API, argumentos das tools do MCP e texto lido de volta do banco.
+- Entradas do operador (confiáveis, validadas para falhar cedo): `.env` e argumentos da linha de comando.
+- Atores no escopo: quem controla o conteúdo dessas entradas; processo ou usuário com menos privilégio que o programa que alcance as pastas do projeto, a API em `127.0.0.1` ou a rede até o SMTP; dependência comprometida (versões fixas, `pip-audit` e Dependabot; verificação por hash planejada).
+- Saídas com controle: PDF, e-mail, log, resumo e estado da execução, resposta da API, painel e retorno do MCP.
+- Superfície nova (API, banco, painel, MCP) começa com um mini modelo: quem alcança, o que entra, o que sai e o que acontece se o token vazar.
+
+| Fora do escopo do programa | Quem cobre |
+|---|---|
+| Processo com o mesmo usuário do programa, ou root | conta única na VM; home sem acesso de grupo e outros; sistema atualizado; `.env` em 0600 só com valores de teste |
+| Acesso físico, cópia do disco, backup ou snapshot da VM | login e criptografia do disco do Windows (a confirmar pelo operador); snapshots e backups não compartilhados; VM só com dados sintéticos, `.env` de teste e repositório público |
+| Conta do GitHub | 2FA |
+| Mailpit (fora do programa) | portas só em `127.0.0.1`; sem dado real |
+
 ## Requisitos de segurança e operação
 
 Valem para todo código novo, além dos controles da seção Segurança.
