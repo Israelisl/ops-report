@@ -250,6 +250,35 @@ def travar(pasta: int, nome: str) -> Iterator[None]:
         os.close(descritor)
 
 
+def preparar_arquivo_privado(pasta: int, nome: str) -> None:
+    """Garante o arquivo nome da pasta aberta como arquivo comum, do usuário, em 0600.
+
+    Para arquivo que outra biblioteca abre pelo caminho (o banco SQLite, que
+    copia este modo para os arquivos -wal e -shm). Cria vazio se falta, sem
+    seguir link, e confere pelo fstat do descritor: link, pasta, FIFO ou
+    arquivo de outro dono viram ArquivoRecusado sem mudar o modo. Quem abre
+    pelo caminho depois depende da pasta ser privada (abrir_pasta com
+    privada=True): só o próprio usuário consegue trocar o arquivo nesse meio.
+    """
+    _conferir_nome(nome)
+    flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        descritor = os.open(nome, flags, 0o600, dir_fd=pasta)
+    except OSError as erro:
+        if erro.errno in (errno.ELOOP, errno.EISDIR):
+            raise ArquivoRecusado(NAO_COMUM) from None
+        raise
+    try:
+        info = os.fstat(descritor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ArquivoRecusado(NAO_COMUM)
+        if info.st_uid != os.geteuid():
+            raise ArquivoRecusado(OUTRO_DONO)
+        os.fchmod(descritor, 0o600)
+    finally:
+        os.close(descritor)
+
+
 def trocar_pasta(
     pasta: int, nova: str, destino: str, antiga: str, modo: int = MODO_PASTA
 ) -> bool:

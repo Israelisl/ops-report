@@ -65,6 +65,14 @@ MOTIVOS = {"Rejeicao": 3, "RejeicaoImagem": 1, "FalhaTecnica": 1, "ImagemInvalid
 NOME_DE_SEGREDO = re.compile(
     r"senha|password|passwd|token|segredo|secret|chave|api_?key|credencia", re.I
 )
+# O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
+FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
+HOST_PERMITIDO = "127.0.0.1"
+# Sem "chave": no código ela é quase sempre chave de dicionário.
+SEGREDO_COMPARADO = re.compile(
+    r"token|senha|password|passwd|segredo|secret|api_?key|credencia|authorization|bearer",
+    re.I,
+)
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -386,6 +394,141 @@ def violacoes_segredo_no_repr(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]
     return achados
 
 
+def _eh_nucleo(arquivo: str) -> bool:
+    return not arquivo.startswith("web/") and arquivo != "mcp_server.py"
+
+
+def _modulos_importados(no: ast.Import | ast.ImportFrom) -> list[str]:
+    """Nomes completos, sem o prefixo ops_report: from . import web vira web."""
+    if isinstance(no, ast.Import):
+        nomes = [a.name for a in no.names]
+    else:
+        base = no.module or ""
+        nomes = [base] + [f"{base}.{a.name}".strip(".") for a in no.names]
+    return [n.removeprefix("ops_report.") for n in nomes if n and n != "ops_report"]
+
+
+def _nao_e_falso(no: ast.AST) -> bool:
+    return not (isinstance(no, ast.Constant) and no.value is False)
+
+
+def violacoes_debug(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """debug ligado no Flask: app.run(debug=...), config["DEBUG"], app.debug.
+
+    Só o literal False passa; variável também é acusada, porque o valor
+    pode vir ligado de fora.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            chave = _palavra_chave(no, "debug") or _palavra_chave(no, "DEBUG")
+            if chave is not None and _nao_e_falso(chave.value):
+                achados.append((no, "debug ligado", _nome(no.func)))
+        elif isinstance(no, ast.Dict):
+            for chave, valor in zip(no.keys, no.values):
+                if (
+                    isinstance(chave, ast.Constant)
+                    and chave.value == "DEBUG"
+                    and _nao_e_falso(valor)
+                ):
+                    achados.append((no, "debug ligado", "DEBUG"))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                eh_debug = (
+                    isinstance(alvo, ast.Attribute) and alvo.attr == "debug"
+                ) or (
+                    isinstance(alvo, ast.Subscript)
+                    and isinstance(alvo.slice, ast.Constant)
+                    and alvo.slice.value == "DEBUG"
+                )
+                if eh_debug and no.value is not None and _nao_e_falso(no.value):
+                    achados.append((no, "debug ligado", "DEBUG"))
+    return achados
+
+
+def violacoes_host(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Servidor só escuta em 127.0.0.1, escrito como literal.
+
+    O host posicional de app.run conta quando é texto ou nome com "host";
+    assim subprocess.run([...]) e asyncio.run(main()) não são confundidos.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Call):
+            continue
+        nome = _nome(no.func)
+        if nome.rpartition(".")[2] not in ("run", "run_simple", "make_server"):
+            continue
+        host = _palavra_chave(no, "host")
+        host = host.value if host else None
+        if host is None and no.args:
+            primeiro = no.args[0]
+            if (
+                isinstance(primeiro, ast.Constant) and isinstance(primeiro.value, str)
+            ) or "host" in _nome(primeiro).lower():
+                host = primeiro
+        if host is not None and not (
+            isinstance(host, ast.Constant) and host.value == HOST_PERMITIDO
+        ):
+            achados.append((no, "host fora do loopback", nome))
+    return achados
+
+
+def _cita_segredo(no: ast.AST) -> bool:
+    """Operando que é ou lê um segredo: token, config.token, cfg["TOKEN"],
+    headers.get("Authorization"). Texto literal sozinho não conta."""
+    if isinstance(no, (ast.Constant, ast.Compare, ast.BoolOp)) or (
+        isinstance(no, ast.UnaryOp) and isinstance(no.op, ast.Not)
+    ):
+        return False
+    if isinstance(no, ast.Call) and _nome(no.func) in ("len", "bool", "type"):
+        return False
+    for parte in ast.walk(no):
+        if isinstance(parte, ast.Name):
+            texto = parte.id
+        elif isinstance(parte, ast.Attribute):
+            texto = parte.attr
+        elif isinstance(parte, ast.Constant) and isinstance(parte.value, str):
+            texto = parte.value
+        else:
+            continue
+        if SEGREDO_COMPARADO.search(texto):
+            return True
+    return False
+
+
+def violacoes_token_com_igual(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """== e != param no primeiro byte diferente: o tempo revela o prefixo."""
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Compare):
+            continue
+        operandos = [no.left, *no.comparators]
+        for i, operador in enumerate(no.ops):
+            if isinstance(operador, (ast.Eq, ast.NotEq)) and (
+                _cita_segredo(operandos[i]) or _cita_segredo(operandos[i + 1])
+            ):
+                achados.append((no, "segredo comparado sem compare_digest", "=="))
+                break
+    return achados
+
+
+def violacoes_sql_montado(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """SQL é texto fixo; valores vão nos parâmetros (?), nunca no texto."""
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Call):
+            continue
+        nome = _nome(no.func)
+        if nome.rpartition(".")[2] not in ("execute", "executemany", "executescript"):
+            continue
+        sql = _argumento(no, 0, "sql")
+        if sql is not None and _motivo_montado(sql):
+            achados.append((no, "SQL montado", nome))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -409,6 +552,10 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_motivo(arvore)
         + violacoes_codigo_dois(arvore)
         + violacoes_segredo_no_repr(arvore)
+        + violacoes_debug(arvore)
+        + violacoes_host(arvore)
+        + violacoes_token_com_igual(arvore)
+        + violacoes_sql_montado(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -420,6 +567,10 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
                 m.split(".")[0] == "random" for m in modulos
             ):
                 acusar(no, "random fora do gerador", "import")
+            if _eh_nucleo(arquivo):
+                for modulo in _modulos_importados(no):
+                    if modulo.split(".")[0] in FORA_DO_NUCLEO:
+                        acusar(no, "núcleo importa web", modulo)
             continue
         if isinstance(no, ast.Assert):
             acusar(no, "assert no pacote", "assert")
@@ -503,12 +654,66 @@ def arquivos_versionados() -> list[Path]:
     return [RAIZ / nome for nome in saida.decode().split("\0") if nome]
 
 
+def violacoes_do_pacote(pacote: Path) -> list[str]:
+    """Aplica as regras a todo .py do pacote, subpacotes incluídos (web/)."""
+    achados = []
+    for caminho in sorted(pacote.rglob("*.py")):
+        nome = caminho.relative_to(pacote).as_posix()
+        achados += violacoes_codigo(nome, caminho.read_text("utf-8"))
+    return achados
+
+
+IGNORADO_GITLEAKS = re.compile(r"([0-9a-f]{40}):([^:\s]+):([a-z0-9-]+):([0-9]+)")
+# Exceção do Gitleaks só para teste ou para o próprio arquivo de exceções:
+# segredo achado em código ou configuração é corrigido, não ignorado.
+LUGARES_IGNORAVEIS = ("tests/", ".gitleaksignore")
+
+
+def violacoes_gitleaksignore(texto: str, existe) -> list[str]:
+    """Cada exceção: commit, arquivo, regra e linha exatos, com comentário antes.
+
+    existe(commit, arquivo) diz se o arquivo existe naquele commit; uma linha
+    com caminho curinga, sem commit ou fora dos lugares permitidos é acusada.
+    """
+    achados = []
+    anterior = ""
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        linha = linha.strip()
+        if linha and not linha.startswith("#"):
+            casou = IGNORADO_GITLEAKS.fullmatch(linha)
+            if not casou:
+                achados.append(f"{numero}: formato inválido")
+            elif not anterior.startswith("#") or len(anterior) < 10:
+                achados.append(f"{numero}: sem comentário de justificativa")
+            elif not casou[2].startswith(LUGARES_IGNORAVEIS):
+                achados.append(f"{numero}: exceção fora de tests/")
+            elif not existe(casou[1], casou[2]):
+                achados.append(f"{numero}: commit ou arquivo inexistente")
+        anterior = linha
+    return achados
+
+
+def _existe_no_git(commit: str, arquivo: str) -> bool:
+    resultado = subprocess.run(  # nosec B603 B607
+        ["git", "cat-file", "-e", f"{commit}:{arquivo}"],
+        cwd=RAIZ,
+        capture_output=True,
+    )
+    return resultado.returncode == 0
+
+
 class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
-        achados = []
-        for caminho in sorted(PACOTE.glob("*.py")):
-            achados += violacoes_codigo(caminho.name, caminho.read_text("utf-8"))
+        achados = violacoes_do_pacote(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_regras_alcancam_subpacotes(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            subpacote = Path(pasta) / "web"
+            subpacote.mkdir()
+            (subpacote / "db.py").write_text("eval('1')\n", encoding="utf-8")
+            achados = violacoes_do_pacote(Path(pasta))
+        self.assertEqual(achados, ["web/db.py:1: chamada proibida (eval)"])
 
     def test_excecoes_apontam_para_chamadas_que_existem(self):
         for arquivo, chamada in EXCECOES_ARQUIVO:
@@ -528,12 +733,42 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
 
 
+class TesteGitleaksIgnore(unittest.TestCase):
+    COMMIT = "0" * 40
+
+    def acusa(self, texto: str, regra: str, existe: bool = True) -> None:
+        achados = violacoes_gitleaksignore(texto, lambda _c, _a: existe)
+        self.assertTrue(any(regra in a for a in achados), achados)
+
+    def test_arquivo_versionado_respeita_o_formato(self):
+        texto = (RAIZ / ".gitleaksignore").read_text("utf-8")
+        self.assertEqual(violacoes_gitleaksignore(texto, _existe_no_git), [])
+
+    def test_regras_falham_quando_violadas(self):
+        bom = f"# justificativa revisada\n{self.COMMIT}:tests/x.py:generic-api-key:3\n"
+        self.assertEqual(violacoes_gitleaksignore(bom, lambda _c, _a: True), [])
+        self.acusa(
+            "# justificativa revisada\ntests/x.py:generic-api-key:3\n", "formato"
+        )
+        self.acusa(
+            f"# justificativa revisada\n{self.COMMIT}:*:generic-api-key:3\n", "fora"
+        )
+        self.acusa(f"# justificativa revisada\n{self.COMMIT}:tests/*\n", "formato")
+        self.acusa(f"{self.COMMIT}:tests/x.py:generic-api-key:3\n", "comentário")
+        self.acusa(
+            f"# justificativa revisada\n{self.COMMIT}:ops_report/web/app.py:generic-api-key:3\n",
+            "fora de tests/",
+        )
+        self.acusa(bom, "inexistente", existe=False)
+
+
 class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
     """Cada regra acusa um exemplo gravado num arquivo temporário."""
 
     def acusa(self, fonte: str, regra: str, arquivo: str = "exemplo.py") -> None:
         with tempfile.TemporaryDirectory() as pasta:
             caminho = Path(pasta) / arquivo
+            caminho.parent.mkdir(exist_ok=True)
             caminho.write_text(fonte, encoding="utf-8")
             achados = violacoes_codigo(arquivo, caminho.read_text("utf-8"))
         self.assertTrue(any(regra in a for a in achados), achados)
@@ -810,6 +1045,91 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
+
+    def test_l_nucleo_importa_web(self):
+        for fonte in (
+            "import flask\n",
+            "from flask import Flask\n",
+            "from werkzeug.exceptions import NotFound\n",
+            "from ops_report.web import app\n",
+            "from ops_report import web\n",
+            "from .web.db import conectar\n",
+            "from . import mcp_server\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "núcleo importa web", "cli.py")
+        self.nao_acusa("from flask import Flask\n", "web/app.py")
+        self.nao_acusa("from ops_report.web import db\n", "mcp_server.py")
+        self.nao_acusa("from ops_report import models\n", "cli.py")
+
+    def test_m_debug_ligado(self):
+        for fonte in (
+            "app.run(debug=True)\n",
+            "app.run(host='127.0.0.1', debug=modo)\n",
+            "create_app({'DEBUG': True})\n",
+            "app.config['DEBUG'] = True\n",
+            "app.config.update(DEBUG=True)\n",
+            "app.debug = True\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "debug ligado", "web/app.py")
+        self.nao_acusa("app.run(host='127.0.0.1', debug=False)\n", "web/app.py")
+        self.nao_acusa("app.config['DEBUG'] = False\n", "web/app.py")
+
+    def test_n_host_fora_do_loopback(self):
+        for fonte in (
+            "app.run(host='0.0.0.0')\n",
+            "app.run('0.0.0.0', 5000)\n",
+            "app.run(host='')\n",
+            "app.run(host='192.168.0.10')\n",
+            "app.run(host=HOST)\n",
+            "app.run(HOST_API)\n",
+            "run_simple('::', 5000, app)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        self.nao_acusa("app.run(host='127.0.0.1', port=5000)\n", "web/__main__.py")
+        self.nao_acusa("asyncio.run(principal())\n", "web/__main__.py")
+
+    def test_o_token_comparado_com_igual(self):
+        for fonte in (
+            "ok = recebido == token\n",
+            "if config.token != enviado: pass\n",
+            "if app.config['TOKEN_API'] == valor: pass\n",
+            "if request.headers.get('Authorization') == esperado: pass\n",
+            "ok = senha == digitada\n",
+            "ok = 0 < len(x) and token_api == x\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "segredo comparado sem compare_digest", "web/app.py")
+        for fonte in (
+            "ok = hmac.compare_digest(recebido.encode(), token.encode())\n",
+            "if token is None: pass\n",
+            "if len(token) < 32: pass\n",
+            "if esquema == 'Bearer': pass\n",
+            "if (usuario is None) != (senha is None): pass\n",
+            "if len(token) == 0: pass\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte, "web/app.py")
+
+    def test_p_sql_montado(self):
+        for fonte in (
+            "conexao.execute(f'SELECT * FROM runs WHERE run_id = {run_id}')\n",
+            "conexao.execute('SELECT * FROM runs WHERE run_id = ' + run_id)\n",
+            "conexao.execute('SELECT * FROM runs WHERE run_id = %s' % run_id)\n",
+            "conexao.execute('SELECT * FROM {}'.format(tabela))\n",
+            "cursor.executemany(f'INSERT INTO {t} VALUES (?)', linhas)\n",
+            "conexao.executescript(' '.join(comandos))\n",
+            "conexao.execute(sql='DELETE FROM ' + tabela)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "SQL montado", "web/db.py")
+        self.nao_acusa(
+            "conexao.execute('SELECT * FROM runs WHERE run_id = ?', (run_id,))\n",
+            "web/db.py",
+        )
+        self.nao_acusa("conexao.executescript(SCHEMA)\n", "web/db.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")

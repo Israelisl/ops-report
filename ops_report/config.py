@@ -22,6 +22,17 @@ PERCENTUAL = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,2})?")
 # um endereço assim não carrega nome de exibição nem cabeçalho extra.
 EMAIL = re.compile(rf"[A-Za-z0-9._%+-]{{1,64}}@{ROTULO}(?:\.{ROTULO}){{1,126}}")
 
+# Alfabeto de secrets.token_urlsafe: o token gerado com 32 bytes tem 43
+# caracteres. Só ASCII, então compará-lo em bytes nunca falha por encoding.
+TOKEN_API = re.compile(r"[A-Za-z0-9_-]{32,256}")
+BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
+LIMITE_GERAL_PADRAO = "60 per minute"
+LIMITE_401_PADRAO = "10 per minute"
+PORTA_API_PADRAO = 5000
+# secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
+# menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
+MIN_DISTINTOS_TOKEN = 16
+
 
 class ConfigInvalida(Exception):
     """A mensagem cita nomes de variáveis e motivos, nunca valores do .env."""
@@ -45,6 +56,25 @@ class LimitesHealth:
     cpu_max: float = 80.0
     memoria_max: float = 90.0
     disco_livre_min: float = 20.0
+
+
+@dataclass(frozen=True)
+class ConfigAPI:
+    """Configuração da API; o token é conferido aqui, então nenhuma API sobe com
+    token fraco, venha ele do .env ou de quem cria a config direto."""
+
+    token: str = field(repr=False)
+    banco: Path = BANCO_PADRAO
+    limite_geral: str = LIMITE_GERAL_PADRAO
+    limite_401: str = LIMITE_401_PADRAO
+    porta: int = PORTA_API_PADRAO
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.token, str) or not TOKEN_API.fullmatch(self.token):
+            raise ConfigInvalida(
+                "API_TOKEN inválido: use 32 a 256 caracteres "
+                "gerados com secrets.token_urlsafe(32)"
+            )
 
 
 def ler_env(caminho: Path) -> dict[str, str]:
@@ -168,3 +198,21 @@ def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
             valores, "HEALTH_DISCO_LIVRE_MIN", padrao.disco_livre_min
         ),
     )
+
+
+def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
+    """Lê API_TOKEN do .env na partida; ausente ou fraco impede a API de subir.
+
+    A variedade é exigida aqui e não no ConfigAPI: os testes usam um token
+    fixo de pouca variedade, que este caminho recusa se for copiado para o .env.
+    """
+    token = ler_env(caminho).get("API_TOKEN")
+    if not token:
+        raise ConfigInvalida("falta no .env: API_TOKEN")
+    config = ConfigAPI(token=token)
+    if len(set(token)) < MIN_DISTINTOS_TOKEN:
+        raise ConfigInvalida(
+            "API_TOKEN fraco: poucos caracteres diferentes; "
+            "gere com secrets.token_urlsafe(32)"
+        )
+    return config

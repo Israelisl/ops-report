@@ -1,13 +1,18 @@
 import os
+import secrets
+import string
 import tempfile
 import unittest
 from pathlib import Path
 
 from ops_report.config import (
+    BANCO_PADRAO,
     MAX_BYTES_ENV,
     MAX_DESTINATARIOS,
+    ConfigAPI,
     ConfigInvalida,
     LimitesHealth,
+    carregar_api,
     carregar_health,
     carregar_smtp,
     ler_env,
@@ -288,6 +293,78 @@ class TestCarregarHealth(BaseEnv):
         self.gravar("HEALTH_CPU_MAX=80\n", 0o644)
         with self.assertRaises(ConfigInvalida):
             carregar_health(self.env)
+
+
+# 43 caracteres no formato do token, mas só 11 distintos: passa no ConfigAPI
+# dos testes e é recusado por carregar_api, então copiá-lo para o .env não
+# sobe a API. Token aceito do .env nos testes é sempre sorteado na hora.
+TOKEN = "Abc_123-" * 5 + "xyz"
+
+
+class TestCarregarApi(BaseEnv):
+    def falha_api(self, texto: str) -> str:
+        self.gravar(texto)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            carregar_api(self.env)
+        return str(contexto.exception)
+
+    def test_le_o_token_e_usa_o_banco_padrao(self):
+        token = secrets.token_urlsafe(32)
+        self.gravar(f"API_TOKEN={token}\n")
+        config = carregar_api(self.env)
+        self.assertEqual(config.token, token)
+        self.assertEqual(config.banco, BANCO_PADRAO)
+
+    def test_token_ausente_ou_vazio_impede_a_partida(self):
+        for texto in ("SMTP_HOST=localhost\n", "API_TOKEN=\n"):
+            with self.subTest(texto=texto):
+                self.assertIn("API_TOKEN", self.falha_api(texto))
+
+    def test_token_curto_longo_ou_com_caractere_fora_do_alfabeto_e_recusado(self):
+        for token in (
+            TOKEN[:31],
+            "a" * 257,
+            TOKEN[:20] + " " + TOKEN[21:],
+            TOKEN[:-1] + "\u00e9",
+            TOKEN[:-1] + ":",
+            TOKEN[:-1] + "=",
+        ):
+            with self.subTest(tamanho=len(token)):
+                mensagem = self.falha_api(f"API_TOKEN={token}\n")
+                self.assertIn("API_TOKEN inválido", mensagem)
+                self.assertNotIn(token, mensagem)
+
+    def test_32_e_256_caracteres_sao_aceitos(self):
+        for token in (secrets.token_urlsafe(24), secrets.token_urlsafe(192)):
+            with self.subTest(tamanho=len(token)):
+                self.gravar(f"API_TOKEN={token}\n")
+                self.assertEqual(carregar_api(self.env).token, token)
+
+    def test_config_criada_direto_tambem_valida_o_token(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token="curto")
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=None)
+
+    def test_token_com_poucos_caracteres_distintos_e_recusado(self):
+        for token in (TOKEN, "a" * 43, "ab" * 128, string.hexdigits[:15] * 3):
+            with self.subTest(token=token[:12]):
+                mensagem = self.falha_api(f"API_TOKEN={token}\n")
+                self.assertIn("API_TOKEN fraco", mensagem)
+                self.assertNotIn(token, mensagem)
+
+    def test_16_caracteres_distintos_e_aceito(self):
+        token = string.hexdigits[:16] * 2
+        self.gravar(f"API_TOKEN={token}\n")
+        self.assertEqual(carregar_api(self.env).token, token)
+
+    def test_env_example_versionado_e_recusado(self):
+        """Quem copia o exemplo sem gerar um token não sobe a API."""
+        exemplo = Path(__file__).resolve().parent.parent / ".env.example"
+        self.assertIn("API_TOKEN", self.falha_api(exemplo.read_text("utf-8")))
+
+    def test_token_nao_aparece_no_repr(self):
+        self.assertNotIn(TOKEN, repr(ConfigAPI(token=TOKEN)))
 
 
 if __name__ == "__main__":

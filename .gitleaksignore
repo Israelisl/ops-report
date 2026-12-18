@@ -1,0 +1,5 @@
+# Falsos positivos revisados: commit, arquivo, regra e linha de cada um.
+# Argumento de teste lido como chave (o valor marcado é o caminho do banco).
+0bd4feb59f0d8c267c38f654bef29896fcf8a71a:tests/test_web_main.py:generic-api-key:37
+# O comentário da versão anterior deste arquivo repetia aquele argumento.
+1095cd171d4c82a4a8799d5ed43031cfe58363c3:.gitleaksignore:generic-api-key:2
