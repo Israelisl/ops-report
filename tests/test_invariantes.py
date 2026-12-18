@@ -67,6 +67,7 @@ NOME_DE_SEGREDO = re.compile(
 )
 # O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
 FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
+HOST_PERMITIDO = "127.0.0.1"
 COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -441,6 +442,34 @@ def violacoes_debug(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def violacoes_host(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Servidor só escuta em 127.0.0.1, escrito como literal.
+
+    O host posicional de app.run conta quando é texto ou nome com "host";
+    assim subprocess.run([...]) e asyncio.run(main()) não são confundidos.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Call):
+            continue
+        nome = _nome(no.func)
+        if nome.rpartition(".")[2] not in ("run", "run_simple", "make_server"):
+            continue
+        host = _palavra_chave(no, "host")
+        host = host.value if host else None
+        if host is None and no.args:
+            primeiro = no.args[0]
+            if (
+                isinstance(primeiro, ast.Constant) and isinstance(primeiro.value, str)
+            ) or "host" in _nome(primeiro).lower():
+                host = primeiro
+        if host is not None and not (
+            isinstance(host, ast.Constant) and host.value == HOST_PERMITIDO
+        ):
+            achados.append((no, "host fora do loopback", nome))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -465,6 +494,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_codigo_dois(arvore)
         + violacoes_segredo_no_repr(arvore)
         + violacoes_debug(arvore)
+        + violacoes_host(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -916,6 +946,21 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
                 self.acusa(fonte, "debug ligado", "web/app.py")
         self.nao_acusa("app.run(host='127.0.0.1', debug=False)\n", "web/app.py")
         self.nao_acusa("app.config['DEBUG'] = False\n", "web/app.py")
+
+    def test_n_host_fora_do_loopback(self):
+        for fonte in (
+            "app.run(host='0.0.0.0')\n",
+            "app.run('0.0.0.0', 5000)\n",
+            "app.run(host='')\n",
+            "app.run(host='192.168.0.10')\n",
+            "app.run(host=HOST)\n",
+            "app.run(HOST_API)\n",
+            "run_simple('::', 5000, app)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        self.nao_acusa("app.run(host='127.0.0.1', port=5000)\n", "web/__main__.py")
+        self.nao_acusa("asyncio.run(principal())\n", "web/__main__.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
