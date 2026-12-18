@@ -27,6 +27,7 @@ Versões exatas em `requirements.txt`. Diretas:
 | `Flask` e `Jinja2` | API do histórico | BSD-3-Clause |
 | `Flask-Limiter` | limite de requisições da API | MIT |
 | `requests` | envio do resumo à API | Apache-2.0 |
+| `waitress` | servidor da API e do painel | ZPL-2.1 |
 
 O painel usa as fontes IBM Plex Sans e IBM Plex Mono (pesos 400 e 500, subconjunto Latin-1), servidas de `ops_report/web/static/fonts/` sob a SIL Open Font License 1.1, com o texto em `ops_report/web/static/fonts/OFL.txt`. O painel não tem outra dependência de front-end.
 
@@ -223,7 +224,7 @@ O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o h
 
 ## API do histórico
 
-API Flask que recebe e guarda o resumo de cada execução no SQLite (`data/ops-report.db`). Escuta só em `127.0.0.1:5000`, com `debug` desligado:
+API Flask que recebe e guarda o resumo de cada execução no SQLite (`data/ops-report.db`). É servida pelo `waitress` só em `127.0.0.1:5000`, com `debug` desligado:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"   # gera o token
@@ -237,6 +238,10 @@ O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `sec
 | `GET /health` | não | `{"status": "ok"}` |
 | `POST /v1/reports` | sim | `201` com `{"run_id": ...}`; `409` se o `run_id` já existe |
 | `GET /v1/reports?limite=20&pagina=1` | sim | execuções da mais recente para a mais antiga; `limite` de 1 a 100 |
+
+Só o usuário que roda a API é atendido. Para cada conexão, o servidor procura o socket do cliente na tabela TCP do kernel (`/proc/<pid>/net/tcp` e `tcp6`) e confere o dono. Conexão de outro usuário da máquina, ou sem dono único legível, recebe `403` antes do limite de pedidos, do token e da senha do painel: ela não gasta o limite do operador nem chega a tentar credenciais. Só Linux.
+
+O `waitress` fecha a conexão parada por 30 s e aceita até 20 conexões abertas, cabeçalhos de até 16 KB e corpo de até 1 MB. O cabeçalho `Server` diz só `ops-report`.
 
 Só são aceitos pedidos com o cabeçalho `Host` igual a `127.0.0.1:5000` ou `localhost:5000` (a porta configurada); qualquer outro Host, inclusive IPv6 ou sem porta, recebe `400` antes da checagem do token.
 
@@ -260,7 +265,7 @@ O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exat
 
 São recusados com `400`: campo desconhecido ou faltando, tipo errado, `run_id` fora do padrão, horário fora do formato UTC, mais de 50 avisos ou de 1000 rejeições, e texto acima do limite (200 caracteres; `campo`, 64). Caracteres invisíveis viram escape (`\u202e`) antes de gravar.
 
-Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `404`, `405`, `409`, `413`, `415`, `429`, `500`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
+Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `403`, `404`, `405`, `409`, `413`, `415`, `429`, `500`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
 
 ### Envio pela CLI
 
@@ -273,9 +278,16 @@ Com `API_TOKEN` no `.env`, o `executar` manda o resumo de cada execução para `
 
 ## Painel
 
-Painel somente leitura do histórico, servido pela mesma API em `http://127.0.0.1:5000/painel/`. Fica ligado só com `PAINEL_SENHA` no `.env` (de 16 a 256 caracteres visíveis, diferente do `API_TOKEN`); sem ela, `/painel/` responde `404` e a API segue normal.
+Painel somente leitura do histórico, servido pela mesma API em `http://127.0.0.1:5000/painel/`. Fica ligado só com `PAINEL_SENHA` no `.env`; sem ela, `/painel/` responde `404` e a API segue normal. Gere a senha com:
 
-- Acesso por HTTP Basic com o usuário fixo `operador` e a senha do `.env`, comparada em bytes com `hmac.compare_digest`. Sem credencial ou com credencial errada, `401`; cada IP tem até 5 respostas `401` por minuto no painel antes do `429`.
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(24))"
+```
+
+A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOKEN`. Senha fraca impede a partida: menos de 10 caracteres diferentes; mais de um terço dos pares vizinhos iguais ou em sequência (`aaaa`, `abab`, `0123`); ou algum destes trechos, sem diferença de maiúsculas: `senha`, `password`, `passwd`, `admin`, `operador`, `painel`, `opsreport`, `ops-report`, `qwerty`, `12345`, `abcde`. Uma senha gerada pelo comando acima raramente é recusada (cerca de 1 em 200 mil); se for, gere outra.
+
+- Acesso por HTTP Basic com o usuário fixo `operador` e a senha do `.env`. Usuário e senha são comparados pelo SHA-256 com `hmac.compare_digest`, então o tempo de resposta não revela o tamanho da senha. Sem credencial ou com credencial errada, `401`; cada IP tem até 5 respostas `401` por minuto no painel antes do `429`.
+- O link "Sair" (`/painel/sair`) responde `401` com o mesmo desafio, e o navegador descarta a senha guardada. Essa saída não conta no limite de `401` quando a senha estava certa.
 - Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
 - Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, sem stack trace, caminho ou versão.
 - Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
