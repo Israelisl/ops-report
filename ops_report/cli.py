@@ -18,6 +18,7 @@ from ops_report.arquivos import (
     abrir_para_anexar,
     abrir_pasta,
     gravacao_atomica,
+    travar,
 )
 from ops_report.config import (
     CAMINHO_ENV,
@@ -50,6 +51,7 @@ logger = logging.getLogger(__name__)
 # projeto antes de chamar a CLI.
 DADOS = Path("data")
 ARQUIVO_LOG = "ops-report.log"
+ARQUIVO_TRAVA = ".executar.trava"
 MAX_BYTES_ARQUIVO_LOG = 1024 * 1024
 ARQUIVOS_LOG_ANTIGOS = 5
 NIVEIS_LOG = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -269,11 +271,23 @@ def _abrir_saida(dados: Path, run_id: str) -> Path:
 def executar(args: argparse.Namespace) -> int:
     """Roda o fluxo diário: 0 sem rejeições, 1 falha técnica, 2 com rejeições.
 
-    O run_id nasce aqui, nunca vem de fora. Avisos não mudam o código.
+    O run_id nasce aqui, nunca vem de fora. Avisos não mudam o código. A
+    trava exclusiva vale a execução inteira: duas instâncias rotacionando o
+    mesmo log perderiam linhas (uma escreve no arquivo que a outra apagou), e
+    a segunda sai com 1 antes de tocar em qualquer coisa.
     """
     run_id = novo_run_id()
     inicio = datetime.now(UTC)
     with contextlib.ExitStack() as pilha:
+        try:
+            dados = pilha.enter_context(abrir_pasta(DADOS, criar=True, modo=MODO_DATA))
+            pilha.enter_context(travar(dados, ARQUIVO_TRAVA))
+        except BlockingIOError:
+            print("outra execução em andamento; nada foi feito", file=sys.stderr)
+            return 1
+        except (OSError, ArquivoRecusado) as erro:
+            print(f"trava não obtida: {type(erro).__name__}", file=sys.stderr)
+            return 1
         try:
             pilha.enter_context(registrar_execucao(run_id, args.nivel_log, DADOS))
         except (OSError, ArquivoRecusado) as erro:

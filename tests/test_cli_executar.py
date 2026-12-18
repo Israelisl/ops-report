@@ -1,7 +1,9 @@
 import contextlib
+import fcntl
 import io
 import json
 import logging
+import os
 import re
 import stat
 import tempfile
@@ -326,6 +328,46 @@ class TesteLinhaFinal(BaseExecutar):
         self.usar_dados("limpos")
         self.patch(cli, "gravar_resumo", side_effect=OSError("disco cheio"))
         self.assertEqual(self.ultima_linha(), (models.STATUS_FALHA, 0))
+
+
+class TesteExecucaoSimultanea(BaseExecutar):
+    def ocupar_trava(self) -> None:
+        descritor = os.open(
+            self.dados / cli.ARQUIVO_TRAVA, os.O_RDWR | os.O_CREAT, 0o600
+        )
+        self.addCleanup(os.close, descritor)
+        fcntl.flock(descritor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_segunda_execucao_sai_com_1_sem_log_nem_saida(self):
+        self.usar_dados("limpos")
+        self.ocupar_trava()
+        codigo, texto = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("outra execução", texto)
+        self.assertFalse((self.dados / "output").exists())
+        self.assertFalse((self.dados / "logs").exists())
+        self.verificar.assert_not_called()
+
+    def test_trava_liberada_no_fim_permite_a_execucao_seguinte(self):
+        self.usar_dados("limpos")
+        self.assertEqual(self.executar()[0], 0)
+        self.assertEqual(self.executar()[0], 0)
+
+    def test_trava_que_e_link_sai_com_1_sem_tocar_no_alvo(self):
+        self.usar_dados("limpos")
+        alvo = self.raiz / "alvo.txt"
+        alvo.write_text("original")
+        (self.dados / cli.ARQUIVO_TRAVA).symlink_to(alvo)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(alvo.read_text(), "original")
+        self.assertFalse((self.dados / "output").exists())
+
+    def test_trava_em_0600_e_data_em_0700(self):
+        self.executar()
+        trava = self.dados / cli.ARQUIVO_TRAVA
+        self.assertEqual(stat.S_IMODE(trava.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.dados.stat().st_mode), 0o700)
 
 
 if __name__ == "__main__":

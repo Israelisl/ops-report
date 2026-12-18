@@ -204,6 +204,34 @@ class TesteProcessoMorto(BasePontaAPonta):
         self.assertIn(self.resumo(nova[0])["status"], models.STATUS_EXECUCAO)
 
 
+class TesteExecucaoSimultanea(BasePontaAPonta):
+    def test_duas_execucoes_ao_mesmo_tempo_a_segunda_sai_com_1(self):
+        self.usar_dados("com_erros")
+        saida = self.raiz / "data" / "output"
+        primeira = subprocess.Popen(  # nosec B603
+            [sys.executable, "-m", "ops_report", "executar", "--env", str(self.env)],
+            cwd=self.raiz,
+            env=self.ambiente(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(primeira.wait, TEMPO_MAXIMO)
+        prazo = time.monotonic() + 30
+        while not (saida.exists() and any(saida.iterdir())):
+            if time.monotonic() > prazo or primeira.poll() is not None:
+                break
+            time.sleep(0.05)
+        segunda = self.executar()
+        self.assertEqual(segunda.returncode, 1)
+        self.assertIn("outra execução", segunda.stderr)
+        self.assertEqual(primeira.wait(TEMPO_MAXIMO), 2)
+        self.assertEqual(len(self.pastas_de_execucao()), 1)
+        log = (self.raiz / "data" / "logs" / "ops-report.log").read_text()
+        run_id = self.pastas_de_execucao()[0].name
+        for linha in log.splitlines():
+            self.assertIn(f"run_id={run_id}", linha)
+
+
 @unittest.skipUnless(importlib.util.find_spec("bandit"), "bandit não instalado")
 class TesteSemShell(unittest.TestCase):
     def test_bandit_nao_acusa_shell_no_pacote(self):
