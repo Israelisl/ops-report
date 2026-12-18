@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hashlib
 import hmac
 import re
 import sqlite3
@@ -411,6 +412,29 @@ class TestCabecalhos(BasePainel):
         self.assertEqual(
             resposta.headers["Content-Security-Policy"], "default-src 'none'"
         )
+
+
+PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
+# Conferidos contra os releases @ibm/plex-sans@2.0.0 e @ibm/plex-mono@2.5.0
+# (packages/plex-*/fonts/split/woff2/). Fonte trocada precisa de hash novo.
+SHA256_FONTES = {
+    "IBMPlexSans-Regular-Latin1.woff2": "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f",
+    "IBMPlexSans-Medium-Latin1.woff2": "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a",
+    "IBMPlexMono-Regular-Latin1.woff2": "e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56",
+    "IBMPlexMono-Medium-Latin1.woff2": "41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d",
+}
+
+
+class TestFontesFixadas(unittest.TestCase):
+    def test_cada_fonte_tem_o_sha256_do_release(self):
+        for nome, esperado in SHA256_FONTES.items():
+            with self.subTest(fonte=nome):
+                conteudo = (PASTA_FONTES / nome).read_bytes()
+                self.assertEqual(hashlib.sha256(conteudo).hexdigest(), esperado)
+
+    def test_pasta_de_fontes_so_tem_as_fixadas_e_a_licenca(self):
+        presentes = {c.name for c in PASTA_FONTES.iterdir()}
+        self.assertEqual(presentes, set(SHA256_FONTES) | {"OFL.txt"})
 
 
 class TestEstatico(BasePainel):
