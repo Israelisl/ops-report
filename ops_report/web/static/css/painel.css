@@ -1,0 +1,68 @@
+/* Painel do ops-report. Tokens em três níveis: primitivos (valor bruto),
+   semânticos (--cor-*, papel no tema) e de componente (--selo-*, --tabela-*).
+   Fora deste bloco, as regras só usam semânticos e de componente. Cada par
+   de cor é conferido por python -m scripts.contraste. */
+:root {
+  color-scheme: light dark;
+
+  /* Primitivos: claro */
+  --areia-50: #FCFBF8;
+  --areia-100: #F7F5EF;
+  --areia-300: #D9D8CD;
+  --oliva-600: #62645A;
+  --oliva-900: #24251F;
+  --petroleo-700: #0E6F86;
+  --verde-50: #E3F1E6;
+  --verde-800: #1E6B3A;
+  --pedra-100: #ECEBE4;
+  --pedra-800: #3F4139;
+  --ambar-50: #FBEFD9;
+  --ambar-800: #7A4A00;
+  --vermelho-50: #FBE4E2;
+  --vermelho-800: #9B1C1C;
+
+  /* Primitivos: escuro */
+  --noite-900: #1B1C17;
+  --noite-800: #23251E;
+  --noite-600: #3A3C31;
+  --cinza-400: #A2A495;
+  --cinza-100: #E9E8DE;
+  --petroleo-300: #5CC0D6;
+  --verde-900: #1F3326;
+  --verde-300: #8FD4A4;
+  --pedra-900: #2E3028;
+  --pedra-200: #D0CFC4;
+  --ambar-900: #352A14;
+  --ambar-300: #F2C46B;
+  --vermelho-900: #3A1D1B;
+  --vermelho-300: #F59A92;
+
+  /* Semânticos: light-dark(claro, escuro) */
+  --cor-fundo: light-dark(var(--areia-100), var(--noite-900));
+  --cor-superficie: light-dark(var(--areia-50), var(--noite-800));
+  --cor-texto: light-dark(var(--oliva-900), var(--cinza-100));
+  --cor-texto-secundario: light-dark(var(--oliva-600), var(--cinza-400));
+  --cor-borda: light-dark(var(--areia-300), var(--noite-600));
+  --cor-acento: light-dark(var(--petroleo-700), var(--petroleo-300));
+  --cor-foco: light-dark(var(--petroleo-700), var(--petroleo-300));
+  --cor-sucesso-texto: light-dark(var(--verde-800), var(--verde-300));
+  --cor-sucesso-fundo: light-dark(var(--verde-50), var(--verde-900));
+  --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-200));
+  --cor-neutro-fundo: light-dark(var(--pedra-100), var(--pedra-900));
+  --cor-alerta-texto: light-dark(var(--ambar-800), var(--ambar-300));
+  --cor-alerta-fundo: light-dark(var(--ambar-50), var(--ambar-900));
+  --cor-erro-texto: light-dark(var(--vermelho-800), var(--vermelho-300));
+  --cor-erro-fundo: light-dark(var(--vermelho-50), var(--vermelho-900));
+
+  /* Componente */
+  --tabela-borda: var(--cor-borda);
+  --tabela-cabecalho: var(--cor-texto-secundario);
+  --selo-sucesso-texto: var(--cor-sucesso-texto);
+  --selo-sucesso-fundo: var(--cor-sucesso-fundo);
+  --selo-neutro-texto: var(--cor-neutro-texto);
+  --selo-neutro-fundo: var(--cor-neutro-fundo);
+  --selo-alerta-texto: var(--cor-alerta-texto);
+  --selo-alerta-fundo: var(--cor-alerta-fundo);
+  --selo-erro-texto: var(--cor-erro-texto);
+  --selo-erro-fundo: var(--cor-erro-fundo);
+}
