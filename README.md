@@ -6,7 +6,7 @@ O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida
 
 Todos os dados do projeto (entregas, motoristas, placas, notas fiscais, fotos, logs e endereços de e-mail) são sintéticos e fictícios, criados pelo gerador ou escritos à mão para os testes. Os nomes de cidades são municípios reais, usados só como rótulo. Qualquer semelhança com pessoas, veículos ou empresas reais é coincidência.
 
-**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos, o relatório em PDF e o envio por e-mail.
+**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos, o relatório em PDF, o envio por e-mail, o health check e a CLI que junta tudo numa execução diária.
 
 ## Requisitos
 
@@ -32,7 +32,7 @@ chmod 600 .env
 Todos os dados são sintéticos. Para gerá-los em `data/input/`:
 
 ```bash
-python -m ops_report.generator
+python -m ops_report gerar
 ```
 
 | Opção | Padrão | Efeito |
@@ -152,6 +152,59 @@ Os limites são percentuais de 0 a 100, com até duas casas decimais. Sinal, `na
 - Um alerta igual ao anterior (mesmas métricas fora do limite) não é reenviado antes de 1 hora. O horário do último envio fica em `data/health_estado.json`, com permissão `0600`, e só é gravado quando o e-mail sai. Se esse arquivo estiver ilegível, adulterado, com permissão aberta ou com horário no futuro, ele é ignorado e o alerta é enviado.
 
 O comando termina com código 0 quando tudo está ok, 1 em alerta e 2 com configuração inválida.
+
+## Execução diária
+
+```bash
+python -m ops_report gerar
+python -m ops_report executar
+```
+
+O `executar` roda o fluxo inteiro, nesta ordem: confere o `.env`, faz o health check (com alerta por e-mail se passar do limite), valida o CSV, analisa o log, processa as fotos das entregas válidas, gera o PDF, envia o PDF por e-mail e grava o resumo. Os caminhos são relativos à pasta atual: rode da raiz do projeto.
+
+| Opção | Padrão | Efeito |
+|---|---|---|
+| `--env ARQUIVO` | `.env` da raiz do projeto | Arquivo de configuração |
+| `--nivel-log NÍVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` ou `ERROR` |
+
+`data/` precisa ser do próprio usuário e fechada (`0700`); `logs/` e `output/` não podem ter escrita para grupo ou outros. Se `data/` já existir aberta (por exemplo, criada à mão com `0755`), `gerar` e `executar` saem com código 1 e pedem `chmod 700 data`; nada é alterado sozinho.
+
+Cada execução recebe um `run_id` novo (horário UTC e 8 dígitos hexadecimais aleatórios), que nunca vem de fora. A saída fica numa pasta só dela:
+
+```
+data/output/<run_id>/
+├── imagens/               fotos reduzidas
+│   └── miniaturas/
+├── relatorio-AAAA-MM-DD-<run_id>.pdf
+└── resumo-<run_id>.json
+```
+
+O resumo traz o `run_id`, início e fim em UTC (ISO 8601), as contagens (entregas, válidas, rejeitadas, falhas técnicas, fotos processadas e recusadas), o status, os avisos e os números do health check. Nenhum texto do CSV entra no resumo. PDF, resumo e log são gravados em `0600`, e o PDF e o resumo de forma atômica.
+
+| Código | Status no resumo | Quando |
+|---|---|---|
+| `0` | `concluido` ou `concluido_com_avisos` | Sem rejeições |
+| `1` | `falha` | Configuração inválida, CSV ausente ou ilegível, pasta de saída recusada, resumo não gravado ou outra execução em andamento (essa sai sem resumo) |
+| `2` | `concluido_com_rejeicoes` | Alguma linha rejeitada, linha com falha técnica ou foto recusada |
+
+Falha no e-mail, no health check (`psutil`), no envio do alerta de saúde, na análise do log, na pasta das fotos ou no PDF não derruba a execução: vira um aviso no log e no resumo, e o status passa a `concluido_com_avisos`.
+
+Duas execuções ao mesmo tempo não são permitidas: o `executar` segura a trava `data/.executar.trava` do início ao fim, e a segunda instância sai com código 1 antes de criar log ou saída. Sem a trava, as duas rotacionariam o mesmo log, e as linhas escritas num arquivo que a outra já apagou se perderiam.
+
+O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o horário UTC em toda linha. A última linha de cada execução é `execução terminada: status <status>, <N> aviso(s)`. O arquivo é rotacionado a cada 1 MiB, guardando 5 anteriores, todos em `0600`. Valores do CSV aparecem escapados (`%r`), então uma quebra de linha no dado não cria uma linha falsa no log. Senha e texto de resposta do servidor nunca vão para o log.
+
+### `scripts/run_daily.sh`
+
+É o que o cron chama. Funciona de qualquer pasta, porque entra na raiz do projeto (a pasta acima de `scripts/`) antes de tudo:
+
+```bash
+/caminho/do/ops-report/scripts/run_daily.sh
+```
+
+- usa `set -euo pipefail` e `umask 077`, recusa rodar como root e cria `data/` em `0700`;
+- segura `data/.run.lock` com `flock -n`: se outra execução estiver em andamento, sai com código 1 sem fazer nada; se o lock ou `data/` forem link, também;
+- ativa o `.venv`, roda o `executar` com os argumentos recebidos, registra o código de saída e termina com esse mesmo código;
+- apaga de `data/output/` as pastas de execução com mais de 30 dias. Só pastas com nome no formato do `run_id` entram; links, arquivos e pastas com outro nome ficam intactos, e nenhum link é seguido.
 
 ## Verificações
 

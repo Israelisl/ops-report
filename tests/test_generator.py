@@ -18,7 +18,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import arquivos, generator
+from ops_report import arquivos, cli, generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 from tests.apoio import umask
 
@@ -138,6 +138,26 @@ class TesteGerar(unittest.TestCase):
         pasta = self.raiz / nome
         generator.gerar(pasta, **opcoes)
         return pasta
+
+    def test_pasta_de_dados_aberta_e_recusada_sem_gerar_nada(self):
+        dados = self.raiz / "data"
+        dados.mkdir()
+        dados.chmod(0o755)
+        with self.assertRaises(ValueError) as erro:
+            generator.gerar(dados / "input")
+        self.assertIn("chmod 700 data", str(erro.exception))
+        self.assertEqual(list(dados.iterdir()), [])
+
+    def test_pasta_de_dados_de_outro_usuario_e_recusada(self):
+        dados = self.raiz / "data"
+        dados.mkdir(mode=0o700)
+        with (
+            mock.patch.object(arquivos.os, "geteuid", return_value=os.geteuid() + 1),
+            self.assertRaises(ValueError) as erro,
+        ):
+            generator.gerar(dados / "input")
+        self.assertIn("outro usuário", str(erro.exception))
+        self.assertEqual(list(dados.iterdir()), [])
 
     def test_mesma_seed_gera_arquivos_identicos(self):
         for maliciosos in (False, True):
@@ -270,6 +290,7 @@ class TesteGravacaoSegura(unittest.TestCase):
         self.addCleanup(temporaria.cleanup)
         self.raiz = Path(temporaria.name)
         self.pasta = self.raiz / "data" / "input"
+        self.pasta.parent.mkdir(mode=0o700)
 
     def modo(self, caminho: Path) -> int:
         return stat.S_IMODE(caminho.lstat().st_mode)
@@ -387,7 +408,7 @@ class TesteTravaDeGeracao(unittest.TestCase):
             contextlib.redirect_stderr(erro),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            codigo = generator.main([])
+            codigo = cli.main(["gerar"])
         return codigo, erro.getvalue()
 
     def ocupar_trava(self) -> int:
@@ -446,7 +467,7 @@ class TesteMensagemDeUso(unittest.TestCase):
     def test_ajuda_avisa_que_data_input_e_substituida_por_inteiro(self):
         saida = io.StringIO()
         with contextlib.redirect_stdout(saida):
-            self.assertEqual(generator.main(["--help"]), 0)
+            self.assertEqual(cli.main(["gerar", "--help"]), 0)
         texto = " ".join(saida.getvalue().split())
         self.assertIn("data/input é substituída por inteiro", texto)
         self.assertIn("arquivos de fora do gerador são apagados", texto)
@@ -500,7 +521,7 @@ class TesteLimparSobras(unittest.TestCase):
         self.addCleanup(temporaria.cleanup)
         self.raiz = Path(temporaria.name)
         self.dados = self.raiz / "data"
-        self.dados.mkdir()
+        self.dados.mkdir(mode=0o700)
         self.fd = os.open(self.dados, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, self.fd)
 

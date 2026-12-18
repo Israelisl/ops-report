@@ -1,11 +1,19 @@
 import re
 import secrets
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 STATUS_PERMITIDOS = ("entregue", "pendente", "devolvida")
 TAMANHO_VALOR_REJEICAO = 200
+FORMATO_HORARIO_UTC = "%Y-%m-%dT%H:%M:%SZ"
+
+STATUS_CONCLUIDO = "concluido"
+STATUS_AVISOS = "concluido_com_avisos"
+STATUS_REJEICOES = "concluido_com_rejeicoes"
+STATUS_FALHA = "falha"
+STATUS_EXECUCAO = (STATUS_CONCLUIDO, STATUS_AVISOS, STATUS_REJEICOES, STATUS_FALHA)
 
 # Identificador de cada execução: horário UTC e 8 dígitos hexadecimais
 # aleatórios. Entra em nome de arquivo, banco e log, então todo ponto de uso
@@ -61,3 +69,68 @@ class Rejeicao:
     def __post_init__(self) -> None:
         valor = texto_visivel(self.valor[:TAMANHO_VALOR_REJEICAO])
         object.__setattr__(self, "valor", valor[:TAMANHO_VALOR_REJEICAO])
+
+
+def status_da_execucao(falhou: bool, ocorrencias: int, avisos: Sequence[str]) -> str:
+    """Falha técnica fatal vence rejeição, que vence aviso."""
+    if falhou:
+        return STATUS_FALHA
+    if ocorrencias:
+        return STATUS_REJEICOES
+    return STATUS_AVISOS if avisos else STATUS_CONCLUIDO
+
+
+@dataclass(frozen=True)
+class Contagens:
+    entregas: int = 0
+    validas: int = 0
+    rejeitadas: int = 0
+    falhas_tecnicas: int = 0
+    fotos_processadas: int = 0
+    fotos_rejeitadas: int = 0
+
+    @property
+    def ocorrencias(self) -> int:
+        """Linhas e fotos que não entraram no relatório."""
+        return self.rejeitadas + self.falhas_tecnicas + self.fotos_rejeitadas
+
+
+def _utc(horario: datetime) -> str:
+    if horario.utcoffset() != timedelta(0):
+        raise ValueError("horário do resumo precisa estar em UTC")
+    return f"{horario:{FORMATO_HORARIO_UTC}}"
+
+
+@dataclass(frozen=True)
+class ResumoExecucao:
+    """Só contagens, status, avisos de texto fixo e números do health check.
+
+    Nenhum texto do CSV, do log ou das imagens entra aqui.
+    """
+
+    run_id: str
+    inicio: datetime
+    fim: datetime
+    contagens: Contagens
+    status: str
+    avisos: tuple[str, ...] = ()
+    health: dict | None = None
+
+    def __post_init__(self) -> None:
+        if not RUN_ID.fullmatch(self.run_id):
+            raise ValueError("run_id fora do padrão")
+        if self.status not in STATUS_EXECUCAO:
+            raise ValueError("status desconhecido")
+        _utc(self.inicio)
+        _utc(self.fim)
+
+    def para_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "inicio": _utc(self.inicio),
+            "fim": _utc(self.fim),
+            "contagens": asdict(self.contagens),
+            "status": self.status,
+            "avisos": list(self.avisos),
+            "health": self.health,
+        }

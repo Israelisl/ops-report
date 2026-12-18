@@ -202,6 +202,29 @@ class BaseVerificar(unittest.TestCase):
         return mensagem.get_content()
 
 
+class TestAlertaNaoEnviado(BaseVerificar):
+    def test_envio_do_alerta_que_falha_fica_marcado(self):
+        self.enviar.return_value = False
+        saude = self.rodar(cpu=95.0)
+        self.assertTrue(saude.alerta_nao_enviado)
+        self.assertFalse(self.estado.exists())
+
+    def test_alerta_enviado_nao_fica_marcado(self):
+        self.assertFalse(self.rodar(cpu=95.0).alerta_nao_enviado)
+
+    def test_sem_alerta_nao_fica_marcado(self):
+        self.assertFalse(self.rodar().alerta_nao_enviado)
+        self.enviar.assert_not_called()
+
+    def test_alerta_repetido_no_intervalo_nao_e_falha(self):
+        self.rodar(cpu=95.0)
+        self.agora += 60
+        self.enviar.return_value = False
+        saude = self.rodar(cpu=96.0)
+        self.assertFalse(saude.alerta_nao_enviado)
+        self.assertEqual(self.enviar.call_count, 1)
+
+
 class TestVerificar(BaseVerificar):
     def test_normal_nao_envia_nem_grava_estado(self):
         saude = self.rodar()
@@ -273,7 +296,7 @@ class TestVerificar(BaseVerificar):
         self.assertEqual(self.enviar.call_count, 2)
 
     def test_falha_ao_gravar_estado_vira_aviso(self):
-        self.estado.parent.mkdir()
+        self.estado.parent.mkdir(mode=0o700)
         self.estado.with_name(self.estado.name + ".0badcafe.tmp").write_text("")
         with (
             mock.patch(
@@ -294,6 +317,15 @@ class TestVerificar(BaseVerificar):
         self.assertEqual(saude.estado, "alerta")
         self.assertIn("ArquivoRecusado", "\n".join(logs.output))
         self.assertEqual(list(fora.iterdir()), [])
+
+    def test_pasta_do_estado_aberta_vira_aviso_sem_gravar(self):
+        self.estado.parent.mkdir(mode=0o700)
+        self.estado.parent.chmod(0o755)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            saude = self.rodar(cpu=95.0)
+        self.assertEqual(saude.estado, "alerta")
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+        self.assertEqual(list(self.estado.parent.iterdir()), [])
 
 
 class TestEstadoHostil(BaseVerificar):
@@ -356,13 +388,14 @@ class TestEstadoHostil(BaseVerificar):
         self.assertNotIn("0666", texto)
 
     def test_estado_que_e_diretorio_e_ignorado(self):
-        self.estado.mkdir(parents=True)
+        self.estado.parent.mkdir(mode=0o700)
+        self.estado.mkdir()
         with self.assertLogs("ops_report.health", "WARNING"):
             self.rodar(cpu=95.0)
         self.enviar.assert_called_once()
 
     def test_estado_que_e_fifo_nao_trava(self):
-        self.estado.parent.mkdir()
+        self.estado.parent.mkdir(mode=0o700)
         os.mkfifo(self.estado, 0o600)
         self.assertEnviaComAviso()
 
