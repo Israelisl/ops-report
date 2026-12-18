@@ -820,7 +820,8 @@ class TestLinhaDaLista(BasePainel):
             '<rect class="barra-falhas" x="120" width="0" height="8"/>', self.corpo
         )
         self.assertIn(
-            '<span class="resultado-texto">2 válidas · 1 rejeitada</span>', self.corpo
+            '<span class="resultado-texto">2\u00a0válidas · 1\u00a0rejeitada</span>',
+            self.corpo,
         )
         self.assertIn('<th scope="col">Resultado</th>', self.html)
 
@@ -855,15 +856,16 @@ class TestTextoDoResultado(unittest.TestCase):
 
     def test_plural_singular_e_falhas_so_quando_ha(self):
         self.assertEqual(
-            texto_resultado(self.contagens(196, 4, 0)), "196 válidas · 4 rejeitadas"
+            texto_resultado(self.contagens(196, 4, 0)),
+            "196\u00a0válidas · 4\u00a0rejeitadas",
         )
         self.assertEqual(
             texto_resultado(self.contagens(1, 1, 1)),
-            "1 válida · 1 rejeitada · 1 falha técnica",
+            "1\u00a0válida · 1\u00a0rejeitada · 1\u00a0falha\u00a0técnica",
         )
         self.assertEqual(
             texto_resultado(self.contagens(0, 0, 2)),
-            "0 válidas · 0 rejeitadas · 2 falhas técnicas",
+            "0\u00a0válidas · 0\u00a0rejeitadas · 2\u00a0falhas\u00a0técnicas",
         )
 
     def test_rotulo_da_barra_traz_as_tres_partes(self):
@@ -874,7 +876,8 @@ class TestTextoDoResultado(unittest.TestCase):
 
     def test_contagem_fora_do_tipo_vira_zero(self):
         self.assertEqual(
-            texto_resultado(self.contagens("<b>", -1, None)), "0 válidas · 0 rejeitadas"
+            texto_resultado(self.contagens("<b>", -1, None)),
+            "0\u00a0válidas · 0\u00a0rejeitadas",
         )
 
 

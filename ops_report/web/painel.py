@@ -184,11 +184,14 @@ def _partes_resultado(contagens: dict) -> list[str]:
 
 
 def texto_resultado(contagens: dict) -> str:
-    """Texto ao lado da barra: válidas e rejeitadas, e as falhas quando há."""
+    """Texto ao lado da barra: válidas e rejeitadas, e as falhas quando há.
+
+    Espaço inseparável dentro de cada parte: a linha só quebra depois do "·".
+    """
     partes = _partes_resultado(contagens)
     if not db.inteiro_lido(contagens.get("falhas_tecnicas")):
         partes = partes[:2]
-    return " \u00b7 ".join(partes)
+    return " \u00b7 ".join(parte.replace(" ", "\u00a0") for parte in partes)
 
 
 def rotulo_barra(contagens: dict) -> str:

@@ -310,15 +310,21 @@ h2 {
 }
 
 .tabela-execucoes td.resultado {
-  padding-right: 5.5rem;
+  padding-right: 5rem;
+}
+
+.tabela-execucoes td.resultado,
+.tabela-execucoes td[data-rotulo="Início"] {
+  min-width: 10rem;
 }
 
 /* Barra de proporção: SVG com larguras inteiras vindas do servidor. */
 .resultado-conteudo {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
+  align-items: flex-start;
+  gap: 0.375rem;
 }
 
 .barra {
@@ -344,7 +350,6 @@ h2 {
 
 .resultado-texto {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .resumo {
@@ -474,6 +479,7 @@ h3 {
 }
 
 .resumo-geral {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   margin-bottom: 0.5rem;
 }
 
