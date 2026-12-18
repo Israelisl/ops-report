@@ -510,21 +510,34 @@ class TesteDestinoDoPdf(unittest.TestCase):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertFalse(alvo.exists())
 
-    def test_temporario_que_ja_e_link_simbolico_e_recusado(self):
-        alvo = self.fora / "alvo.pdf"
-        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
-        with self.assertRaisesRegex(ValueError, "link simbólico"):
-            report_pdf.gerar_pdf(preparar(), self.pasta)
-        self.assertFalse(alvo.exists())
-        self.assertFalse((self.pasta / self.nome).exists())
+    def test_link_antigo_com_nome_fixo_nao_impede_o_pdf_nem_e_tocado(self):
+        for alvo in (self.fora / "alvo.pdf", self.pasta / "outro.pdf"):
+            with self.subTest(alvo=alvo.parent.name):
+                alvo.write_bytes(b"original")
+                link = self.pasta / f"{self.nome}.tmp"
+                link.symlink_to(alvo)
+                try:
+                    caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+                    self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(alvo.read_bytes(), b"original")
+                finally:
+                    link.unlink()
+                    (self.pasta / self.nome).unlink(missing_ok=True)
 
-    def test_temporario_que_ja_e_link_para_dentro_da_pasta_tambem_e_recusado(self):
-        alvo = self.pasta / "outro.pdf"
+    def test_link_com_o_nome_sorteado_e_recusado_sem_escrever_no_alvo(self):
+        alvo = self.fora / "alvo.pdf"
         alvo.write_bytes(b"original")
-        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
-        with self.assertRaisesRegex(ValueError, "link simbólico"):
+        (self.pasta / f"{self.nome}.0badcafe.tmp").symlink_to(alvo)
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex", return_value="0badcafe"
+            ),
+            self.assertRaisesRegex(ValueError, "já existe"),
+        ):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
+        self.assertFalse((self.pasta / self.nome).exists())
 
     def test_temporario_existente_nao_e_sobrescrito(self):
         # Um hardlink com o nome do .tmp apontaria para um arquivo de fora.
