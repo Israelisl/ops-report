@@ -1,7 +1,9 @@
+import contextlib
 import os
 import stat
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 
 class ArquivoRecusado(Exception):
@@ -40,3 +42,27 @@ def abrir_arquivo_comum(
         arquivo.close()
         raise
     return arquivo
+
+
+@contextlib.contextmanager
+def gravacao_atomica(destino: Path) -> Iterator[BinaryIO]:
+    """Entrega um temporário ao lado do destino, em 0600, e o troca pelo destino.
+
+    O O_CREAT | O_EXCL não segue link e levanta FileExistsError se algo já tem
+    o nome do temporário, sem tocar nele. O replace() troca o próprio destino,
+    mesmo que seja um link, em vez de gravar através dele. Em erro, o
+    temporário só é apagado se ainda for o arquivo que este processo criou.
+    """
+    temporario = destino.with_name(destino.name + ".tmp")
+    descritor = os.open(temporario, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    criado = os.fstat(descritor)
+    try:
+        with os.fdopen(descritor, "wb") as arquivo:
+            yield arquivo
+        os.replace(temporario, destino)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            atual = os.lstat(temporario)
+            if (atual.st_dev, atual.st_ino) == (criado.st_dev, criado.st_ino):
+                os.unlink(temporario)
+        raise

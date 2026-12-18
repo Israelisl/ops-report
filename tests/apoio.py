@@ -64,3 +64,12 @@ def stat_falso(caminho: Path, tamanho: int, regular: bool = True) -> os.stat_res
         campos[0] = stat.S_IFREG | 0o600
     campos[6] = tamanho
     return os.stat_result(campos)
+
+
+@contextlib.contextmanager
+def umask(valor: int):
+    anterior = os.umask(valor)
+    try:
+        yield
+    finally:
+        os.umask(anterior)

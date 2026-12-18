@@ -1,4 +1,5 @@
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from unittest import mock
 from PIL import Image
 
 from ops_report import generator, images
+from tests.apoio import umask
 
 
 class BaseComPastas(unittest.TestCase):
@@ -251,6 +253,71 @@ class TesteProcessarImagens(BaseComPastas):
             resultado.rejeicoes,
             [images.RejeicaoImagem("a.png", "saída a.jpg já usada por outra foto")],
         )
+
+
+class TesteGravacaoDasSaidas(BaseComPastas):
+    """Saída de imagem com permissão restrita e sem gravar através de link."""
+
+    def setUp(self):
+        super().setUp()
+        self.saida = self.raiz / "saida"
+        self.fora = self.raiz / "fora.txt"
+        self.fora.write_bytes(b"original")
+        salvar(self.origem / "a.jpg", "JPEG")
+        salvar(self.origem / "b.jpg", "JPEG")
+
+    def processar(self, nomes=("a.jpg", "b.jpg")):
+        return images.processar_imagens(self.origem, list(nomes), self.saida)
+
+    def modo(self, caminho: Path) -> int:
+        return stat.S_IMODE(caminho.lstat().st_mode)
+
+    def test_jpeg_e_miniatura_saem_com_0600_e_pastas_novas_com_0750(self):
+        with umask(0):
+            [processada] = self.processar(["a.jpg"]).processadas
+        self.assertEqual(self.modo(processada.imagem), 0o600)
+        self.assertEqual(self.modo(processada.miniatura), 0o600)
+        self.assertEqual(self.modo(self.saida), 0o750)
+        self.assertEqual(self.modo(self.saida / "miniaturas"), 0o750)
+
+    def conferir_link_trocado(self, destino: Path) -> None:
+        (self.saida / "miniaturas").mkdir(parents=True)
+        destino.symlink_to(self.fora)
+        resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.rejeicoes, [])
+        self.assertEqual(self.fora.read_bytes(), b"original")
+        self.assertFalse(destino.is_symlink())
+        with Image.open(destino) as imagem:
+            self.assertEqual(imagem.format, "JPEG")
+
+    def test_link_com_nome_do_jpeg_e_trocado_sem_escrever_no_alvo(self):
+        self.conferir_link_trocado(self.saida / "a.jpg")
+
+    def test_link_com_nome_da_miniatura_e_trocado_sem_escrever_no_alvo(self):
+        self.conferir_link_trocado(self.saida / "miniaturas" / "a.jpg")
+
+    def test_temporario_existente_recusa_a_foto_e_o_lote_segue(self):
+        self.saida.mkdir()
+        temporario = self.saida / "a.jpg.tmp"
+        temporario.symlink_to(self.fora)
+        with self.assertLogs("ops_report.images", "WARNING"):
+            resultado = self.processar()
+        self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
+        [rejeicao] = resultado.rejeicoes
+        self.assertEqual(rejeicao.nome, "a.jpg")
+        self.assertIn("temporário", rejeicao.motivo)
+        self.assertTrue(temporario.is_symlink())
+        self.assertEqual(self.fora.read_bytes(), b"original")
+        self.assertFalse((self.saida / "a.jpg").exists())
+
+    def test_pasta_de_miniaturas_que_e_link_para_fora_e_recusada(self):
+        outra = self.raiz / "outra"
+        outra.mkdir()
+        self.saida.mkdir()
+        (self.saida / "miniaturas").symlink_to(outra)
+        with self.assertRaisesRegex(ValueError, "miniaturas"):
+            self.processar()
+        self.assertEqual(list(outra.iterdir()), [])
 
 
 class TesteImagensDoGerador(unittest.TestCase):

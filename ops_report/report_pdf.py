@@ -22,6 +22,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from ops_report.arquivos import gravacao_atomica
 from ops_report.images import ResultadoImagens
 from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
@@ -278,16 +279,12 @@ def destino_pdf(pasta: Path, nome: str) -> tuple[Path, Path]:
 def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     """Grava o relatório em pasta e devolve o caminho do PDF.
 
-    O PDF é montado num arquivo temporário e só então renomeado, para nunca
+    O PDF é montado num temporário em 0600 e só então renomeado, para nunca
     deixar um relatório pela metade com o nome final. O temporário é criado
-    com "xb" (O_CREAT | O_EXCL): se algo já existe com esse nome, mesmo um
-    link criado depois da conferência ou um hardlink, nada é sobrescrito.
+    com O_CREAT | O_EXCL: se algo já existe com esse nome, mesmo um link
+    criado depois da conferência ou um hardlink, nada é sobrescrito.
     """
-    caminho, temporario = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
-    try:
-        arquivo = temporario.open("xb")
-    except FileExistsError:
-        raise ValueError("arquivo temporário do PDF já existe") from None
+    caminho, _ = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
 
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
@@ -296,7 +293,7 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
         )
 
     try:
-        with arquivo:
+        with gravacao_atomica(caminho) as arquivo:
             documento = SimpleDocTemplate(
                 arquivo,
                 pagesize=A4,
@@ -310,7 +307,6 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             documento.build(
                 montar_story(dados), onFirstPage=rodape, onLaterPages=rodape
             )
-        temporario.replace(caminho)
-    finally:
-        temporario.unlink(missing_ok=True)
+    except FileExistsError:
+        raise ValueError("arquivo temporário do PDF já existe") from None
     return caminho

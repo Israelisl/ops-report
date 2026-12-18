@@ -1,6 +1,7 @@
 import base64
 import dataclasses
 import re
+import stat
 import tempfile
 import time
 import unittest
@@ -17,7 +18,7 @@ from ops_report import logs, models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
-from tests.apoio import escrever_log_de_tipos_distintos, limite_de_tempo
+from tests.apoio import escrever_log_de_tipos_distintos, limite_de_tempo, umask
 
 RUN_ID = "20261217T060000Z-ab12cd34"
 DATA = date(2026, 12, 17)
@@ -498,6 +499,11 @@ class TesteDestinoDoPdf(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "já existe"):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_pdf_sai_com_modo_0600_mesmo_com_umask_zero(self):
+        with umask(0):
+            caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(stat.S_IMODE(caminho.stat().st_mode), 0o600)
 
     def test_pdf_valido_fica_so_na_pasta_e_sem_temporario(self):
         caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
