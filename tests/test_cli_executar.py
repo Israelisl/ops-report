@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import logging
+import re
 import stat
 import tempfile
 import unittest
@@ -275,6 +276,38 @@ class TesteSaida(BaseExecutar):
         handlers = list(logging.getLogger("ops_report").handlers)
         self.executar()
         self.assertEqual(logging.getLogger("ops_report").handlers, handlers)
+
+
+class TesteLinhaFinal(BaseExecutar):
+    FINAL = r"\Aexecução terminada: status (\w+), ([0-9]+) aviso\(s\)\Z"
+
+    def ultima_linha(self) -> tuple[str, int]:
+        with self.assertLogs("ops_report.cli", "INFO") as capturado:
+            self.executar()
+        mensagem = capturado.records[-1].getMessage()
+        self.assertRegex(mensagem, self.FINAL)
+        status, avisos = re.fullmatch(self.FINAL, mensagem).groups()
+        return status, int(avisos)
+
+    def test_ultima_linha_tem_status_e_quantidade_de_avisos(self):
+        self.usar_dados("limpos")
+        self.enviar.return_value = False
+        self.assertEqual(self.ultima_linha(), (models.STATUS_AVISOS, 1))
+
+    def test_ultima_linha_tambem_na_falha_de_configuracao(self):
+        self.usar_dados("limpos")
+        self.escrever_env("SMTP_HOST=localhost\n")
+        self.assertEqual(self.ultima_linha(), (models.STATUS_FALHA, 0))
+
+    def test_ultima_linha_tambem_com_pasta_de_saida_recusada(self):
+        self.usar_dados("limpos")
+        (self.dados / "output").symlink_to(self.raiz)
+        self.assertEqual(self.ultima_linha(), (models.STATUS_FALHA, 0))
+
+    def test_ultima_linha_com_resumo_nao_gravado_diz_falha(self):
+        self.usar_dados("limpos")
+        self.patch(cli, "gravar_resumo", side_effect=OSError("disco cheio"))
+        self.assertEqual(self.ultima_linha(), (models.STATUS_FALHA, 0))
 
 
 if __name__ == "__main__":

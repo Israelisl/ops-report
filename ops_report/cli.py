@@ -170,7 +170,6 @@ class _Execucao:
         except (OSError, ArquivoRecusado, ValueError) as erro:
             logger.error("resumo não gravado: %s", type(erro).__name__)
             return STATUS_FALHA
-        logger.info("execução terminada: %s", status)
         return status
 
 
@@ -282,8 +281,12 @@ def executar(args: argparse.Namespace) -> int:
             pasta = _abrir_saida(DADOS, run_id)
         except (OSError, ArquivoRecusado) as erro:
             logger.error("pasta de saída recusada: %s", type(erro).__name__)
-            return 1
-        status = _fluxo(_Execucao(run_id, inicio, pasta), args.env, DADOS)
+            status, avisos = STATUS_FALHA, 0
+        else:
+            execucao = _Execucao(run_id, inicio, pasta)
+            status = _fluxo(execucao, args.env, DADOS)
+            avisos = len(execucao.avisos)
+        logger.info("execução terminada: status %s, %d aviso(s)", status, avisos)
     if status == STATUS_FALHA:
         return 1
     if status == STATUS_REJEICOES:
