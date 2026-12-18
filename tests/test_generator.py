@@ -385,6 +385,21 @@ class TesteLimparSobras(unittest.TestCase):
             generator.limpar_sobras(self.fd, "input")
         self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
 
+    def test_gerar_remove_a_sobra_criada_a_mao(self):
+        sobra = self.sobra(".input.antiga-0123abcd")
+        generator.gerar(self.dados / "input")
+        self.assertFalse(sobra.exists())
+        self.assertTrue((self.dados / "input" / "entregas.csv").is_file())
+
+    def test_gerar_com_sobra_que_e_link_falha_sem_tocar_no_alvo(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        (self.dados / ".input.antiga-0123abcd").symlink_to(fora)
+        with self.assertRaisesRegex(ValueError, "sobra"):
+            generator.gerar(self.dados / "input")
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+
     def test_sem_sobras_nao_faz_nada(self):
         generator.limpar_sobras(self.fd, "input")
         self.assertEqual(list(self.dados.iterdir()), [])

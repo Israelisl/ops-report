@@ -281,6 +281,12 @@ def gerar(
 
     with contextlib.ExitStack() as pilha:
         dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA)
+        try:
+            limpar_sobras(dados, pasta.name)
+        except ArquivoRecusado:
+            raise ValueError(
+                "a sobra de uma troca anterior não pode ser link"
+            ) from None
         destino = _abrir(pilha, Path(pasta.name), "de destino", dentro=dados)
         imagens = _abrir(pilha, Path("imagens"), "de imagens", dentro=destino)
         gravar_csv(destino, "entregas.csv", entregas)
