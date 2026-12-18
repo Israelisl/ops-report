@@ -1,0 +1,103 @@
+import os
+import shutil
+import stat
+import subprocess  # nosec B404
+import tempfile
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+SCRIPT = RAIZ / "scripts" / "run_daily.sh"
+TEMPO_MAXIMO = 30
+
+# Faz o papel do python do venv: registra a chamada, cria um arquivo (para
+# conferir o umask), espera se pedido e sai com o código pedido.
+PYTHON_FALSO = """#!/usr/bin/env bash
+echo "$PWD $*" >> "$CHAMADAS"
+: > "$PWD/criado-pelo-python"
+sleep "${FALSO_DORMIR:-0}"
+exit "${FALSO_CODIGO:-0}"
+"""
+ACTIVATE_FALSO = 'PATH="$(dirname "${BASH_SOURCE[0]}"):$PATH"\n'
+
+
+class BaseRunDaily(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.base = Path(temporaria.name)
+        self.raiz = self.base / "projeto"
+        (self.raiz / "scripts").mkdir(parents=True)
+        shutil.copy(SCRIPT, self.raiz / "scripts" / "run_daily.sh")
+        binarios = self.raiz / ".venv" / "bin"
+        binarios.mkdir(parents=True)
+        (binarios / "activate").write_text(ACTIVATE_FALSO)
+        python = binarios / "python"
+        python.write_text(PYTHON_FALSO)
+        python.chmod(0o700)
+        self.chamadas = self.base / "chamadas.txt"
+        self.outra_pasta = self.base / "outra"
+        self.outra_pasta.mkdir()
+        self.dados = self.raiz / "data"
+        self.saida = self.dados / "output"
+
+    def ambiente(self, **extra: str) -> dict[str, str]:
+        return {"PATH": os.environ["PATH"], "CHAMADAS": str(self.chamadas)} | extra
+
+    def rodar(self, *argumentos: str, **extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 B607
+            ["bash", str(self.raiz / "scripts" / "run_daily.sh"), *argumentos],
+            cwd=self.outra_pasta,
+            env=self.ambiente(**extra),
+            capture_output=True,
+            text=True,
+            timeout=TEMPO_MAXIMO,
+            check=False,
+        )
+
+    def chamadas_feitas(self) -> list[str]:
+        if not self.chamadas.exists():
+            return []
+        return self.chamadas.read_text().splitlines()
+
+
+class TesteExecucao(BaseRunDaily):
+    def test_de_qualquer_pasta_roda_o_executar_na_raiz_e_repassa_o_codigo(self):
+        for codigo in ("0", "1", "2"):
+            with self.subTest(codigo=codigo):
+                resultado = self.rodar(FALSO_CODIGO=codigo)
+                self.assertEqual(resultado.returncode, int(codigo))
+                self.assertIn(f"terminou com código {codigo}", resultado.stdout)
+                self.assertRegex(resultado.stdout, r"[0-9-]{10}T[0-9:]{8}Z")
+        self.assertEqual(
+            self.chamadas_feitas(), [f"{self.raiz} -m ops_report executar"] * 3
+        )
+
+    def test_argumentos_sao_repassados_ao_executar(self):
+        self.rodar("--nivel-log", "DEBUG")
+        self.assertEqual(
+            self.chamadas_feitas(),
+            [f"{self.raiz} -m ops_report executar --nivel-log DEBUG"],
+        )
+
+    def test_umask_077_e_data_em_0700(self):
+        self.rodar()
+        criado = self.raiz / "criado-pelo-python"
+        self.assertEqual(stat.S_IMODE(criado.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.dados.stat().st_mode), 0o700)
+
+    def test_data_que_e_link_sai_sem_executar(self):
+        alvo = self.base / "alvo"
+        alvo.mkdir()
+        self.dados.symlink_to(alvo)
+        resultado = self.rodar()
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(self.chamadas_feitas(), [])
+        self.assertEqual(list(alvo.iterdir()), [])
+
+    def test_script_usa_modo_estrito(self):
+        self.assertIn("set -euo pipefail", SCRIPT.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
