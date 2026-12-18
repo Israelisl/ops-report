@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         config = carregar_smtp(args.env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
-        return 2
+        return 1
     assunto = f"ops-report: {args.pdf.stem}"[:MAX_ASSUNTO]
     corpo = "Relatório diário de entregas em anexo.\n"
     return 0 if enviar_relatorio(config, args.pdf, assunto, corpo) else 1

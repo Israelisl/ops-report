@@ -352,5 +352,27 @@ class TestFalhaDoPsutil(unittest.TestCase):
         self.assertNotIn("detalhe-secreto", "\n".join(logs.output))
 
 
+class TestMainConfigInvalida(unittest.TestCase):
+    def test_configuracao_invalida_sai_com_codigo_1(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for nome, conteudo, modo in (
+            ("ausente", None, 0o600),
+            ("permissao", "SMTP_HOST=localhost\n", 0o644),
+            ("incompleta", "SMTP_HOST=localhost\n", 0o600),
+            ("limite", "HEALTH_CPU_MAX=200\n", 0o600),
+        ):
+            with self.subTest(caso=nome):
+                env = pasta / nome
+                if conteudo is not None:
+                    env.write_text(conteudo)
+                    os.chmod(env, modo)
+                with (
+                    mock.patch("ops_report.health.psutil") as falso,
+                    mock.patch("sys.stderr"),
+                ):
+                    self.assertEqual(health.main(["--env", str(env)]), 1)
+                falso.cpu_percent.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

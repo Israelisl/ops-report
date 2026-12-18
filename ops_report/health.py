@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         config = carregar_smtp(args.env)
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
-        return 2
+        return 1
     saude = verificar(limites, config)
     return 0 if saude.estado == "ok" else 1
 

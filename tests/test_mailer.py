@@ -336,5 +336,28 @@ class TestEnviarRelatorio(BaseSmtp):
             self.assertFalse(self.relatorio())
 
 
+class TestMainConfigInvalida(unittest.TestCase):
+    def test_configuracao_invalida_sai_com_codigo_1(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pdf = pasta / NOME_PDF
+        pdf.write_bytes(PDF)
+        for nome, conteudo, modo in (
+            ("ausente", None, 0o600),
+            ("permissao", "SMTP_HOST=localhost\n", 0o644),
+            ("incompleta", "SMTP_HOST=localhost\n", 0o600),
+        ):
+            with self.subTest(caso=nome):
+                env = pasta / nome
+                if conteudo is not None:
+                    env.write_text(conteudo)
+                    os.chmod(env, modo)
+                with (
+                    mock.patch("ops_report.mailer.smtplib.SMTP") as classe,
+                    mock.patch("sys.stderr"),
+                ):
+                    self.assertEqual(mailer.main([str(pdf), "--env", str(env)]), 1)
+                classe.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
