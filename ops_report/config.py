@@ -40,6 +40,26 @@ MAX_URL = 2048
 # menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
 MIN_DISTINTOS_TOKEN = 16
 MIN_SENHA_PAINEL = 16
+MIN_DISTINTOS_SENHA = 10
+# Senha que contém uma destas palavras (sem diferença de maiúsculas) é fraca.
+# Só trechos de 5 ou mais caracteres: um sorteio praticamente nunca os forma,
+# e senha toda em sequência ("abcd...", "1234...") cai na regra de sequência.
+TRECHOS_FRACOS = (
+    "senha",
+    "password",
+    "passwd",
+    "admin",
+    "operador",
+    "painel",
+    "opsreport",
+    "ops-report",
+    "qwerty",
+    "12345",
+    "abcde",
+)
+# Mais de 1/3 dos pares vizinhos iguais ou consecutivos ("aaaa", "abab",
+# "0123") indica padrão; num sorteio isso quase nunca acontece.
+MAX_FRACAO_SEQUENCIA = 1 / 3
 
 
 class ConfigInvalida(Exception):
@@ -98,8 +118,29 @@ class ConfigAPI:
                 f"PAINEL_SENHA inválida: use {MIN_SENHA_PAINEL} a {MAX_SENHA} "
                 "caracteres visíveis"
             )
+        if senha_fraca(senha):
+            raise ConfigInvalida(
+                "PAINEL_SENHA fraca: gere com "
+                'python -c "import secrets; print(secrets.token_urlsafe(24))"'
+            )
         if hmac.compare_digest(senha.encode("utf-8"), self.token.encode("utf-8")):
             raise ConfigInvalida("PAINEL_SENHA não pode repetir o API_TOKEN")
+
+
+def senha_fraca(senha: str) -> bool:
+    """Pouca variedade, trecho óbvio ou padrão de sequência.
+
+    Confere a forma, não a origem: uma senha de secrets.token_urlsafe(24)
+    passa; "aaaa...", "abcabc...", "0123...", "SenhaDoPainel..." não.
+    """
+    if len(set(senha)) < MIN_DISTINTOS_SENHA:
+        return True
+    minusculas = senha.casefold()
+    if any(trecho in minusculas for trecho in TRECHOS_FRACOS):
+        return True
+    pares = list(zip(senha, senha[1:]))
+    seguidos = sum(1 for a, b in pares if abs(ord(a) - ord(b)) <= 1)
+    return seguidos > MAX_FRACAO_SEQUENCIA * len(pares)
 
 
 @dataclass(frozen=True)

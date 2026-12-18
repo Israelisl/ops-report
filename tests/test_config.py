@@ -405,6 +405,43 @@ class TestSenhaDoPainel(BaseEnv):
                 self.assertIn("PAINEL_SENHA inválida", mensagem)
                 self.assertNotIn(senha, mensagem)
 
+    def test_senha_fraca_e_recusada_sem_repetir_o_valor(self):
+        for senha in (
+            "a" * 16,
+            "ab" * 10,
+            "0123456789abcdefgh",
+            "abcdefghijklmnopqrst",
+            "zyxwvutsrqponmlkjihg",
+            "aabbccddeeffgghhiijj",
+            "1111222233334444",
+            "qwerty-Plus-Something!",
+            "MinhaSenha-do-painel1",
+            "Password-Forte-2026",
+            "Operador-Xz-9fkq-Lmw",
+            "ADMIN-qualquer-coisa-7",
+            "Kp-12345-wqzrtyvm",
+            "x9-ops-report-Wq7m",
+        ):
+            with self.subTest(senha=senha):
+                mensagem = self.falha(f"PAINEL_SENHA={senha}")
+                self.assertIn("PAINEL_SENHA fraca", mensagem)
+                self.assertNotIn(senha, mensagem)
+
+    def test_senha_forte_passa(self):
+        for senha in (
+            SENHA_PAINEL,
+            "Tr0vao-Lim\u00e3o-Ciclo-Ponte",
+            "mx7-Qk2-zLp9-Wv4-Rt8",
+        ):
+            with self.subTest(senha=senha):
+                self.assertEqual(
+                    self.carregar(f"PAINEL_SENHA={senha}").senha_painel, senha
+                )
+
+    def test_config_criada_direto_tambem_recusa_senha_fraca(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel="a" * 20)
+
     def test_senha_igual_ao_token_e_recusada(self):
         mensagem = self.falha(f"PAINEL_SENHA={self.token}")
         self.assertIn("PAINEL_SENHA", mensagem)
