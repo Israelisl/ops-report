@@ -260,6 +260,69 @@ class TesteAbrirPasta(unittest.TestCase):
             os.fstat(pasta)
 
 
+class TesteTrocarPasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.nova = self.raiz / "nova"
+        self.nova.mkdir(mode=0o700)
+        (self.nova / "n.txt").write_bytes(b"nova")
+        self.fd = os.open(self.raiz, arquivos.FLAGS_PASTA)
+        self.addCleanup(os.close, self.fd)
+
+    def trocar(self, nova="nova", destino="destino", antiga="antiga") -> bool:
+        return arquivos.trocar_pasta(self.fd, nova, destino, antiga)
+
+    def test_a_atual_sai_para_antiga_e_a_nova_entra_em_0750(self):
+        (self.raiz / "destino").mkdir()
+        (self.raiz / "destino" / "v.txt").write_bytes(b"velha")
+        with umask(0):
+            self.assertTrue(self.trocar())
+        self.assertEqual((self.raiz / "destino" / "n.txt").read_bytes(), b"nova")
+        self.assertEqual((self.raiz / "antiga" / "v.txt").read_bytes(), b"velha")
+        self.assertFalse(self.nova.exists())
+        self.assertEqual(modo(self.raiz / "destino"), 0o750)
+
+    def test_sem_pasta_atual_a_nova_so_entra(self):
+        self.assertFalse(self.trocar())
+        self.assertEqual((self.raiz / "destino" / "n.txt").read_bytes(), b"nova")
+        self.assertFalse((self.raiz / "antiga").exists())
+
+    def test_nova_que_e_link_e_recusada_sem_mexer_em_nada(self):
+        fora = self.raiz / "fora"
+        fora.mkdir(mode=0o700)
+        (self.raiz / "link").symlink_to(fora)
+        (self.raiz / "destino").mkdir()
+        with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+            self.trocar(nova="link")
+        self.assertEqual(erro.exception.motivo, arquivos.CAMINHO_COM_LINK)
+        self.assertEqual(modo(fora), 0o700)
+        self.assertTrue((self.raiz / "link").is_symlink())
+        self.assertTrue((self.raiz / "destino").is_dir())
+        self.assertFalse((self.raiz / "antiga").exists())
+
+    def test_nomes_invalidos_sao_recusados_sem_mexer_em_nada(self):
+        for campo in ("nova", "destino", "antiga"):
+            for nome in ("", ".", "..", "a/b"):
+                with self.subTest(campo=campo, nome=nome):
+                    with self.assertRaises(ValueError):
+                        self.trocar(**{campo: nome})
+        self.assertTrue((self.nova / "n.txt").exists())
+
+    def test_pasta_trocada_por_link_depois_de_aberta_nao_desvia_a_troca(self):
+        fora = Path(tempfile.mkdtemp(dir=self.raiz.parent))
+        self.addCleanup(os.rmdir, fora)
+        movida = self.raiz.with_name(self.raiz.name + "-movida")
+        self.raiz.rename(movida)
+        self.addCleanup(movida.rename, self.raiz)
+        self.raiz.symlink_to(fora)
+        self.addCleanup(self.raiz.unlink)
+        self.trocar()
+        self.assertTrue((movida / "destino" / "n.txt").exists())
+        self.assertEqual(list(fora.iterdir()), [])
+
+
 class TesteLerArquivoComum(unittest.TestCase):
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()

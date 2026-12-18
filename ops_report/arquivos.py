@@ -154,6 +154,32 @@ def _conferir_nome(nome: str) -> None:
         raise ValueError("nome de arquivo inválido para gravação")
 
 
+def trocar_pasta(
+    pasta: int, nova: str, destino: str, antiga: str, modo: int = MODO_PASTA
+) -> bool:
+    """Põe a subpasta nova no lugar de destino, tudo pelo descritor de pasta.
+
+    A nova, montada fechada (0700), recebe modo pelo próprio descritor e só
+    então entra; link no lugar dela é recusado sem mexer em nada. O destino
+    atual, se existe, sai antes para antiga, que quem chama apaga depois.
+    Entre as duas trocas destino não existe. Devolve se havia destino.
+    """
+    for nome in (nova, destino, antiga):
+        _conferir_nome(nome)
+    descritor = _abrir_parte(pasta, nova, False, modo)
+    try:
+        os.fchmod(descritor, modo)
+    finally:
+        os.close(descritor)
+    try:
+        os.rename(destino, antiga, src_dir_fd=pasta, dst_dir_fd=pasta)
+        havia = True
+    except FileNotFoundError:
+        havia = False
+    os.rename(nova, destino, src_dir_fd=pasta, dst_dir_fd=pasta)
+    return havia
+
+
 @contextlib.contextmanager
 def gravacao_atomica(pasta: int, nome: str) -> Iterator[BinaryIO]:
     """Entrega um temporário em 0600 na pasta aberta e o troca pelo destino.
