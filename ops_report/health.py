@@ -71,6 +71,20 @@ def avaliar(
     )
 
 
+def _uso_do_disco() -> float:
+    """Percentual usado do disco de data/ (ou do projeto, sem data/).
+
+    A pasta é aberta por abrir_pasta e medida pelo descritor: link no caminho
+    é recusado, e a troca depois de aberta não muda o disco medido.
+    """
+    try:
+        with abrir_pasta(DISCO) as pasta:
+            return psutil.disk_usage(pasta).percent
+    except FileNotFoundError:
+        with abrir_pasta(RAIZ_PROJETO) as pasta:
+            return psutil.disk_usage(pasta).percent
+
+
 def medir(limites: LimitesHealth) -> Saude:
     """CPU no intervalo, memória em uso e espaço livre do disco fixo.
 
@@ -80,8 +94,7 @@ def medir(limites: LimitesHealth) -> Saude:
     try:
         cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
         memoria = psutil.virtual_memory().percent
-        disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
-        disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
+        disco_livre = 100.0 - _uso_do_disco()
     except Exception as erro:  # noqa: BLE001 - falha técnica vira aviso
         logger.warning("%s: %s", MOTIVO_FALHA_MEDICAO, type(erro).__name__)
         return Saude("falha", 0.0, 0.0, 0.0, (), falha=MOTIVO_FALHA_MEDICAO)
