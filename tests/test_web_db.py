@@ -362,5 +362,39 @@ class TestResumoEContagem(BaseBanco):
         self.assertIn("?", db.SQL_RESUMO)
 
 
+class TestListagemPorStatus(BaseBanco):
+    def test_filtro_traz_so_o_status_pedido_mais_recente_primeiro(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "a", 0),
+            ("concluido", "a", 0),
+            ("falha", "a", 0),
+        )
+        lidas = db.listar_execucoes(conexao, 10, 0, status="falha")
+        self.assertEqual(
+            [r["run_id"] for r in lidas],
+            ["20261218T100002Z-0123abcd", "20261218T100000Z-0123abcd"],
+        )
+
+    def test_filtro_respeita_limite_e_deslocamento(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, *[("falha", "a", 0)] * 3)
+        pagina = db.listar_execucoes(conexao, 2, 2, status="falha")
+        self.assertEqual([r["run_id"] for r in pagina], ["20261218T100000Z-0123abcd"])
+
+    def test_sem_filtro_traz_todas(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, ("falha", "a", 0), ("concluido", "a", 0))
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0, status=None)), 2)
+
+    def test_payload_de_sql_no_filtro_nao_traz_nada_e_tabelas_ficam_intactas(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, ("falha", "a", 0))
+        self.assertEqual(db.listar_execucoes(conexao, 10, 0, status="x' OR '1'='1"), [])
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+
 if __name__ == "__main__":
     unittest.main()

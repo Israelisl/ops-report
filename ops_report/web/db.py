@@ -74,6 +74,12 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
+SQL_LISTAR_POR_STATUS = """
+SELECT runs.*, (
+    SELECT COUNT(*) FROM rejections WHERE rejections.run_id = runs.run_id
+) AS rejeicoes_registradas
+FROM runs WHERE runs.status = ? ORDER BY runs.id DESC LIMIT ? OFFSET ?
+"""
 # Sobre todas as execuções; o status de falha entra por parâmetro.
 SQL_RESUMO = """
 SELECT COUNT(*) AS total,
@@ -209,11 +215,21 @@ def _execucao(linha: sqlite3.Row) -> dict:
 
 
 def listar_execucoes(
-    conexao: sqlite3.Connection, limite: int, deslocamento: int
+    conexao: sqlite3.Connection,
+    limite: int,
+    deslocamento: int,
+    status: str | None = None,
 ) -> list[dict]:
-    """Mais recente primeiro; o limite é cortado em MAX_LIMITE."""
+    """Mais recente primeiro; o limite é cortado em MAX_LIMITE.
+
+    Com status, só as execuções gravadas com ele; quem chama valida o valor.
+    """
     limite = max(0, min(limite, MAX_LIMITE))
-    linhas = conexao.execute(SQL_LISTAR, (limite, max(0, deslocamento)))
+    deslocamento = max(0, deslocamento)
+    if status is None:
+        linhas = conexao.execute(SQL_LISTAR, (limite, deslocamento))
+    else:
+        linhas = conexao.execute(SQL_LISTAR_POR_STATUS, (status, limite, deslocamento))
     return [_execucao(linha) for linha in linhas]
 
 
