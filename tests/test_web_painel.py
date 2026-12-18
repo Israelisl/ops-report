@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -493,6 +494,65 @@ class TestDatas(BasePainel):
                 html = self.get(caminho).get_data(as_text=True)
                 self.assertIn(titulo, html)
                 self.assertIn('<html lang="pt-BR">', html)
+
+
+CABECALHO_HTML = re.compile(r"<h([1-6])\b")
+
+
+class TestAcessibilidade(BasePainel):
+    def setUp(self):
+        super().setUp()
+        self.gravar(relatorio())
+        self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+
+    def test_link_para_o_conteudo_e_marcos_da_pagina(self):
+        for caminho in ("/painel/", DETALHE, "/painel/nada"):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                corpo = html.split("<body>", 1)[1].lstrip()
+                self.assertTrue(corpo.startswith('<a class="pular" href="#conteudo">'))
+                self.assertIn('<main id="conteudo">', html)
+                self.assertIn('<nav aria-label="Principal">', html)
+
+    def test_cabecalhos_em_ordem_sem_pular_nivel(self):
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                niveis = [
+                    int(n)
+                    for n in CABECALHO_HTML.findall(
+                        self.get(caminho).get_data(as_text=True)
+                    )
+                ]
+                self.assertEqual(niveis.count(1), 1)
+                self.assertEqual(niveis[0], 1)
+                for anterior, atual in zip(niveis, niveis[1:]):
+                    self.assertLessEqual(atual - anterior, 1)
+
+    def test_tabela_de_rejeicoes_rola_no_proprio_bloco(self):
+        html = self.get(DETALHE).get_data(as_text=True)
+        self.assertIn('<div class="rolagem" tabindex="0" role="region"', html)
+        self.assertIn("<caption>", html)
+        self.assertIn('<th scope="col" class="numero">Linha</th>', html)
+        self.assertIn("overflow: auto", self.css)
+
+    def test_foco_visivel_alvos_de_44px_e_movimento_reduzido(self):
+        self.assertIn(":focus-visible", self.css)
+        self.assertIn("min-height: 44px", self.css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
+
+    def test_lista_vira_cartoes_no_celular(self):
+        self.assertIn("@media (max-width: 40rem)", self.css)
+        self.assertIn("content: attr(data-rotulo)", self.css)
+        html = self.get().get_data(as_text=True)
+        self.assertIn('data-rotulo="Status"', html)
+        self.assertIn(
+            '<meta name="viewport" content="width=device-width, initial-scale=1">', html
+        )
+
+    def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
+        self.assertIn("font-size: 100%", self.css)
+        self.assertIn("font-size: 1rem", self.css)
+        self.assertIn("font-variant-numeric: tabular-nums", self.css)
 
 
 class TestPainelDesligado(unittest.TestCase):

@@ -324,3 +324,126 @@ h2 {
 .rodape .selo {
   margin: 0;
 }
+
+/* Acessibilidade: link para o conteúdo, foco visível e alvos de 44 px. */
+.pular {
+  position: absolute;
+  top: -100%;
+  left: 1rem;
+  z-index: 1;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--cor-foco);
+  background: var(--cor-superficie);
+}
+
+.pular:focus {
+  top: 1rem;
+}
+
+:focus-visible {
+  outline: 3px solid var(--cor-foco);
+  outline-offset: 2px;
+}
+
+.topo nav a,
+.paginacao a,
+.voltar a,
+.pular,
+.tabela-execucoes th a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Rejeições: a tabela rola dentro do próprio bloco, não a página. */
+.rolagem {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--tabela-borda);
+}
+
+.rolagem .tabela {
+  min-width: 40rem;
+  border: 0;
+}
+
+.rolagem thead th {
+  position: sticky;
+  top: 0;
+  background: var(--cor-superficie);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Celular (a partir de 360 px): cada execução vira um cartão. */
+@media (max-width: 40rem) {
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  .tabela-execucoes,
+  .tabela-execucoes caption,
+  .tabela-execucoes tbody,
+  .tabela-execucoes tr,
+  .tabela-execucoes th,
+  .tabela-execucoes td {
+    display: block;
+  }
+
+  .tabela-execucoes {
+    border: 0;
+    background: transparent;
+  }
+
+  .tabela-execucoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .tabela-execucoes tr {
+    margin-bottom: 1rem;
+    border: 1px solid var(--tabela-borda);
+    background: var(--cor-superficie);
+  }
+
+  .tabela-execucoes th[scope="row"],
+  .tabela-execucoes td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    text-align: right;
+  }
+
+  .tabela-execucoes th[scope="row"]::before,
+  .tabela-execucoes td::before {
+    content: attr(data-rotulo);
+    color: var(--cor-texto-secundario);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .tabela-execucoes th a {
+    overflow-wrap: anywhere;
+  }
+}
