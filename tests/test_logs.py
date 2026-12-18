@@ -186,8 +186,8 @@ class TesteAnalisarLog(unittest.TestCase):
         self.assertEqual(
             resumo["amostras_fora_do_padrao"],
             [
-                {"linha": 2, "texto": "texto solto"},
-                {"linha": 4, "texto": "\x1b[31mcor"},
+                {"linha": 2, "texto": "'texto solto'"},
+                {"linha": 4, "texto": r"'\x1b[31mcor'"},
             ],
         )
 
@@ -197,7 +197,7 @@ class TesteAnalisarLog(unittest.TestCase):
         self.assertEqual(resumo["fora_do_padrao"], 21)
         amostras = resumo["amostras_fora_do_padrao"]
         self.assertEqual(len(amostras), logs.MAX_AMOSTRAS)
-        self.assertEqual(amostras[0]["texto"], "y" * logs.TAMANHO_AMOSTRA)
+        self.assertEqual(amostras[0]["texto"], repr("y" * logs.TAMANHO_AMOSTRA))
 
     def test_linha_de_um_milhao_de_caracteres_nao_e_carregada_inteira(self):
         conteudo = "x" * 1_000_000 + "\n" + LINHAS_VALIDAS[0] + "\n"
@@ -226,6 +226,13 @@ class TesteAnalisarLog(unittest.TestCase):
         linha = prefixo + "m" * (logs.TAMANHO_MAXIMO_LINHA - len(prefixo))
         resumo = self.analisar(linha + "\n" + linha)
         self.assertEqual((resumo["linhas"], resumo["fora_do_padrao"]), (2, 0))
+
+    def test_amostra_guarda_o_repr_sem_caractere_de_controle(self):
+        with self.assertLogs("ops_report.logs", "WARNING"):
+            resumo = self.analisar("\x1b]0;titulo\x07 \x00 \u202e fim\n")
+        texto = resumo["amostras_fora_do_padrao"][0]["texto"]
+        self.assertEqual(texto, repr("\x1b]0;titulo\x07 \x00 \u202e fim"))
+        self.assertFalse(any(ord(c) < 32 or 127 <= ord(c) < 160 for c in texto))
 
     def test_linhas_em_branco_nao_contam(self):
         resumo = self.analisar("\n" + LINHAS_VALIDAS[0] + "\n\n")

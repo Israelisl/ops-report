@@ -118,8 +118,10 @@ def analisar_log(caminho: Path) -> dict:
                 if registro is None:
                     resumo["fora_do_padrao"] += 1
                     if len(resumo["amostras_fora_do_padrao"]) < MAX_AMOSTRAS:
+                        # %r: caractere de controle (ex.: escape ANSI) vira texto
+                        # visível em vez de agir no terminal ou no PDF.
                         resumo["amostras_fora_do_padrao"].append(
-                            {"linha": numero, "texto": linha[:TAMANHO_AMOSTRA]}
+                            {"linha": numero, "texto": "%r" % linha[:TAMANHO_AMOSTRA]}
                         )
                     continue
                 resumo["por_nivel"][registro["nivel"]] += 1
