@@ -402,6 +402,45 @@ def _modulos_importados(no: ast.Import | ast.ImportFrom) -> list[str]:
     return [n.removeprefix("ops_report.") for n in nomes if n and n != "ops_report"]
 
 
+def _nao_e_falso(no: ast.AST) -> bool:
+    return not (isinstance(no, ast.Constant) and no.value is False)
+
+
+def violacoes_debug(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """debug ligado no Flask: app.run(debug=...), config["DEBUG"], app.debug.
+
+    Só o literal False passa; variável também é acusada, porque o valor
+    pode vir ligado de fora.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            chave = _palavra_chave(no, "debug") or _palavra_chave(no, "DEBUG")
+            if chave is not None and _nao_e_falso(chave.value):
+                achados.append((no, "debug ligado", _nome(no.func)))
+        elif isinstance(no, ast.Dict):
+            for chave, valor in zip(no.keys, no.values):
+                if (
+                    isinstance(chave, ast.Constant)
+                    and chave.value == "DEBUG"
+                    and _nao_e_falso(valor)
+                ):
+                    achados.append((no, "debug ligado", "DEBUG"))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                eh_debug = (
+                    isinstance(alvo, ast.Attribute) and alvo.attr == "debug"
+                ) or (
+                    isinstance(alvo, ast.Subscript)
+                    and isinstance(alvo.slice, ast.Constant)
+                    and alvo.slice.value == "DEBUG"
+                )
+                if eh_debug and no.value is not None and _nao_e_falso(no.value):
+                    achados.append((no, "debug ligado", "DEBUG"))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -425,6 +464,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_motivo(arvore)
         + violacoes_codigo_dois(arvore)
         + violacoes_segredo_no_repr(arvore)
+        + violacoes_debug(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -569,6 +609,7 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
     def acusa(self, fonte: str, regra: str, arquivo: str = "exemplo.py") -> None:
         with tempfile.TemporaryDirectory() as pasta:
             caminho = Path(pasta) / arquivo
+            caminho.parent.mkdir(exist_ok=True)
             caminho.write_text(fonte, encoding="utf-8")
             achados = violacoes_codigo(arquivo, caminho.read_text("utf-8"))
         self.assertTrue(any(regra in a for a in achados), achados)
@@ -861,6 +902,20 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         self.nao_acusa("from flask import Flask\n", "web/app.py")
         self.nao_acusa("from ops_report.web import db\n", "mcp_server.py")
         self.nao_acusa("from ops_report import models\n", "cli.py")
+
+    def test_m_debug_ligado(self):
+        for fonte in (
+            "app.run(debug=True)\n",
+            "app.run(host='127.0.0.1', debug=modo)\n",
+            "create_app({'DEBUG': True})\n",
+            "app.config['DEBUG'] = True\n",
+            "app.config.update(DEBUG=True)\n",
+            "app.debug = True\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "debug ligado", "web/app.py")
+        self.nao_acusa("app.run(host='127.0.0.1', debug=False)\n", "web/app.py")
+        self.nao_acusa("app.config['DEBUG'] = False\n", "web/app.py")
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")
