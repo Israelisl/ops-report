@@ -49,6 +49,8 @@ IDENTIDADE_DA_MAQUINA = {
     "uname",
 }
 SMTP = {"SMTP", "SMTP_SSL", "LMTP"}
+SUBPROCESSO = {"run", "call", "check_call", "check_output"}
+HTTP = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
 CONTROLES_PERMITIDOS = {"\n", "\r", "\t"}
 NIVEIS_DE_LOG = {"debug", "info", "warning", "error", "critical", "exception", "log"}
@@ -430,6 +432,13 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
             acusar(no, "identidade da máquina", nome)
         if ultimo == "make_msgid" and _palavra_chave(no, "domain") is None:
             acusar(no, "identidade da máquina", nome)
+        if _palavra_chave(no, "timeout") is None and (
+            ultimo in SMTP
+            or ultimo == "urlopen"
+            or (nome.startswith("subprocess.") and ultimo in SUBPROCESSO)
+            or (nome.startswith(("requests.", "httpx.")) and ultimo in HTTP)
+        ):
+            acusar(no, "sem timeout", nome)
     return achados
 
 
@@ -584,6 +593,30 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, regra)
         self.nao_acusa("make_msgid(domain='exemplo.com')")
+
+    def test_d3_chamada_externa_sem_timeout(self):
+        for fonte in (
+            "smtplib.SMTP('h', 25, local_hostname='d')",
+            "SMTP_SSL('h', local_hostname='d')",
+            "urllib.request.urlopen(url)",
+            "urlopen(url)",
+            "requests.get(url)",
+            "requests.post(url, json=d)",
+            "httpx.request('GET', url)",
+            "subprocess.run(['ls'])",
+            "subprocess.check_output(['ls'])",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "sem timeout")
+        for fonte in (
+            "smtplib.SMTP('h', 25, local_hostname='d', timeout=10)",
+            "urlopen(url, timeout=5)",
+            "requests.get(url, timeout=5)",
+            "subprocess.run(['ls'], timeout=5)",
+            "dados.get('chave')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
 
     def test_e_caractere_invisivel_em_texto(self):
         exemplos = [
