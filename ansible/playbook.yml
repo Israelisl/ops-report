@@ -24,6 +24,10 @@
         - data/output
         - data/logs
         - backups
+        - .env
+        - data/ops-report.db
+        - data/ops-report.db-wal
+        - data/ops-report.db-shm
       register: caminhos
 
     - name: Recusar link nos caminhos do projeto
@@ -71,3 +75,40 @@
         path: "{{ projeto_dir }}/backups"
         state: directory
         mode: "0700"
+
+    # Os segredos nascem no .env, uma vez só: o lineinfile com backrefs só
+    # troca a linha se o valor estiver vazio e não acrescenta linha nenhuma
+    # quando o valor já existe. Por isso a segunda execução dá changed=0.
+    - name: Criar o .env a partir do exemplo, só se ainda não existir
+      ansible.builtin.copy:
+        src: "{{ projeto_dir }}/.env.example"
+        dest: "{{ projeto_dir }}/.env"
+        force: false
+        mode: "0600"
+      no_log: true
+
+    - name: Manter o .env em 0600
+      ansible.builtin.file:
+        path: "{{ projeto_dir }}/.env"
+        state: file
+        mode: "0600"
+
+    - name: Gerar o API_TOKEN e a PAINEL_SENHA só se estiverem vazios
+      ansible.builtin.lineinfile:
+        path: "{{ projeto_dir }}/.env"
+        regexp: "^{{ item.chave }}=\\s*$"
+        line: "{{ item.chave }}={{ lookup('ansible.builtin.password', '/dev/null', length=item.tamanho, chars=['ascii_letters', 'digits']) }}"
+        backrefs: true
+      loop:
+        - { chave: API_TOKEN, tamanho: 43 }
+        - { chave: PAINEL_SENHA, tamanho: 32 }
+      no_log: true
+
+    - name: Manter o banco em 0600 quando ele já existe
+      ansible.builtin.file:
+        path: "{{ item.stat.path }}"
+        state: file
+        mode: "0600"
+      loop: "{{ caminhos.results | selectattr('stat.exists') | selectattr('item', 'match', 'data/ops-report[.]db') | list }}"
+      loop_control:
+        label: "{{ item.stat.path }}"
