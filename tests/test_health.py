@@ -297,5 +297,60 @@ class TestModulo(unittest.TestCase):
         self.assertTrue(health.CAMINHO_ESTADO.is_relative_to(raiz / "data"))
 
 
+class TestFalhaDoPsutil(unittest.TestCase):
+    """Exceção do psutil vira falha técnica com texto fixo e código de saída 1."""
+
+    DETALHE = "detalhe-secreto /home/usuario/maquina-x"
+
+    def psutil_quebrado(self, metodo: str) -> mock.Mock:
+        falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+        getattr(falso, metodo).side_effect = PermissionError(self.DETALHE)
+        return falso
+
+    def test_medir_devolve_falha_tecnica_sem_o_texto_da_excecao(self):
+        for metodo in ("cpu_percent", "virtual_memory", "disk_usage"):
+            with self.subTest(metodo=metodo):
+                falso = self.psutil_quebrado(metodo)
+                with (
+                    mock.patch("ops_report.health.psutil", falso),
+                    self.assertLogs("ops_report.health", "WARNING") as logs,
+                ):
+                    saude = medir(LIMITES)
+                self.assertEqual(saude.estado, "falha")
+                self.assertEqual(saude.falha, health.MOTIVO_FALHA_MEDICAO)
+                self.assertEqual(saude.alertas, ())
+                saida = "\n".join(logs.output)
+                self.assertIn("PermissionError", saida)
+                self.assertNotIn("detalhe-secreto", saida)
+                self.assertNotIn("maquina-x", saida)
+
+    def test_verificar_nao_propaga_nem_envia_alerta(self):
+        with (
+            mock.patch("ops_report.health.psutil", self.psutil_quebrado("cpu_percent")),
+            mock.patch("ops_report.health.enviar") as enviar,
+            self.assertLogs("ops_report.health", "WARNING"),
+        ):
+            saude = verificar(LIMITES, SMTP, Path("/nao/usado.json"))
+        self.assertEqual(saude.estado, "falha")
+        enviar.assert_not_called()
+
+    def test_main_sai_com_codigo_1(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = pasta / ".env"
+        env.write_text(
+            "SMTP_HOST=localhost\nSMTP_PORTA=1025\n"
+            "SMTP_REMETENTE=ops@exemplo.test\nSMTP_DESTINATARIOS=ana@exemplo.test\n"
+        )
+        os.chmod(env, 0o600)
+        with (
+            mock.patch("ops_report.health.psutil", self.psutil_quebrado("disk_usage")),
+            mock.patch("ops_report.health.enviar") as enviar,
+            self.assertLogs("ops_report.health", "WARNING") as logs,
+        ):
+            self.assertEqual(health.main(["--env", str(env)]), 1)
+        enviar.assert_not_called()
+        self.assertNotIn("detalhe-secreto", "\n".join(logs.output))
+
+
 if __name__ == "__main__":
     unittest.main()

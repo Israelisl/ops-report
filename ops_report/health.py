@@ -34,6 +34,7 @@ INTERVALO_ALERTA = 3600
 MAX_BYTES_ESTADO = 4096
 CAMINHO_ESTADO = RAIZ_PROJETO / "data" / "health_estado.json"
 NOMES = ("cpu", "memoria", "disco")
+MOTIVO_FALHA_MEDICAO = "falha técnica ao medir a máquina"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Saude:
     memoria: float
     disco_livre: float
     alertas: tuple[str, ...]
+    falha: str | None = None
 
 
 def avaliar(
@@ -65,11 +67,19 @@ def avaliar(
 
 
 def medir(limites: LimitesHealth) -> Saude:
-    """CPU no intervalo, memória em uso e espaço livre do disco fixo."""
-    cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
-    memoria = psutil.virtual_memory().percent
-    disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
-    disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
+    """CPU no intervalo, memória em uso e espaço livre do disco fixo.
+
+    Exceção do psutil vira o estado "falha", com texto fixo; o log leva só o
+    tipo do erro, porque a mensagem pode trazer caminho ou nome da máquina.
+    """
+    try:
+        cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
+        memoria = psutil.virtual_memory().percent
+        disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
+        disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
+    except Exception as erro:  # noqa: BLE001 - falha técnica vira aviso
+        logger.warning("%s: %s", MOTIVO_FALHA_MEDICAO, type(erro).__name__)
+        return Saude("falha", 0.0, 0.0, 0.0, (), falha=MOTIVO_FALHA_MEDICAO)
     return avaliar(cpu, memoria, disco_livre, limites)
 
 
@@ -173,6 +183,8 @@ def verificar(
 ) -> Saude:
     """Mede, registra o estado no log e alerta por e-mail se preciso."""
     saude = medir(limites)
+    if saude.falha:
+        return saude
     logger.info(
         "health %s: cpu %.1f%%, memória %.1f%%, disco livre %.1f%%",
         saude.estado,
