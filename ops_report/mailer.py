@@ -81,7 +81,11 @@ def _descrever(erro: Exception) -> str:
 
 
 def _transmitir(config: ConfigSMTP, mensagem: EmailMessage) -> None:
-    with smtplib.SMTP(config.host, config.porta, timeout=TIMEOUT) as smtp:
+    # Sem local_hostname, o EHLO levaria o nome da máquina.
+    dominio = config.remetente.rpartition("@")[2]
+    with smtplib.SMTP(
+        config.host, config.porta, local_hostname=dominio, timeout=TIMEOUT
+    ) as smtp:
         if config.tls:
             smtp.starttls(context=ssl.create_default_context())
         if config.usuario:

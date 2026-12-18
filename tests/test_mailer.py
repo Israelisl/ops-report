@@ -128,11 +128,26 @@ class TestMontarMensagem(unittest.TestCase):
 class TestEnviar(BaseSmtp):
     def test_local_conecta_com_timeout_sem_tls_e_sem_login(self):
         self.assertTrue(self.enviar())
-        self.classe.assert_called_once_with("localhost", 1025, timeout=TIMEOUT)
+        self.classe.assert_called_once_with(
+            "localhost", 1025, local_hostname="exemplo.test", timeout=TIMEOUT
+        )
         self.assertEqual(TIMEOUT, 10)
         self.smtp.starttls.assert_not_called()
         self.smtp.login.assert_not_called()
         self.smtp.set_debuglevel.assert_not_called()
+
+    def test_ehlo_usa_o_dominio_do_remetente_e_nunca_o_nome_da_maquina(self):
+        with (
+            mock.patch("socket.getfqdn", return_value="maquina-secreta.lan"),
+            mock.patch("socket.gethostname", return_value="maquina-secreta"),
+        ):
+            for config in (LOCAL, REMOTO):
+                with self.subTest(host=config.host):
+                    self.classe.reset_mock()
+                    self.assertTrue(self.enviar(config))
+                    kwargs = self.classe.call_args.kwargs
+                    self.assertEqual(kwargs["local_hostname"], "exemplo.test")
+                    self.assertNotIn("maquina-secreta", repr(self.classe.call_args))
 
     def test_destinatarios_vem_so_da_configuracao(self):
         # Um motorista do CSV com endereço de e-mail só aparece no corpo.
