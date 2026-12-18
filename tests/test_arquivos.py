@@ -261,6 +261,88 @@ class TesteAbrirPasta(unittest.TestCase):
             os.fstat(pasta)
 
 
+class TesteAbrirPastaConferida(unittest.TestCase):
+    """privada: data/ do próprio usuário, sem nada para grupo ou outros.
+
+    propria: subpasta do próprio usuário, sem escrita para grupo ou outros.
+    """
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.data = self.raiz / "data"
+
+    def abrir(self, caminho: Path, **opcoes) -> None:
+        with arquivos.abrir_pasta(caminho, **opcoes):
+            pass
+
+    def test_privada_aberta_e_recusada_sem_mudar_o_modo(self):
+        for permissao in (0o750, 0o705, 0o755):
+            with self.subTest(permissao=oct(permissao)):
+                self.data.mkdir(exist_ok=True)
+                self.data.chmod(permissao)
+                with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+                    self.abrir(self.data, criar=True, privada=True)
+                self.assertEqual(erro.exception.motivo, arquivos.PERMISSAO_ABERTA)
+                self.assertEqual(str(erro.exception), arquivos.PASTA_ABERTA)
+                self.assertIn("chmod 700 data", str(erro.exception))
+                self.assertEqual(modo(self.data), permissao)
+
+    def test_privada_em_0700_e_aceita_e_a_criada_tambem(self):
+        self.data.mkdir(mode=0o700)
+        self.abrir(self.data, privada=True)
+        nova = self.raiz / "nova"
+        with umask(0):
+            self.abrir(nova, criar=True, modo=arquivos.MODO_DATA, privada=True)
+        self.assertEqual(modo(nova), 0o700)
+
+    def test_dono_diferente_do_usuario_efetivo_e_recusado(self):
+        self.data.mkdir(mode=0o700)
+        for opcoes in ({"privada": True}, {"propria": True}):
+            with (
+                self.subTest(opcoes=opcoes),
+                mock.patch.object(
+                    arquivos.os, "geteuid", return_value=os.geteuid() + 1
+                ),
+                self.assertRaises(arquivos.ArquivoRecusado) as erro,
+            ):
+                self.abrir(self.data, **opcoes)
+            self.assertEqual(erro.exception.motivo, arquivos.OUTRO_DONO)
+
+    def test_propria_com_escrita_para_grupo_ou_outros_e_recusada(self):
+        pasta = self.raiz / "logs"
+        for permissao in (0o770, 0o702, 0o777):
+            with self.subTest(permissao=oct(permissao)):
+                pasta.mkdir(exist_ok=True)
+                pasta.chmod(permissao)
+                with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+                    self.abrir(pasta, propria=True)
+                self.assertEqual(erro.exception.motivo, arquivos.PERMISSAO_ABERTA)
+                self.assertEqual(str(erro.exception), arquivos.PASTA_COM_ESCRITA)
+
+    def test_propria_em_0750_e_aceita(self):
+        pasta = self.raiz / "logs"
+        pasta.mkdir(mode=0o750)
+        pasta.chmod(0o750)
+        self.abrir(pasta, propria=True)
+
+    def test_partes_intermediarias_nao_sao_conferidas(self):
+        aberta = self.raiz / "aberta"
+        aberta.mkdir()
+        aberta.chmod(0o777)
+        self.addCleanup(aberta.chmod, 0o700)
+        final = aberta / "data"
+        final.mkdir(mode=0o700)
+        self.abrir(final, privada=True)
+
+    def test_sem_opcao_nada_e_conferido(self):
+        self.data.mkdir()
+        self.data.chmod(0o777)
+        self.addCleanup(self.data.chmod, 0o700)
+        self.abrir(self.data)
+
+
 class TesteTrocarPasta(unittest.TestCase):
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()

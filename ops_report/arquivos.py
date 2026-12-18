@@ -15,6 +15,13 @@ ACIMA_DO_LIMITE = "acima do limite de bytes"
 PERMISSAO_ABERTA = "com permissão aberta para grupo ou outros"
 OUTRO_DONO = "pertence a outro usuário"
 CAMINHO_COM_LINK = "caminho com link simbólico ou com parte que não é pasta"
+PASTA_ABERTA = (
+    "pasta com permissão aberta para grupo ou outros; feche com chmod 700 data"
+)
+PASTA_COM_ESCRITA = (
+    "pasta com escrita para grupo ou outros; tire com chmod go-w na pasta"
+)
+PASTA_DE_OUTRO = "pasta pertence a outro usuário"
 MODO_PASTA = 0o750
 MODO_DATA = 0o700
 FLAGS_PASTA = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -165,6 +172,8 @@ def abrir_pasta(
     criar: bool = False,
     dentro: int | None = None,
     modo: int = MODO_PASTA,
+    privada: bool = False,
+    propria: bool = False,
 ) -> Iterator[int]:
     """Entrega o descritor da pasta, aberta parte a parte sem seguir link.
 
@@ -174,6 +183,12 @@ def abrir_pasta(
     criadas com modo (0750 por padrão) pelo descritor da parte anterior. Quem grava ou lê pelo
     descritor continua na pasta aberta, mesmo que o caminho seja trocado
     depois.
+
+    Com privada (data/) ou propria (subpastas), a pasta final é conferida
+    pelo fstat do descritor aberto: precisa ser do usuário efetivo e, com
+    privada, sem nenhuma permissão para grupo ou outros; com propria, sem
+    escrita para eles. A recusa não muda o modo: quem decide é o operador.
+    As partes intermediárias (/home, /tmp) não são conferidas.
     """
     if dentro is None:
         partes = Path(os.path.abspath(pasta)).parts[1:]
@@ -188,9 +203,21 @@ def abrir_pasta(
             proxima = _abrir_parte(atual, parte, criar, modo)
             os.close(atual)
             atual = proxima
+        if privada or propria:
+            _conferir_pasta(atual, privada)
         yield atual
     finally:
         os.close(atual)
+
+
+def _conferir_pasta(descritor: int, privada: bool) -> None:
+    info = os.fstat(descritor)
+    if info.st_uid != os.geteuid():
+        raise ArquivoRecusado(OUTRO_DONO, PASTA_DE_OUTRO)
+    if privada and stat.S_IMODE(info.st_mode) & 0o077:
+        raise ArquivoRecusado(PERMISSAO_ABERTA, PASTA_ABERTA)
+    if stat.S_IMODE(info.st_mode) & 0o022:
+        raise ArquivoRecusado(PERMISSAO_ABERTA, PASTA_COM_ESCRITA)
 
 
 def _conferir_nome(nome: str) -> None:
