@@ -167,6 +167,8 @@ O `executar` roda o fluxo inteiro, nesta ordem: confere o `.env`, faz o health c
 | `--env ARQUIVO` | `.env` da raiz do projeto | Arquivo de configuração |
 | `--nivel-log NÍVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` ou `ERROR` |
 
+`data/` precisa ser do próprio usuário e fechada (`0700`); `logs/` e `output/` não podem ter escrita para grupo ou outros. Se `data/` já existir aberta (por exemplo, criada à mão com `0755`), `gerar` e `executar` saem com código 1 e pedem `chmod 700 data`; nada é alterado sozinho.
+
 Cada execução recebe um `run_id` novo (horário UTC e 8 dígitos hexadecimais aleatórios), que nunca vem de fora. A saída fica numa pasta só dela:
 
 ```
