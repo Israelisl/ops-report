@@ -34,10 +34,22 @@
 {% if limitada %}
 <p class="aviso-limite">Lista limitada a {{ max_rejeicoes }} rejeições.</p>
 {% endif %}
+{% if grupos %}
+<h3 id="titulo-grupos">Por campo e motivo</h3>
+<ul class="grupos" aria-labelledby="titulo-grupos">
+<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id) }}"{% if not campo %} aria-current="true"{% endif %}>Todos os campos <span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
+{% for g in grupos %}
+{% if g.filtravel %}<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=g.campo) }}"{% if g.campo == campo %} aria-current="true"{% endif %}><span class="mono">{{ g.campo|visivel }}</span> {{ g.motivo|visivel }} <span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
+{% else %}<li><span class="grupo grupo-sem-link"><span class="mono">{{ g.campo|visivel }}</span> {{ g.motivo|visivel }} <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
+{% endif %}
+{% endfor %}
+</ul>
+{% if outros > 0 %}<p class="secundario">Mais {{ outros|milhar }} grupos não mostrados.</p>{% endif %}
+{% endif %}
 {% if e.rejeicoes %}
 <div class="rolagem" tabindex="0" role="region" aria-labelledby="titulo-rejeicoes">
 <table class="tabela tabela-rejeicoes">
-<caption>{{ e.rejeicoes_registradas }} rejeições registradas, por linha do CSV. Página {{ pagina }}.</caption>
+<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if campo %} no campo {{ campo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
 <thead>
 <tr>
 <th scope="col" class="numero">Linha</th>
@@ -59,8 +71,8 @@
 </table>
 </div>
 <nav class="paginacao" aria-label="Páginas de rejeições">
-{% if pagina > 1 %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 {% else %}
 <p>Nenhuma rejeição registrada nesta execução.</p>

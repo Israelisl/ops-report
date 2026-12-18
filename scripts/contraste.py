@@ -2,7 +2,8 @@
 
 Lê os tokens de painel.css: primitivos (--nome: #RRGGBB) e semânticos
 (--cor-*: light-dark(var(--claro), var(--escuro))). Cada par de PARES precisa
-de 4,5:1 (texto e selos) ou 3:1 (foco e borda de componente), pela fórmula da
+de 4,5:1 (texto, selos e chips) ou 3:1 (foco, borda de componente, faixa de
+status e partes da barra de proporção), pela fórmula da
 WCAG 2. Também confere que as regras não usam cor literal nem primitivo.
 
 Uso: python -m scripts.contraste [caminho/do/painel.css]
@@ -37,6 +38,19 @@ PARES = (
     ("cor-acento", "cor-superficie", TEXTO, "link"),
     ("cor-foco", "cor-fundo", NAO_TEXTO, "foco"),
     ("cor-foco", "cor-superficie", NAO_TEXTO, "foco"),
+    # Linha da lista sob o ponteiro ou com foco: texto, run_id e "Abrir" em
+    # acento, e o contorno do foco desenhado por dentro da linha.
+    ("cor-texto", "cor-linha-hover", TEXTO, "texto na linha em foco"),
+    (
+        "cor-texto-secundario",
+        "cor-linha-hover",
+        TEXTO,
+        "texto secundário na linha em foco",
+    ),
+    ("cor-acento", "cor-linha-hover", TEXTO, "link e Abrir na linha em foco"),
+    ("cor-foco", "cor-linha-hover", NAO_TEXTO, "foco na linha"),
+    # Chip do filtro atual: texto e fundo invertidos.
+    ("cor-superficie", "cor-texto", TEXTO, "chip atual"),
     *(
         par
         for estado in ESTADOS
@@ -50,6 +64,13 @@ PARES = (
                 f"borda do selo {estado}",
             ),
             (f"cor-{estado}-texto", "cor-fundo", NAO_TEXTO, f"borda do selo {estado}"),
+            # Faixa lateral e parte da barra usam a mesma cor, sobre a linha.
+            (
+                f"cor-{estado}-texto",
+                "cor-linha-hover",
+                NAO_TEXTO,
+                f"faixa e barra {estado} na linha em foco",
+            ),
         )
     ),
 )

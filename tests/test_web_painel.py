@@ -25,10 +25,17 @@ from ops_report.web.painel import (
     COMANDO_EXECUTAR,
     MAX_EXIBIDO,
     POR_PAGINA,
+    REJEICOES_POR_PAGINA,
+    LARGURA_BARRA,
     USUARIO,
     data_por_extenso,
+    larguras_barra,
+    milhar,
+    percentual,
+    rotulo_barra,
+    texto_resultado,
 )
-from ops_report.web.relatorio import MAX_REJEICOES
+from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
 from tests.test_config import SENHA_PAINEL, TOKEN
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
@@ -292,10 +299,14 @@ class TestDetalhe(BasePainel):
 
     def test_rejeicoes_paginadas(self):
         self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(150)]))
+
+        def linhas(html):
+            return html.split("<tbody>", 1)[1].count("placa inválida")
+
         primeira = self.html()
-        self.assertEqual(primeira.count("placa inválida"), 100)
+        self.assertEqual(linhas(primeira), 100)
         self.assertIn(f"{DETALHE}?pagina=2", primeira)
-        self.assertEqual(self.html(f"{DETALHE}?pagina=2").count("placa inválida"), 50)
+        self.assertEqual(linhas(self.html(f"{DETALHE}?pagina=2")), 50)
         self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
 
     def test_xss_gravado_direto_sai_escapado(self):
@@ -346,6 +357,132 @@ class TestDetalhe(BasePainel):
 
         with mock.patch.object(db, "conectar", conectar_rastreado):
             self.html()
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 2, selects)
+
+
+class TestGruposNoDetalhe(BasePainel):
+    def rejeicoes(self, *pares, run=RUN):
+        """Cada par (campo, motivo, quantidade) vira linhas seguidas do CSV."""
+        linhas, numero = [], 2
+        for campo, motivo, quantidade in pares:
+            for _ in range(quantidade):
+                linhas.append(
+                    {"linha": numero, "campo": campo, "valor": "v", "motivo": motivo}
+                )
+                numero += 1
+        self.gravar(relatorio(run, rejeicoes=linhas))
+
+    def html(self, caminho: str = DETALHE, **query) -> str:
+        resposta = self.cliente.get(caminho, query_string=query, headers=CERTA)
+        self.assertEqual(resposta.status_code, 200)
+        return resposta.get_data(as_text=True)
+
+    def grupos(self, html: str) -> str:
+        return html.split('<ul class="grupos"', 1)[1].split("</ul>")[0]
+
+    def test_grupos_por_campo_e_motivo_com_contagem_como_links(self):
+        self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 3))
+        grupos = self.grupos(self.html())
+        self.assertIn(
+            f'<a class="grupo" href="{DETALHE}" aria-current="true">'
+            'Todos os campos <span class="chip-contagem">4</span></a>',
+            grupos,
+        )
+        self.assertIn(
+            f'<a class="grupo" href="{DETALHE}?campo=placa">'
+            '<span class="mono">placa</span> formato inválido'
+            ' <span class="chip-contagem">3</span></a>',
+            grupos,
+        )
+        self.assertLess(grupos.index("campo=placa"), grupos.index("campo=data"))
+
+    def test_campo_filtra_a_tabela_e_marca_os_grupos_do_campo(self):
+        self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 2))
+        html = self.html(campo="placa")
+        tabela = html.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 2)
+        self.assertNotIn("data futura", tabela)
+        self.assertIn("2 rejeições no campo placa", html)
+        self.assertIn(f'href="{DETALHE}?campo=placa" aria-current="true"', html)
+        self.assertNotIn(f'href="{DETALHE}" aria-current', html)
+
+    def test_campo_fora_da_execucao_e_ignorado_e_nao_volta_no_html(self):
+        self.rejeicoes(("placa", "formato inválido", 2))
+        self.rejeicoes(
+            ("nf", "NF duplicada no lote", 1), run="20261218T100001Z-0123abcd"
+        )
+        for valor in (
+            "nf",
+            "<script>alert(1)</script>",
+            "PLACA",
+            "placa ",
+            "p" * 5000,
+            "",
+        ):
+            with self.subTest(valor=valor[:20]):
+                html = self.html(campo=valor)
+                tabela = html.split("<tbody>", 1)[1].split("</tbody>")[0]
+                self.assertEqual(tabela.count("<tr>"), 2)
+                self.assertIn(f'href="{DETALHE}" aria-current="true"', html)
+                if valor not in ("", "placa "):
+                    self.assertNotIn(valor, html)
+                self.assertNotIn("<script>alert", html)
+
+    def test_paginacao_mantem_o_campo(self):
+        self.rejeicoes(("placa", "m", REJEICOES_POR_PAGINA + 3), ("data", "m", 5))
+        primeira = self.html(campo="placa")
+        proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
+        self.assertEqual(
+            sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
+            ["campo=placa", "pagina=2"],
+        )
+        segunda = self.html(campo="placa", pagina="2")
+        tabela = segunda.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 3)
+        self.assertIn(
+            "campo=placa", re.search(r'<a href="([^"]+)" rel="prev">', segunda).group(1)
+        )
+
+    def test_limite_da_lista_vale_para_o_total_mesmo_com_filtro(self):
+        self.rejeicoes(("placa", "m", MAX_REJEICOES - 1), ("data", "m", 1))
+        self.assertIn("Lista limitada a 1000 rejeições", self.html(campo="data"))
+
+    def test_grupos_acima_do_teto_viram_resumo_do_que_ficou_de_fora(self):
+        self.rejeicoes(*((f"c{n:02d}", "m", 1) for n in range(db.MAX_GRUPOS + 4)))
+        html = self.html()
+        self.assertEqual(self.grupos(html).count('class="grupo"'), db.MAX_GRUPOS + 1)
+        self.assertIn("Mais 4 grupos não mostrados.", html)
+
+    def test_campo_longo_gravado_direto_nao_vira_link_nem_filtro(self):
+        longo = "x" * (MAX_CAMPO + 1)
+        self.rejeicoes((longo, "m", 1), ("placa", "m", 1))
+        html = self.html()
+        self.assertNotIn(f"campo={longo}", html)
+        self.assertIn('<span class="grupo grupo-sem-link">', html)
+        tabela = self.html(campo=longo).split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.assertEqual(tabela.count("<tr>"), 2)
+
+    def test_campo_hostil_gravado_direto_sai_escapado_e_codificado(self):
+        self.rejeicoes((XSS, "m", 1))
+        html = self.html()
+        self.assertNotIn("<script>alert", html)
+        self.assertIn("campo=%3Cscript%3Ealert(1)%3C/script%3E", html)
+        filtrado = self.html(campo=XSS)
+        self.assertIn("1 rejeição no campo &lt;script&gt;", filtrado)
+
+    def test_detalhe_com_filtro_faz_no_maximo_2_consultas(self):
+        self.rejeicoes(("placa", "m", 30), ("data", "m", 3))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.html(campo="data")
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
 
@@ -507,6 +644,289 @@ class TestEstatico(BasePainel):
                 self.assertNotIn(b"root:", resposta.data)
 
 
+class TestResumoEFiltro(BasePainel):
+    def gravar_status(self, *status: str) -> None:
+        self.gravar(*(relatorio(run_id(n), status=s) for n, s in enumerate(status)))
+
+    def test_resumo_no_topo_com_os_quatro_numeros(self):
+        self.gravar(
+            relatorio(run_id(0), status="falha", inicio="2026-12-17T08:00:00Z"),
+            relatorio(run_id(1)),
+            relatorio(run_id(2), inicio="2026-12-18T09:30:00Z"),
+        )
+        html = self.get().get_data(as_text=True)
+        resumo = html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+        self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
+        self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
+        self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
+        self.assertIn("18 de dezembro de 2026, 09:30 UTC", resumo)
+        self.assertLess(html.index("resumo-geral"), html.index("<table"))
+
+    def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA + 5)))
+        html = self.get().get_data(as_text=True)
+        self.assertIn(
+            f'<dt>Execuções</dt><dd class="numero">{POR_PAGINA + 5}</dd>', html
+        )
+
+    def test_resumo_ignora_o_filtro(self):
+        self.gravar_status("falha", "concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn('<dt>Execuções</dt><dd class="numero">2</dd>', html)
+
+    def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
+        self.gravar_status("falha", "falha", "concluido")
+        html = self.get().get_data(as_text=True)
+        filtros = html.split('<nav class="filtros"', 1)[1].split("</nav>")[0]
+        self.assertIn('aria-label="Filtrar por status"', filtros)
+        self.assertIn(
+            '<a class="chip" href="/painel/" aria-current="page">Todas'
+            ' <span class="chip-contagem">3</span></a>',
+            filtros,
+        )
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=falha">Falha técnica'
+            ' <span class="chip-contagem">2</span></a>',
+            filtros,
+        )
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=concluido_com_avisos">'
+            'Concluído com avisos <span class="chip-contagem">0</span></a>',
+            filtros,
+        )
+        self.assertEqual(filtros.count('class="chip"'), 5)
+
+    def test_filtro_mostra_so_o_status_e_marca_o_chip(self):
+        self.gravar_status("falha", "concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn(run_id(0), html)
+        self.assertNotIn(run_id(1), html.split("<table", 1)[1])
+        self.assertIn(
+            '<a class="chip" href="/painel/?status=falha" aria-current="page">', html
+        )
+        self.assertIn("com status Falha técnica", html)
+
+    def test_status_fora_da_lista_e_ignorado_e_nao_volta_no_html(self):
+        self.gravar_status("falha", "concluido")
+        for valor in (
+            "xyz",
+            "<script>alert(1)</script>",
+            "FALHA",
+            "falha ",
+            "x" * 5000,
+        ):
+            with self.subTest(valor=valor[:20]):
+                resposta = self.cliente.get(
+                    "/painel/", query_string={"status": valor}, headers=CERTA
+                )
+                self.assertEqual(resposta.status_code, 200)
+                html = resposta.get_data(as_text=True)
+                self.assertIn(run_id(0), html)
+                self.assertIn(run_id(1), html)
+                self.assertIn('href="/painel/" aria-current="page"', html)
+                self.assertNotIn(valor, html.replace("falha", ""))
+                self.assertNotIn("<script>alert", html)
+
+    def test_status_gravado_fora_da_lista_nao_vira_chip(self):
+        self.gravar_status("concluido")
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            with conexao:
+                conexao.execute(
+                    "UPDATE runs SET status = ?", ("<script>alert(1)</script>",)
+                )
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="chip"'), 5)
+        self.assertNotIn("<script>alert", html)
+
+    def test_paginacao_mantem_o_filtro(self):
+        self.gravar_status(*["falha"] * (POR_PAGINA + 2), "concluido")
+        primeira = self.get("/painel/?status=falha").get_data(as_text=True)
+        proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
+        self.assertEqual(
+            sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
+            ["pagina=2", "status=falha"],
+        )
+        segunda = self.get("/painel/?status=falha&pagina=2").get_data(as_text=True)
+        self.assertEqual(segunda.count('<th scope="row"'), 2)
+        anterior = re.search(r'<a href="([^"]+)" rel="prev">', segunda).group(1)
+        self.assertIn("status=falha", anterior)
+        self.assertEqual(self.get("/painel/?status=falha&pagina=3").status_code, 404)
+
+    def test_filtro_sem_execucoes_mostra_aviso_e_nao_o_comando(self):
+        self.gravar_status("concluido")
+        html = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn("Nenhuma execução com o status Falha técnica.", html)
+        self.assertNotIn(COMANDO_EXECUTAR, html)
+        self.assertIn('class="chip"', html)
+
+    def test_lista_vazia_nao_mostra_resumo_nem_chips(self):
+        html = self.get().get_data(as_text=True)
+        self.assertNotIn("resumo-geral", html)
+        self.assertNotIn('class="chip"', html)
+
+    def test_lista_faz_no_maximo_3_consultas(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(30)))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.assertEqual(
+                self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
+            )
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 3, selects)
+
+
+class TestLinhaDaLista(BasePainel):
+    def setUp(self):
+        super().setUp()
+        self.gravar(relatorio())
+        self.html = self.get().get_data(as_text=True)
+        self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
+        self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+
+    def test_run_id_e_o_unico_link_da_linha(self):
+        for linha in self.corpo.split("</tr>")[:-1]:
+            self.assertEqual(linha.count("<a "), 1, linha)
+        self.assertIn(
+            f'<a href="/painel/execucoes/{RUN}">{RUN}</a>'
+            '<span class="abrir" aria-hidden="true">Abrir →</span>',
+            self.corpo,
+        )
+
+    def test_linha_tem_classe_da_faixa_do_status_e_mantem_o_selo(self):
+        self.assertIn('<tr class="linha-alerta">', self.corpo)
+        self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
+
+    def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
+        self.assertIn(
+            '<svg class="barra" width="120" height="8" viewBox="0 0 120 8"'
+            ' role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
+            ' 0 falhas técnicas">',
+            self.corpo,
+        )
+        self.assertIn(
+            '<rect class="barra-validas" x="0" width="80" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<rect class="barra-rejeitadas" x="80" width="40" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<rect class="barra-falhas" x="120" width="0" height="8"/>', self.corpo
+        )
+        self.assertIn(
+            '<span class="resultado-texto">2\u00a0válidas · 1\u00a0rejeitada</span>',
+            self.corpo,
+        )
+        self.assertIn('<th scope="col">Resultado</th>', self.html)
+
+    def test_css_link_grafite_linha_clicavel_e_foco_na_linha(self):
+        for trecho in (
+            ".tabela-execucoes th a {\n  color: var(--cor-texto);\n  text-decoration: none;",
+            ".tabela-execucoes th a::after {",
+            "position: absolute;\n  inset: 0;",
+            ".tabela-execucoes tbody tr {\n  position: relative;",
+            "background: var(--cor-linha-hover);",
+            ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
+            "box-shadow: inset 4px 0 0 var(--faixa);",
+            ".barra-validas {\n  fill: var(--barra-validas);",
+        ):
+            with self.subTest(trecho=trecho[:40]):
+                self.assertIn(trecho, self.css)
+
+    def test_acento_so_no_hover_e_no_foco(self):
+        regra = re.search(
+            r"([^{}]+)\{\s*color: var\(--cor-acento\);\s*\}",
+            self.css.split(".chip:hover")[0],
+        )
+        self.assertIsNotNone(regra)
+        seletores = regra.group(1)
+        self.assertIn("tr:hover th a", seletores)
+        self.assertIn("th a:focus-visible", seletores)
+
+
+class TestTextoDoResultado(unittest.TestCase):
+    def contagens(self, v, r, f):
+        return {"validas": v, "rejeitadas": r, "falhas_tecnicas": f}
+
+    def test_plural_singular_e_falhas_so_quando_ha(self):
+        self.assertEqual(
+            texto_resultado(self.contagens(196, 4, 0)),
+            "196\u00a0válidas · 4\u00a0rejeitadas",
+        )
+        self.assertEqual(
+            texto_resultado(self.contagens(1, 1, 1)),
+            "1\u00a0válida · 1\u00a0rejeitada · 1\u00a0falha\u00a0técnica",
+        )
+        self.assertEqual(
+            texto_resultado(self.contagens(0, 0, 2)),
+            "0\u00a0válidas · 0\u00a0rejeitadas · 2\u00a0falhas\u00a0técnicas",
+        )
+
+    def test_rotulo_da_barra_traz_as_tres_partes(self):
+        self.assertEqual(
+            rotulo_barra(self.contagens(1200, 0, 0)),
+            "Proporção: 1.200 válidas, 0 rejeitadas, 0 falhas técnicas",
+        )
+
+    def test_contagem_fora_do_tipo_vira_zero(self):
+        self.assertEqual(
+            texto_resultado(self.contagens("<b>", -1, None)),
+            "0\u00a0válidas · 0\u00a0rejeitadas",
+        )
+
+
+class TestFormatos(unittest.TestCase):
+    def test_percentual_com_uma_casa_e_virgula(self):
+        self.assertEqual(percentual(1, 3), "33,3%")
+        self.assertEqual(percentual(0, 7), "0,0%")
+        self.assertEqual(percentual(5, 5), "100,0%")
+        self.assertEqual(percentual(0, 0), "0,0%")
+
+    def test_milhar_com_ponto(self):
+        self.assertEqual(milhar(0), "0")
+        self.assertEqual(milhar(1234567), "1.234.567")
+
+
+class TestLargurasDaBarra(unittest.TestCase):
+    def test_larguras_proporcionais_e_inteiras(self):
+        self.assertEqual(
+            larguras_barra(196, 4, 0),
+            {"validas": 118, "rejeitadas": 2, "falhas": 0},
+        )
+
+    def test_soma_sempre_a_largura_total(self):
+        for contagens in ((1, 1, 1), (7, 0, 3), (0, 5, 0), (999, 1, 1), (2, 3, 5)):
+            with self.subTest(contagens=contagens):
+                larguras = larguras_barra(*contagens)
+                self.assertEqual(sum(larguras.values()), LARGURA_BARRA)
+                for valor in larguras.values():
+                    self.assertIsInstance(valor, int)
+                    self.assertGreaterEqual(valor, 0)
+
+    def test_parte_pequena_mas_presente_ganha_ao_menos_1(self):
+        larguras = larguras_barra(1, 0, 100_000)
+        self.assertEqual(larguras["validas"], 1)
+        self.assertEqual(sum(larguras.values()), LARGURA_BARRA)
+
+    def test_sem_contagem_a_barra_fica_vazia(self):
+        self.assertEqual(
+            larguras_barra(0, 0, 0), {"validas": 0, "rejeitadas": 0, "falhas": 0}
+        )
+
+    def test_contagem_fora_do_tipo_vinda_do_banco_vira_zero(self):
+        self.assertEqual(
+            larguras_barra("abc", -3, True),
+            {"validas": 0, "rejeitadas": 0, "falhas": 0},
+        )
+        self.assertEqual(larguras_barra(None, 10, 2.5)["rejeitadas"], LARGURA_BARRA)
+
+
 class TestDatas(BasePainel):
     def test_horario_utc_por_extenso_em_portugues(self):
         for texto, esperado in (
@@ -595,6 +1015,30 @@ class TestAcessibilidade(BasePainel):
         self.assertIn(
             '<meta name="viewport" content="width=device-width, initial-scale=1">', html
         )
+
+    def test_layout_a_390px_sem_largura_fixa_maior_que_a_tela(self):
+        regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
+        for seletor, corpo in regras:
+            if ".rolagem" in seletor:
+                continue  # a tabela de rejeições rola dentro do próprio bloco
+            for valor, unidade in re.findall(
+                r"(?<![-\w])(?:min-)?width:\s*([\d.]+)(rem|px)", corpo
+            ):
+                px = float(valor) * (16 if unidade == "rem" else 1)
+                with self.subTest(seletor=seletor.strip()[-40:]):
+                    self.assertLessEqual(px, 390)
+        self.assertLessEqual(LARGURA_BARRA, 200)
+
+    def test_no_celular_chips_e_resultado_quebram_linha_e_abrir_fica_visivel(self):
+        celular = self.css.split("@media (max-width: 40rem)", 1)[1]
+        self.assertRegex(celular, r"\.abrir \{[^}]*opacity: 1;")
+        self.assertRegex(
+            celular,
+            r"\.tabela-execucoes tr \{[^}]*box-shadow: inset 4px 0 0 var\(--faixa\);",
+        )
+        self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
+        self.assertRegex(self.css, r"\.resultado-conteudo \{[^}]*flex-wrap: wrap;")
 
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
         self.assertIn("font-size: 100%", self.css)

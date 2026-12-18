@@ -276,5 +276,217 @@ class TestGravarELer(BaseBanco):
         self.assertEqual(json.loads(avisos), ["e-mail não enviado"])
 
 
+def gravar_varios(conexao, *runs: tuple[str, str, int]) -> None:
+    """Cada run: (status, inicio, rejeitadas), com run_id em ordem de gravação."""
+    for i, (status, inicio, rejeitadas) in enumerate(runs):
+        contagens = dict(relatorio()["contagens"], rejeitadas=rejeitadas)
+        db.gravar_relatorio(
+            conexao,
+            relatorio(
+                f"20261218T10000{i}Z-0123abcd",
+                status=status,
+                inicio=inicio,
+                contagens=contagens,
+            ),
+            "x",
+        )
+
+
+def inserir_status_direto(conexao, status: str, rejeitadas: object = 0) -> None:
+    """Grava sem passar pela validação da API: o banco é entrada não confiável."""
+    with conexao:
+        conexao.execute(
+            "INSERT INTO runs (run_id, inicio, fim, status, entregas, validas,"
+            " rejeitadas, falhas_tecnicas, fotos_processadas, fotos_rejeitadas,"
+            " avisos, health, recebido_em)"
+            " VALUES (?, 'a', 'b', ?, 0, 0, ?, 0, 0, 0, '[]', NULL, 'x')",
+            (f"direto-{status[:20]}-{rejeitadas!r}", status, rejeitadas),
+        )
+
+
+class TestResumoEContagem(BaseBanco):
+    def test_resumo_de_banco_vazio(self):
+        conexao = self.preparado()
+        self.assertEqual(
+            db.resumir_execucoes(conexao),
+            {"total": 0, "falhas": 0, "rejeicoes": 0, "ultima": None},
+        )
+        self.assertEqual(db.contar_por_status(conexao), {})
+
+    def test_resumo_soma_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "2026-12-18T09:00:00Z", 0),
+            ("concluido_com_rejeicoes", "2026-12-18T11:00:00Z", 4),
+            ("concluido", "2026-12-18T10:00:00Z", 0),
+            ("concluido_com_rejeicoes", "2026-12-18T08:00:00Z", 3),
+        )
+        self.assertEqual(
+            db.resumir_execucoes(conexao),
+            {
+                "total": 4,
+                "falhas": 1,
+                "rejeicoes": 7,
+                # A última gravada, não o maior texto de início.
+                "ultima": "2026-12-18T08:00:00Z",
+            },
+        )
+
+    def test_contagem_por_status_num_group_by(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "a", 0),
+            ("concluido", "a", 0),
+            ("falha", "a", 0),
+        )
+        self.assertEqual(db.contar_por_status(conexao), {"falha": 2, "concluido": 1})
+
+    def test_status_com_payload_de_sql_e_so_mais_um_grupo(self):
+        conexao = self.preparado()
+        inserir_status_direto(conexao, PAYLOAD_SQL)
+        self.assertEqual(db.contar_por_status(conexao), {PAYLOAD_SQL: 1})
+        self.assertEqual(db.resumir_execucoes(conexao)["falhas"], 0)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+    def test_contagem_fora_do_tipo_no_banco_vira_zero(self):
+        conexao = self.preparado()
+        inserir_status_direto(conexao, "concluido", "muitas")
+        inserir_status_direto(conexao, "concluido", -5)
+        self.assertEqual(db.resumir_execucoes(conexao)["rejeicoes"], 0)
+
+    def test_resumo_usa_sql_constante_com_parametro(self):
+        self.assertNotIn("'falha'", db.SQL_RESUMO)
+        self.assertIn("?", db.SQL_RESUMO)
+
+
+class TestListagemPorStatus(BaseBanco):
+    def test_filtro_traz_so_o_status_pedido_mais_recente_primeiro(self):
+        conexao = self.preparado()
+        gravar_varios(
+            conexao,
+            ("falha", "a", 0),
+            ("concluido", "a", 0),
+            ("falha", "a", 0),
+        )
+        lidas = db.listar_execucoes(conexao, 10, 0, status="falha")
+        self.assertEqual(
+            [r["run_id"] for r in lidas],
+            ["20261218T100002Z-0123abcd", "20261218T100000Z-0123abcd"],
+        )
+
+    def test_filtro_respeita_limite_e_deslocamento(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, *[("falha", "a", 0)] * 3)
+        pagina = db.listar_execucoes(conexao, 2, 2, status="falha")
+        self.assertEqual([r["run_id"] for r in pagina], ["20261218T100000Z-0123abcd"])
+
+    def test_sem_filtro_traz_todas(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, ("falha", "a", 0), ("concluido", "a", 0))
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0, status=None)), 2)
+
+    def test_payload_de_sql_no_filtro_nao_traz_nada_e_tabelas_ficam_intactas(self):
+        conexao = self.preparado()
+        gravar_varios(conexao, ("falha", "a", 0))
+        self.assertEqual(db.listar_execucoes(conexao, 10, 0, status="x' OR '1'='1"), [])
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+
+def rej(linha: int, campo: str, motivo: str) -> dict:
+    return {"linha": linha, "campo": campo, "valor": "v", "motivo": motivo}
+
+
+class TestGruposDeRejeicao(BaseBanco):
+    RUN = "20261218T100000Z-0123abcd"
+
+    def gravar_rejeicoes(self, conexao, rejeicoes, run_id=RUN):
+        db.gravar_relatorio(conexao, relatorio(run_id, rejeicoes=rejeicoes), "x")
+
+    def test_grupos_por_campo_e_motivo_com_contagem_mais_frequente_primeiro(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(
+            conexao,
+            [
+                rej(2, "placa", "formato inválido"),
+                rej(3, "data", "data futura"),
+                rej(4, "placa", "formato inválido"),
+                rej(5, "placa", "obrigatório"),
+                rej(6, "data", "data futura"),
+                rej(7, "nf", "NF duplicada no lote"),
+            ],
+        )
+        self.assertEqual(
+            db.agrupar_rejeicoes(conexao, self.RUN, 10),
+            {
+                "grupos": [
+                    {"campo": "data", "motivo": "data futura", "total": 2},
+                    {"campo": "placa", "motivo": "formato inválido", "total": 2},
+                    {"campo": "nf", "motivo": "NF duplicada no lote", "total": 1},
+                    {"campo": "placa", "motivo": "obrigatório", "total": 1},
+                ],
+                "total_grupos": 4,
+                "total_rejeicoes": 6,
+            },
+        )
+
+    def test_teto_de_grupos_com_totais_de_todos(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(n, f"c{n}", "m") for n in range(2, 9)])
+        agrupado = db.agrupar_rejeicoes(conexao, self.RUN, 3)
+        self.assertEqual(len(agrupado["grupos"]), 3)
+        self.assertEqual(agrupado["total_grupos"], 7)
+        self.assertEqual(agrupado["total_rejeicoes"], 7)
+        cortado = db.agrupar_rejeicoes(conexao, self.RUN, 10**6)
+        self.assertLessEqual(len(cortado["grupos"]), db.MAX_GRUPOS)
+
+    def test_teto_padrao_de_grupos(self):
+        self.assertEqual(db.MAX_GRUPOS, 50)
+
+    def test_sem_rejeicao_ou_run_inexistente_da_vazio(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [])
+        vazio = {"grupos": [], "total_grupos": 0, "total_rejeicoes": 0}
+        self.assertEqual(db.agrupar_rejeicoes(conexao, self.RUN, 10), vazio)
+        self.assertEqual(db.agrupar_rejeicoes(conexao, PAYLOAD_SQL, 10), vazio)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+    def test_grupos_so_da_propria_execucao(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(2, "placa", "m")])
+        self.gravar_rejeicoes(
+            conexao, [rej(2, "data", "m")], run_id="20261218T100001Z-0123abcd"
+        )
+        grupos = db.agrupar_rejeicoes(conexao, self.RUN, 10)["grupos"]
+        self.assertEqual([g["campo"] for g in grupos], ["placa"])
+
+    def test_detalhe_filtrado_por_campo_com_total_do_filtro(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(
+            conexao,
+            [rej(2, "placa", "m"), rej(3, "data", "m"), rej(4, "placa", "m")],
+        )
+        detalhe = db.buscar_execucao(conexao, self.RUN, 10, 0, campo="placa")
+        self.assertEqual([r["linha"] for r in detalhe["rejeicoes"]], [2, 4])
+        self.assertEqual(detalhe["rejeicoes_registradas"], 2)
+        segunda = db.buscar_execucao(conexao, self.RUN, 1, 1, campo="placa")
+        self.assertEqual([r["linha"] for r in segunda["rejeicoes"]], [4])
+
+    def test_campo_sem_rejeicao_traz_a_execucao_sem_linhas(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(conexao, [rej(2, "placa", "m")])
+        for campo in ("nf", PAYLOAD_SQL):
+            with self.subTest(campo=campo):
+                detalhe = db.buscar_execucao(conexao, self.RUN, 10, 0, campo=campo)
+                self.assertEqual(detalhe["rejeicoes"], [])
+                self.assertEqual(detalhe["rejeicoes_registradas"], 0)
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+
 if __name__ == "__main__":
     unittest.main()

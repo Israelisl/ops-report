@@ -26,7 +26,7 @@ from ops_report.models import (
     texto_visivel,
 )
 from ops_report.web import db
-from ops_report.web.relatorio import MAX_REJEICOES
+from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,10 @@ CLASSES_STATUS = {
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
+# Barra de proporção da lista: largura em px, inteira, calculada aqui (a CSP
+# não deixa usar style=""; o SVG recebe width como atributo).
+LARGURA_BARRA = 120
+PARTES_BARRA = ("validas", "rejeitadas", "falhas")
 # Teto por campo exibido, contado depois da troca dos invisíveis por \uXXXX.
 MAX_EXIBIDO = 200
 
@@ -130,6 +134,97 @@ def numero_da_pagina() -> int:
     if not PAGINA.fullmatch(valor) or not 1 <= int(valor) <= MAX_PAGINA:
         abort(404)
     return int(valor)
+
+
+def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
+    """Divide LARGURA_BARRA pelas três partes em inteiros que somam o total.
+
+    Maiores restos: cada parte recebe o piso da sua fração e as sobras vão
+    para os maiores restos. Parte presente nunca some: ganha ao menos 1, tirado
+    da maior. Contagem fora de inteiro não negativo (banco adulterado) vale 0.
+    """
+    contagens = [db.inteiro_lido(c) for c in (validas, rejeitadas, falhas)]
+    total = sum(contagens)
+    if total == 0:
+        return dict.fromkeys(PARTES_BARRA, 0)
+    larguras = [c * LARGURA_BARRA // total for c in contagens]
+    restos = sorted(
+        range(3), key=lambda i: contagens[i] * LARGURA_BARRA % total, reverse=True
+    )
+    for i in restos[: LARGURA_BARRA - sum(larguras)]:
+        larguras[i] += 1
+    for i in range(3):
+        if contagens[i] and not larguras[i]:
+            larguras[larguras.index(max(larguras))] -= 1
+            larguras[i] = 1
+    return dict(zip(PARTES_BARRA, larguras))
+
+
+def percentual(parte: int, total: int) -> str:
+    """Uma casa decimal com vírgula: 1 de 3 vira 33,3%; total zero vira 0,0%."""
+    valor = parte * 100 / total if total else 0.0
+    return f"{valor:.1f}%".replace(".", ",")
+
+
+def milhar(numero: int) -> str:
+    """Separador de milhar em português: 1234567 vira 1.234.567."""
+    return f"{numero:,}".replace(",", ".")
+
+
+def _partes_resultado(contagens: dict) -> list[str]:
+    validas, rejeitadas, falhas = (
+        db.inteiro_lido(contagens.get(nome))
+        for nome in ("validas", "rejeitadas", "falhas_tecnicas")
+    )
+    return [
+        f"{milhar(validas)} {'válida' if validas == 1 else 'válidas'}",
+        f"{milhar(rejeitadas)} {'rejeitada' if rejeitadas == 1 else 'rejeitadas'}",
+        f"{milhar(falhas)} {'falha técnica' if falhas == 1 else 'falhas técnicas'}",
+    ]
+
+
+def texto_resultado(contagens: dict) -> str:
+    """Texto ao lado da barra: válidas e rejeitadas, e as falhas quando há.
+
+    Espaço inseparável dentro de cada parte: a linha só quebra depois do "·".
+    """
+    partes = _partes_resultado(contagens)
+    if not db.inteiro_lido(contagens.get("falhas_tecnicas")):
+        partes = partes[:2]
+    return " \u00b7 ".join(parte.replace(" ", "\u00a0") for parte in partes)
+
+
+def rotulo_barra(contagens: dict) -> str:
+    """aria-label do SVG: as três partes, mesmo as que valem zero."""
+    return "Proporção: " + ", ".join(_partes_resultado(contagens))
+
+
+def larguras_da_execucao(contagens: dict) -> dict:
+    return larguras_barra(
+        contagens.get("validas"),
+        contagens.get("rejeitadas"),
+        contagens.get("falhas_tecnicas"),
+    )
+
+
+def campo_filtravel(campo: object) -> bool:
+    """Campo vira link e filtro só se couber no limite que a API aceita."""
+    return isinstance(campo, str) and 0 < len(campo) <= MAX_CAMPO
+
+
+def campo_do_filtro(grupos: list[dict]) -> str | None:
+    """?campo= só vale se for campo filtrável da própria execução."""
+    valor = request.args.get("campo")
+    if not campo_filtravel(valor):
+        return None
+    campos = {g["campo"] for g in grupos if campo_filtravel(g["campo"])}
+    return valor if valor in campos else None
+
+
+def status_do_filtro() -> str | None:
+    """?status= só vale se for um dos status conhecidos; o resto mostra todas."""
+    valor = request.args.get("status")
+    return valor if valor in ROTULOS_STATUS else None
 
 
 def visivel(texto: object) -> str:
@@ -204,6 +299,10 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     painel.add_app_template_filter(visivel, "visivel")
     painel.add_app_template_filter(data_por_extenso, "extenso")
+    painel.add_app_template_filter(milhar, "milhar")
+    painel.add_app_template_filter(texto_resultado, "texto_resultado")
+    painel.add_app_template_filter(rotulo_barra, "rotulo_barra")
+    painel.add_app_template_filter(larguras_da_execucao, "larguras")
 
     @painel.before_request
     def _exigir_senha():
@@ -216,18 +315,31 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     @painel.get("/")
     def lista():
         pagina = numero_da_pagina()
+        status = status_do_filtro()
         # Um a mais que a página: se vier, existe a seguinte.
         execucoes = db.listar_execucoes(
-            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA
+            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA, status
         )
         if pagina > 1 and not execucoes:
             abort(404)
+        resumo = db.resumir_execucoes(conexao())
+        por_status = db.contar_por_status(conexao())
+        # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
+        chips = [(None, "Todas", resumo["total"])] + [
+            (chave, rotulo, por_status.get(chave, 0))
+            for chave, rotulo in ROTULOS_STATUS.items()
+        ]
         return render_template(
             "lista.html",
+            largura_barra=LARGURA_BARRA,
             execucoes=execucoes[:POR_PAGINA],
             pagina=pagina,
             proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
             comando=COMANDO_EXECUTAR,
+            status=status,
+            resumo=resumo,
+            falhas=percentual(resumo["falhas"], resumo["total"]),
+            chips=chips,
         )
 
     @painel.get("/sair")
@@ -247,11 +359,14 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         if not RUN_ID.fullmatch(run_id):
             abort(404)
         pagina = numero_da_pagina()
+        agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
+        campo = campo_do_filtro(agrupado["grupos"])
         execucao = db.buscar_execucao(
             conexao(),
             run_id,
             REJEICOES_POR_PAGINA,
             (pagina - 1) * REJEICOES_POR_PAGINA,
+            campo,
         )
         if execucao is None:
             abort(404)
@@ -262,8 +377,15 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             pagina=pagina,
             proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
-            limitada=total >= MAX_REJEICOES,
+            limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,
+            campo=campo,
+            grupos=[
+                dict(g, filtravel=campo_filtravel(g["campo"]))
+                for g in agrupado["grupos"]
+            ],
+            total_rejeicoes=agrupado["total_rejeicoes"],
+            outros=agrupado["total_grupos"] - len(agrupado["grupos"]),
         )
 
     return painel

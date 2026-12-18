@@ -10,10 +10,13 @@ import sqlite3
 from pathlib import Path
 
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
+from ops_report.models import STATUS_FALHA
 
 VERSAO_SCHEMA = 1
 BUSY_TIMEOUT_MS = 5000
 MAX_LIMITE = 100
+# Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
+MAX_GRUPOS = 50
 CONTAGENS = (
     "entregas",
     "validas",
@@ -73,6 +76,21 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
+SQL_LISTAR_POR_STATUS = """
+SELECT runs.*, (
+    SELECT COUNT(*) FROM rejections WHERE rejections.run_id = runs.run_id
+) AS rejeicoes_registradas
+FROM runs WHERE runs.status = ? ORDER BY runs.id DESC LIMIT ? OFFSET ?
+"""
+# Sobre todas as execuções; o status de falha entra por parâmetro.
+SQL_RESUMO = """
+SELECT COUNT(*) AS total,
+    TOTAL(status = ?) AS falhas,
+    TOTAL(rejeitadas) AS rejeicoes,
+    (SELECT inicio FROM runs ORDER BY id DESC LIMIT 1) AS ultima
+FROM runs
+"""
+SQL_POR_STATUS = "SELECT status, COUNT(*) AS total FROM runs GROUP BY status"
 # Uma consulta só: a execução vem repetida em cada linha de rejeição, e o
 # total sai da janela, contado antes do LIMIT. Sem rejeição, o LEFT JOIN
 # devolve uma linha com as colunas de rejeição nulas.
@@ -83,6 +101,27 @@ FROM runs LEFT JOIN rejections ON rejections.run_id = runs.run_id
 WHERE runs.run_id = ?
 ORDER BY rejections.linha, rejections.id
 LIMIT ? OFFSET ?
+"""
+# Igual à de cima, com o filtro no ON: sem rejeição do campo, a execução
+# ainda vem, com as colunas de rejeição nulas.
+SQL_DETALHE_POR_CAMPO = """
+SELECT runs.*, COUNT(rejections.id) OVER () AS rejeicoes_registradas,
+    rejections.linha, rejections.campo, rejections.valor, rejections.motivo
+FROM runs LEFT JOIN rejections
+    ON rejections.run_id = runs.run_id AND rejections.campo = ?
+WHERE runs.run_id = ?
+ORDER BY rejections.linha, rejections.id
+LIMIT ? OFFSET ?
+"""
+# As janelas rodam depois do GROUP BY e antes do LIMIT: contam todos os grupos.
+SQL_GRUPOS = """
+SELECT campo, motivo, COUNT(*) AS total,
+    COUNT(*) OVER () AS grupos,
+    SUM(COUNT(*)) OVER () AS rejeicoes
+FROM rejections WHERE run_id = ?
+GROUP BY campo, motivo
+ORDER BY total DESC, campo, motivo
+LIMIT ?
 """
 
 
@@ -199,25 +238,97 @@ def _execucao(linha: sqlite3.Row) -> dict:
 
 
 def listar_execucoes(
-    conexao: sqlite3.Connection, limite: int, deslocamento: int
+    conexao: sqlite3.Connection,
+    limite: int,
+    deslocamento: int,
+    status: str | None = None,
 ) -> list[dict]:
-    """Mais recente primeiro; o limite é cortado em MAX_LIMITE."""
+    """Mais recente primeiro; o limite é cortado em MAX_LIMITE.
+
+    Com status, só as execuções gravadas com ele; quem chama valida o valor.
+    """
     limite = max(0, min(limite, MAX_LIMITE))
-    linhas = conexao.execute(SQL_LISTAR, (limite, max(0, deslocamento)))
+    deslocamento = max(0, deslocamento)
+    if status is None:
+        linhas = conexao.execute(SQL_LISTAR, (limite, deslocamento))
+    else:
+        linhas = conexao.execute(SQL_LISTAR_POR_STATUS, (status, limite, deslocamento))
     return [_execucao(linha) for linha in linhas]
 
 
+def inteiro_lido(valor: object) -> int:
+    """Contagem lida do banco: fora de inteiro não negativo, vira zero."""
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    if isinstance(valor, int) and not isinstance(valor, bool) and valor > 0:
+        return valor
+    return 0
+
+
+def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
+    """Total, falhas técnicas, linhas rejeitadas e início da última gravada."""
+    linha = conexao.execute(SQL_RESUMO, (STATUS_FALHA,)).fetchone()
+    return {
+        "total": inteiro_lido(linha["total"]),
+        "falhas": inteiro_lido(linha["falhas"]),
+        "rejeicoes": inteiro_lido(linha["rejeicoes"]),
+        "ultima": linha["ultima"],
+    }
+
+
+def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:
+    """Quantas execuções há de cada status gravado, numa consulta só."""
+    return {
+        linha["status"]: inteiro_lido(linha["total"])
+        for linha in conexao.execute(SQL_POR_STATUS)
+    }
+
+
+def agrupar_rejeicoes(conexao: sqlite3.Connection, run_id: str, limite: int) -> dict:
+    """Rejeições da execução por (campo, motivo), mais frequentes primeiro.
+
+    Vêm no máximo MAX_GRUPOS grupos; total_grupos e total_rejeicoes contam
+    todos, para quem mostra saber quanto ficou de fora.
+    """
+    limite = max(1, min(limite, MAX_GRUPOS))
+    linhas = conexao.execute(SQL_GRUPOS, (run_id, limite)).fetchall()
+    if not linhas:
+        return {"grupos": [], "total_grupos": 0, "total_rejeicoes": 0}
+    return {
+        "grupos": [
+            {
+                "campo": linha["campo"],
+                "motivo": linha["motivo"],
+                "total": inteiro_lido(linha["total"]),
+            }
+            for linha in linhas
+        ],
+        "total_grupos": inteiro_lido(linhas[0]["grupos"]),
+        "total_rejeicoes": inteiro_lido(linhas[0]["rejeicoes"]),
+    }
+
+
 def buscar_execucao(
-    conexao: sqlite3.Connection, run_id: str, limite: int, deslocamento: int
+    conexao: sqlite3.Connection,
+    run_id: str,
+    limite: int,
+    deslocamento: int,
+    campo: str | None = None,
 ) -> dict | None:
     """Execução com uma página de rejeições, por linha do CSV; None se não há.
 
-    Página além do fim também dá None: quem chama responde 404 nos dois casos.
+    Com campo, só as rejeições dele; quem chama valida o valor. Página além
+    do fim também dá None: quem chama responde 404 nos dois casos.
     """
     limite = max(1, min(limite, MAX_LIMITE))
-    linhas = conexao.execute(
-        SQL_DETALHE, (run_id, limite, max(0, deslocamento))
-    ).fetchall()
+    deslocamento = max(0, deslocamento)
+    if campo is None:
+        linhas = conexao.execute(SQL_DETALHE, (run_id, limite, deslocamento))
+    else:
+        linhas = conexao.execute(
+            SQL_DETALHE_POR_CAMPO, (campo, run_id, limite, deslocamento)
+        )
+    linhas = linhas.fetchall()
     if not linhas:
         return None
     execucao = _execucao(linhas[0])
