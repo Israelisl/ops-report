@@ -1,0 +1,177 @@
+import logging
+import os
+import stat
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PIL import Image, UnidentifiedImageError
+
+from ops_report.validation import FOTO
+
+logger = logging.getLogger(__name__)
+
+MAX_BYTES_IMAGEM = 10 * 1024 * 1024
+# Cerca de 24 megapixels, folga para foto de celular. Acima disso o Pillow avisa
+# (DecompressionBombWarning) e, acima do dobro, recusa (DecompressionBombError).
+MAX_PIXELS = 24_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+
+FORMATO_DA_EXTENSAO = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG"}
+FORMATOS_ACEITOS = ("JPEG", "PNG")
+LADO_MAXIMO = 1600
+LADO_MINIATURA = 200
+QUALIDADE_JPEG = 85
+
+
+class ImagemInvalida(Exception):
+    """A imagem não pode ser usada; a mensagem é o motivo da rejeição."""
+
+
+@dataclass(frozen=True)
+class ImagemProcessada:
+    nome: str
+    imagem: Path
+    miniatura: Path
+
+
+@dataclass(frozen=True)
+class RejeicaoImagem:
+    nome: str
+    motivo: str
+
+
+@dataclass
+class ResultadoImagens:
+    processadas: list[ImagemProcessada] = field(default_factory=list)
+    rejeicoes: list[RejeicaoImagem] = field(default_factory=list)
+
+
+def resolver_caminho(pasta: Path, nome: str) -> Path:
+    """Devolve o caminho real da foto, garantido dentro da pasta de imagens.
+
+    O nome passa pela mesma regex do CSV, e o resolve() segue links simbólicos:
+    um link que aponte para fora da pasta também é recusado.
+    """
+    if not FOTO.fullmatch(nome):
+        raise ImagemInvalida("nome inválido")
+    base = pasta.resolve()
+    caminho = (base / nome).resolve()
+    if not caminho.is_relative_to(base):
+        raise ImagemInvalida("caminho fora da pasta de imagens")
+    if not caminho.is_file():
+        raise ImagemInvalida("arquivo não encontrado")
+    return caminho
+
+
+def _abrir_e_carregar(arquivo, extensao: str) -> Image.Image:
+    # Image.open só lê o cabeçalho; os pixels são decodificados no load().
+    imagem = Image.open(arquivo, formats=FORMATOS_ACEITOS)
+    if imagem.format != FORMATO_DA_EXTENSAO.get(extensao):
+        raise ImagemInvalida(
+            f"extensão {extensao} não confere com o conteúdo {imagem.format}"
+        )
+    largura, altura = imagem.size
+    if largura * altura > MAX_PIXELS:
+        raise ImagemInvalida(f"{largura}x{altura} acima do limite de pixels")
+    imagem.load()
+    return imagem
+
+
+def abrir_imagem(caminho: Path) -> Image.Image:
+    """Abre a foto e devolve a imagem com os pixels já carregados em memória.
+
+    Antes de decodificar qualquer pixel confere, nesta ordem: tamanho em bytes,
+    formato real pelo conteúdo, extensão compatível e número de pixels.
+    """
+    with caminho.open("rb") as arquivo:
+        info = os.fstat(arquivo.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ImagemInvalida("não é um arquivo comum")
+        if info.st_size > MAX_BYTES_IMAGEM:
+            raise ImagemInvalida(
+                f"arquivo com {info.st_size} bytes, acima de {MAX_BYTES_IMAGEM}"
+            )
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                return _abrir_e_carregar(arquivo, caminho.suffix.lower())
+        except (Image.DecompressionBombWarning, Image.DecompressionBombError):
+            raise ImagemInvalida(
+                "acima do limite de pixels (bomba de descompressão)"
+            ) from None
+        except UnidentifiedImageError:
+            raise ImagemInvalida("conteúdo não é JPEG nem PNG") from None
+        except (OSError, SyntaxError, ValueError):
+            raise ImagemInvalida("imagem corrompida") from None
+
+
+def para_rgb(imagem: Image.Image) -> Image.Image:
+    """Converte para RGB, pondo fundo branco onde a imagem é transparente.
+
+    Sem isso, o JPEG (que não tem canal alfa) mostraria preto ou lixo de cor
+    onde era transparente.
+    """
+    transparente = imagem.mode in ("RGBA", "LA", "PA") or (
+        imagem.mode == "P" and "transparency" in imagem.info
+    )
+    if not transparente:
+        return imagem.convert("RGB")
+    rgba = imagem.convert("RGBA")
+    fundo = Image.new("RGB", rgba.size, "white")
+    fundo.paste(rgba, mask=rgba.getchannel("A"))
+    return fundo
+
+
+def _gravar(imagem: Image.Image, lado: int, destino: Path) -> None:
+    copia = imagem.copy()
+    copia.thumbnail((lado, lado))
+    copia.save(destino, "JPEG", quality=QUALIDADE_JPEG, optimize=True)
+
+
+def _processar(
+    origem: Path, nome: str, saida: Path, saidas_usadas: set[str]
+) -> ImagemProcessada:
+    caminho = resolver_caminho(origem, nome)
+    destino = saida / Path(nome).with_suffix(".jpg").name
+    if destino.name in saidas_usadas:
+        raise ImagemInvalida(f"saída {destino.name} já usada por outra foto")
+    miniatura = saida / "miniaturas" / destino.name
+    with abrir_imagem(caminho) as imagem:
+        rgb = para_rgb(imagem)
+    _gravar(rgb, LADO_MAXIMO, destino)
+    _gravar(rgb, LADO_MINIATURA, miniatura)
+    saidas_usadas.add(destino.name)
+    return ImagemProcessada(nome, destino, miniatura)
+
+
+def _rejeitar(resultado: ResultadoImagens, nome: str, motivo: str) -> None:
+    logger.warning("foto %r rejeitada: %s", nome, motivo)
+    resultado.rejeicoes.append(RejeicaoImagem(nome, motivo))
+
+
+def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoImagens:
+    """Gera em saida um JPEG reduzido e uma miniatura de cada foto da lista.
+
+    Os originais só são lidos. Cada foto recusada vira uma rejeição registrada
+    e o lote segue até o fim. Levanta ValueError se as pastas se misturarem.
+    """
+    base, saida = origem.resolve(), saida.resolve()
+    if base.is_relative_to(saida) or saida.is_relative_to(base):
+        raise ValueError("a pasta de saída não pode conter nem estar na de origem")
+    (saida / "miniaturas").mkdir(parents=True, exist_ok=True)
+
+    resultado = ResultadoImagens()
+    saidas_usadas: set[str] = set()
+    for nome in dict.fromkeys(nomes):
+        try:
+            processada = _processar(base, nome, saida, saidas_usadas)
+        except ImagemInvalida as erro:
+            _rejeitar(resultado, nome, str(erro))
+            continue
+        except Exception as erro:  # noqa: BLE001 - nenhuma foto derruba o lote
+            logger.error("foto %r: detalhe da falha %r", nome, str(erro))
+            _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
+            continue
+        resultado.processadas.append(processada)
+    return resultado
