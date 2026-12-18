@@ -98,6 +98,102 @@ class TesteGravacaoAtomica(unittest.TestCase):
         self.assertEqual(temporario.read_bytes(), b"de outra pessoa")
 
 
+class TesteAbrirPasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+
+    def assertPasta(self, descritor: int, caminho: Path) -> None:
+        info, esperado = os.fstat(descritor), caminho.lstat()
+        self.assertTrue(stat.S_ISDIR(info.st_mode))
+        self.assertEqual((info.st_dev, info.st_ino), (esperado.st_dev, esperado.st_ino))
+
+    def test_abre_pasta_existente(self):
+        with arquivos.abrir_pasta(self.fora) as pasta:
+            self.assertPasta(pasta, self.fora)
+
+    def test_caminho_relativo_parte_da_pasta_atual(self):
+        atual = os.getcwd()
+        self.addCleanup(os.chdir, atual)
+        os.chdir(self.raiz)
+        with arquivos.abrir_pasta(Path("fora")) as pasta:
+            self.assertPasta(pasta, self.fora)
+
+    def test_cria_a_pasta_e_as_ancestrais_em_0750(self):
+        destino = self.raiz / "a" / "b" / "c"
+        with umask(0), arquivos.abrir_pasta(destino, criar=True) as pasta:
+            self.assertPasta(pasta, destino)
+        for parte in ("a", "a/b", "a/b/c"):
+            with self.subTest(parte=parte):
+                self.assertEqual(modo(self.raiz / parte), 0o750)
+
+    def test_pasta_existente_mantem_o_modo(self):
+        (self.raiz / "a").mkdir(mode=0o700)
+        with arquivos.abrir_pasta(self.raiz / "a" / "b", criar=True):
+            pass
+        self.assertEqual(modo(self.raiz / "a"), 0o700)
+
+    def test_inexistente_sem_criar_levanta_file_not_found(self):
+        with self.assertRaises(FileNotFoundError):
+            with arquivos.abrir_pasta(self.raiz / "nao" / "existe"):
+                pass
+        self.assertFalse((self.raiz / "nao").exists())
+
+    def test_link_em_qualquer_parte_e_recusado_sem_criar_nada_no_alvo(self):
+        (self.raiz / "link").symlink_to(self.fora)
+        for caminho in (self.raiz / "link", self.raiz / "link" / "nova"):
+            for criar in (False, True):
+                with self.subTest(caminho=caminho.name, criar=criar):
+                    with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+                        with arquivos.abrir_pasta(caminho, criar=criar):
+                            pass
+                    self.assertEqual(erro.exception.motivo, arquivos.CAMINHO_COM_LINK)
+        self.assertEqual(list(self.fora.iterdir()), [])
+
+    def test_arquivo_no_lugar_da_pasta_e_recusado(self):
+        (self.raiz / "arquivo").write_bytes(b"x")
+        for caminho in (self.raiz / "arquivo", self.raiz / "arquivo" / "sub"):
+            with self.subTest(caminho=caminho.name):
+                with self.assertRaises(arquivos.ArquivoRecusado):
+                    with arquivos.abrir_pasta(caminho, criar=True):
+                        pass
+
+    def test_subpasta_relativa_a_um_descritor(self):
+        with (
+            arquivos.abrir_pasta(self.raiz) as raiz,
+            umask(0),
+            arquivos.abrir_pasta(Path("x/y"), criar=True, dentro=raiz) as pasta,
+        ):
+            self.assertPasta(pasta, self.raiz / "x" / "y")
+        self.assertEqual(modo(self.raiz / "x"), 0o750)
+
+    def test_subpasta_com_ponto_ponto_ou_absoluta_e_recusada(self):
+        with arquivos.abrir_pasta(self.raiz) as raiz:
+            for nome in ("..", "x/../..", "/etc", ""):
+                with self.subTest(nome=nome), self.assertRaises(ValueError):
+                    with arquivos.abrir_pasta(Path(nome), dentro=raiz):
+                        pass
+
+    def test_descritor_fica_na_pasta_original_mesmo_se_ela_for_trocada(self):
+        original = self.raiz / "dados"
+        original.mkdir()
+        with arquivos.abrir_pasta(original) as pasta:
+            original.rename(self.raiz / "movida")
+            original.symlink_to(self.fora)
+            os.close(os.open("novo", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=pasta))
+        self.assertTrue((self.raiz / "movida" / "novo").exists())
+        self.assertEqual(list(self.fora.iterdir()), [])
+
+    def test_descritor_e_fechado_na_saida(self):
+        with arquivos.abrir_pasta(self.fora) as pasta:
+            pass
+        with self.assertRaises(OSError):
+            os.fstat(pasta)
+
+
 class TesteCriarPastas(unittest.TestCase):
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()

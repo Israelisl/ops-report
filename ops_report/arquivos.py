@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import os
 import secrets
 import stat
@@ -11,7 +12,9 @@ NAO_COMUM = "não é um arquivo comum"
 ACIMA_DO_LIMITE = "acima do limite de bytes"
 PERMISSAO_ABERTA = "com permissão aberta para grupo ou outros"
 OUTRO_DONO = "pertence a outro usuário"
+CAMINHO_COM_LINK = "caminho com link ou com parte que não é pasta"
 MODO_PASTA = 0o750
+FLAGS_PASTA = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 class ArquivoRecusado(Exception):
@@ -94,6 +97,53 @@ def ler_arquivo_comum(caminho: Path, maximo: int, *, privado: bool = False) -> b
             ACIMA_DO_LIMITE, f"passou de {maximo} bytes durante a leitura"
         )
     return conteudo
+
+
+def _abrir_parte(pasta: int, parte: str, criar: bool) -> int:
+    try:
+        try:
+            return os.open(parte, FLAGS_PASTA, dir_fd=pasta)
+        except FileNotFoundError:
+            if not criar:
+                raise
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(parte, mode=MODO_PASTA, dir_fd=pasta)
+        return os.open(parte, FLAGS_PASTA, dir_fd=pasta)
+    except OSError as erro:
+        if erro.errno in (errno.ENOTDIR, errno.ELOOP):
+            raise ArquivoRecusado(CAMINHO_COM_LINK) from None
+        raise
+
+
+@contextlib.contextmanager
+def abrir_pasta(
+    pasta: Path, *, criar: bool = False, dentro: int | None = None
+) -> Iterator[int]:
+    """Entrega o descritor da pasta, aberta parte a parte sem seguir link.
+
+    Sem dentro, o caminho parte de / (o relativo, da pasta atual). Com dentro,
+    é relativo a esse descritor e não pode ter .. nem ser absoluto. Link ou
+    arquivo em qualquer parte é recusado. Com criar, as partes que faltam são
+    criadas em 0750 pelo descritor da parte anterior. Quem grava ou lê pelo
+    descritor continua na pasta aberta, mesmo que o caminho seja trocado
+    depois.
+    """
+    if dentro is None:
+        partes = Path(os.path.abspath(pasta)).parts[1:]
+        atual = os.open("/", FLAGS_PASTA)
+    else:
+        partes = Path(pasta).parts
+        if not partes or pasta.is_absolute() or ".." in partes:
+            raise ValueError("subpasta precisa ser relativa e sem ..")
+        atual = os.dup(dentro)
+    try:
+        for parte in partes:
+            proxima = _abrir_parte(atual, parte, criar)
+            os.close(atual)
+            atual = proxima
+        yield atual
+    finally:
+        os.close(atual)
 
 
 def criar_pastas(pasta: Path) -> None:
