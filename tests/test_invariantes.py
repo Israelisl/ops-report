@@ -17,8 +17,26 @@ EXCECOES_ARQUIVO = {
     ),
 }
 
-CHAMADAS_DE_ARQUIVO = {"open", "os.open", "os.fdopen"}
-METODOS_DE_ARQUIVO = {"open", "read_text", "read_bytes", "write_text", "write_bytes"}
+CHAMADAS_DE_ARQUIVO = {
+    "open",
+    "io.open",
+    "codecs.open",
+    "os.open",
+    "os.fdopen",
+    "os.stat",
+    "os.lstat",
+    "os.replace",
+    "os.rename",
+    "os.chmod",
+}
+METODOS_DE_ARQUIVO = {
+    "open",
+    "read_text",
+    "read_bytes",
+    "write_text",
+    "write_bytes",
+    "touch",
+}
 MODULOS_DE_ARQUIVO = {"tempfile", "shutil"}
 PROIBIDAS = {"os.system", "eval", "exec", "yaml.load"}
 CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
@@ -329,6 +347,15 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         achados.append(f"{arquivo}:{no.lineno}: {regra} ({chamada})")
 
     arvore = ast.parse(fonte)
+    gravacoes = {
+        item.optional_vars.id
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.With, ast.AsyncWith))
+        for item in no.items
+        if isinstance(item.context_expr, ast.Call)
+        and _nome(item.context_expr.func).rpartition(".")[2] == "gravacao_atomica"
+        and isinstance(item.optional_vars, ast.Name)
+    }
     for no, regra, chamada in (
         violacoes_log_em_laco(arvore)
         + violacoes_erro_no_log(arvore)
@@ -355,6 +382,27 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
                 acusar(no, "arquivo fora de arquivos.py", nome)
         if metodo == "mkdir" and _palavra_chave(no, "mode") is None:
             acusar(no, "mkdir sem mode", nome)
+        pais_criadas = _palavra_chave(no, "parents")
+        if (
+            arquivo != UNICO_COM_ARQUIVO
+            and metodo == "mkdir"
+            and pais_criadas is not None
+            and not (
+                isinstance(pais_criadas.value, ast.Constant)
+                and not pais_criadas.value.value
+            )
+        ):
+            acusar(no, "mkdir(parents=True) fora de arquivos.py", nome)
+        if (
+            arquivo != UNICO_COM_ARQUIVO
+            and metodo == "save"
+            and not (
+                no.args
+                and isinstance(no.args[0], ast.Name)
+                and no.args[0].id in gravacoes
+            )
+        ):
+            acusar(no, "save fora de gravacao_atomica", nome)
         shell = _palavra_chave(no, "shell")
         if shell is not None and not (
             isinstance(shell.value, ast.Constant) and shell.value.value is False
@@ -436,14 +484,53 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "p.write_bytes(b'a')",
             "tempfile.mkstemp()",
             "shutil.copy('a', 'b')",
+            "io.open('x')",
+            "codecs.open('x')",
+            "os.stat('x')",
+            "os.lstat('x')",
+            "os.replace('a', 'b')",
+            "os.rename('a', 'b')",
+            "os.chmod('x', 0o600)",
+            "Path('x').touch()",
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "arquivo fora de arquivos.py")
         self.nao_acusa("open('x')", arquivo=UNICO_COM_ARQUIVO)
+        self.nao_acusa("os.replace('a', 'b')", arquivo=UNICO_COM_ARQUIVO)
+
+    def test_a2_save_e_mkdir_com_pais_fora_de_arquivos(self):
+        for fonte in (
+            "imagem.save('saida.jpg', 'JPEG')",
+            "imagem.save(caminho)",
+            "imagem.save(destino / 'x.jpg')",
+            "with open_x(p) as arquivo:\n    imagem.save(arquivo)",
+            "imagem.save()",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "save fora de gravacao_atomica")
+        self.nao_acusa(
+            "with gravacao_atomica(pasta, nome) as arquivo:\n"
+            "    imagem.save(arquivo, 'JPEG')"
+        )
+        self.nao_acusa(
+            "with arquivos.gravacao_atomica(pasta, nome) as saida:\n    img.save(saida)"
+        )
+        for fonte in (
+            "Path('x').mkdir(mode=0o750, parents=True)",
+            "pasta.mkdir(mode=0o750, exist_ok=True, parents=1)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "mkdir(parents=True) fora de arquivos.py")
+        self.nao_acusa("Path('x').mkdir(mode=0o750, parents=False)")
+        self.nao_acusa(
+            "Path('x').mkdir(mode=0o750, parents=True)", arquivo=UNICO_COM_ARQUIVO
+        )
 
     def test_b_mkdir_sem_mode(self):
         self.acusa("Path('x').mkdir(parents=True)", "mkdir sem mode")
-        self.nao_acusa("Path('x').mkdir(mode=0o750, parents=True)")
+        self.nao_acusa(
+            "Path('x').mkdir(mode=0o750, parents=True)", arquivo=UNICO_COM_ARQUIVO
+        )
 
     def test_c_chamadas_perigosas(self):
         for fonte in (
