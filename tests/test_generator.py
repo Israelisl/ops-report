@@ -165,12 +165,32 @@ class TesteGerar(unittest.TestCase):
         pasta = self.gerar("a")
         self.assertEqual(hashes(pasta), hashes(self.gerar("b")))
 
-    def test_gerar_de_novo_preserva_arquivos_que_nao_sao_do_gerador(self):
+    def test_gerar_de_novo_substitui_a_pasta_inteira_sem_arquivos_alheios(self):
         pasta = self.gerar("a")
         alheio = pasta / "imagens" / "minha_foto.jpg"
         alheio.write_bytes(b"x")
         self.gerar("a")
-        self.assertTrue(alheio.exists())
+        self.assertFalse(alheio.exists())
+        self.assertEqual(hashes(pasta), hashes(self.gerar("b")))
+        self.assertEqual(sorted(p.name for p in self.raiz.iterdir()), ["a", "b"])
+
+    def test_erro_no_meio_deixa_o_conjunto_anterior_intacto(self):
+        pasta = self.gerar("a", seed=1)
+        antes = hashes(pasta)
+        real = generator._gravar_jpeg
+        chamadas = []
+
+        def disco_cheio(*args):
+            chamadas.append(1)
+            if len(chamadas) == 5:
+                raise OSError(28, "No space left on device")
+            return real(*args)
+
+        with mock.patch.object(generator, "_gravar_jpeg", disco_cheio):
+            with self.assertRaises(OSError):
+                self.gerar("a", seed=2)
+        self.assertEqual(hashes(pasta), antes)
+        self.assertEqual([p.name for p in self.raiz.iterdir()], ["a"])
 
 
 class TesteMaliciosos(unittest.TestCase):
@@ -276,14 +296,15 @@ class TesteGravacaoSegura(unittest.TestCase):
                 self.assertEqual(alvo.read_bytes(), b"original")
                 self.assertFalse(link.is_symlink())
 
-    def test_pasta_de_imagens_que_e_link_e_recusada(self):
+    def test_imagens_antiga_que_e_link_sai_com_a_pasta_sem_tocar_no_alvo(self):
         fora = self.raiz / "fora"
         fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
         self.pasta.mkdir(parents=True)
         (self.pasta / "imagens").symlink_to(fora)
-        with self.assertRaisesRegex(ValueError, "imagens"):
-            generator.gerar(self.pasta)
-        self.assertEqual(list(fora.iterdir()), [])
+        generator.gerar(self.pasta)
+        self.assertFalse((self.pasta / "imagens").is_symlink())
+        self.assertEqual(list(fora.iterdir()), [fora / "f.txt"])
 
     def test_pasta_de_destino_que_e_link_e_recusada_sem_escrever(self):
         fora = self.raiz / "fora"
@@ -301,8 +322,8 @@ class TesteGravacaoSegura(unittest.TestCase):
             generator.gerar(self.pasta)
         self.assertEqual(self.pasta.read_bytes(), b"original")
 
-    def gerar_trocando(self, funcao: str, pasta: Path) -> Path:
-        """Troca pasta por um link para fora na primeira chamada de funcao."""
+    def gerar_trocando(self, funcao: str, subpasta: str | None) -> tuple[Path, Path]:
+        """Na primeira chamada de funcao, troca a pasta nova (ou a subpasta dela) por um link."""
         fora = self.raiz / "fora"
         fora.mkdir()
         movida = self.raiz / "movida"
@@ -311,27 +332,32 @@ class TesteGravacaoSegura(unittest.TestCase):
 
         def trocar_e_gravar(*args, **kwargs):
             if not trocada:
-                trocada.append(True)
-                os.rename(pasta, movida)
-                os.symlink(fora, pasta)
+                (nova,) = self.pasta.parent.glob(".input.nova-*")
+                alvo = nova / subpasta if subpasta else nova
+                trocada.append(alvo)
+                os.rename(alvo, movida)
+                os.symlink(fora, alvo)
             return real(*args, **kwargs)
 
         with mock.patch.object(generator, funcao, trocar_e_gravar):
             generator.gerar(self.pasta, maliciosos=True)
-        self.assertEqual(trocada, [True])
-        self.assertEqual(list(fora.iterdir()), [])
-        return movida
+        return movida, trocada[0]
 
-    def test_destino_trocado_por_link_depois_de_aberto_nao_desvia_a_gravacao(self):
-        movida = self.gerar_trocando("gravar_csv", self.pasta)
+    def test_pasta_nova_trocada_por_link_nao_desvia_a_gravacao_nem_entra(self):
+        with self.assertRaisesRegex(ValueError, "pasta nova"):
+            self.gerar_trocando("gravar_csv", None)
+        movida, fora = self.raiz / "movida", self.raiz / "fora"
         for saida in self.SAIDAS:
             with self.subTest(saida=saida):
                 self.assertTrue((movida / saida).is_file())
+        self.assertEqual(list(fora.iterdir()), [])
+        self.assertFalse(self.pasta.exists())
 
     def test_imagens_trocada_por_link_depois_de_aberta_nao_desvia_a_gravacao(self):
-        movida = self.gerar_trocando("_gravar_jpeg", self.pasta / "imagens")
+        movida, _ = self.gerar_trocando("_gravar_jpeg", "imagens")
         self.assertTrue((movida / "comprovante_001.jpg").is_file())
         self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
+        self.assertEqual(list((self.raiz / "fora").iterdir()), [])
 
 
 class TesteMontarPasta(unittest.TestCase):

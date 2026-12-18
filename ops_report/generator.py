@@ -24,6 +24,7 @@ from ops_report.arquivos import (
     abrir_pasta,
     gravacao_atomica,
     remover_pasta,
+    trocar_pasta,
 )
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
@@ -287,6 +288,17 @@ def limpar_sobras(dados: int, nome: str) -> None:
             remover_pasta(dados, entrada)
 
 
+def _conferir_destino(dados: int, nome: str) -> None:
+    """O destino atual, se existe, precisa ser pasta: link ou arquivo é recusado."""
+    try:
+        with abrir_pasta(Path(nome), dentro=dados):
+            pass
+    except FileNotFoundError:
+        pass
+    except ArquivoRecusado:
+        raise ValueError("a pasta de destino não pode ser link nem arquivo") from None
+
+
 def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int:
     """Abre (criando se faltar) a pasta uma única vez; link ou arquivo é recusado."""
     try:
@@ -305,9 +317,11 @@ def gerar(
     proporcao_erros: float = PROPORCAO_ERROS,
     maliciosos: bool = False,
 ) -> None:
-    """Grava os dados sintéticos em pasta, tudo pelo descritor das pastas abertas.
+    """Substitui pasta inteira pelos dados sintéticos, tudo ou nada.
 
-    A pasta acima de pasta (data/) é criada em 0700; pasta e imagens/, em 0750.
+    O conjunto é montado numa subpasta nova de data/ e só no fim entra no lugar
+    de pasta; a anterior é apagada. Um erro antes da troca deixa o conjunto
+    anterior intacto. data/ é criada em 0700; pasta e imagens/ ficam em 0750.
     """
     rng = random.Random(seed)  # nosec B311
     entregas = inserir_erros(rng, criar_entregas(rng, QTD_ENTREGAS), proporcao_erros)
@@ -323,17 +337,21 @@ def gerar(
             raise ValueError(
                 "a sobra de uma troca anterior não pode ser link"
             ) from None
-        destino = _abrir(pilha, Path(pasta.name), "de destino", dentro=dados)
-        imagens = _abrir(pilha, Path("imagens"), "de imagens", dentro=destino)
-        gravar_csv(destino, "entregas.csv", entregas)
-        _gravar_bytes(destino, "operacoes.log", ("\n".join(log) + "\n").encode())
-        for numero in range(1, QTD_IMAGENS + 1):
-            _gravar_jpeg(imagens, _nome_foto(numero), criar_comprovante(rng, numero))
-        if maliciosos:
-            _gravar_bytes(imagens, FOTO_GIGANTE, criar_png_gigante())
-        else:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(FOTO_GIGANTE, dir_fd=imagens)
+        _conferir_destino(dados, pasta.name)
+        nova = montar_pasta(dados, pasta.name, rng, entregas, log, maliciosos)
+        antiga = f".{pasta.name}.antiga-{secrets.token_hex(4)}"
+        try:
+            havia = trocar_pasta(dados, nova, pasta.name, antiga)
+        except BaseException as erro:
+            with contextlib.suppress(OSError, ArquivoRecusado):
+                remover_pasta(dados, nova)
+            if isinstance(erro, ArquivoRecusado):
+                raise ValueError("a pasta nova foi trocada por link") from None
+            raise
+        if havia:
+            # Se falhar, a próxima execução apaga a sobra.
+            with contextlib.suppress(OSError, ArquivoRecusado):
+                remover_pasta(dados, antiga)
 
 
 def main(argv: list[str] | None = None) -> int:
