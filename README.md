@@ -4,7 +4,7 @@ Aplicação prática de automação Python, administração de sistemas e servid
 
 O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
 
-**Status:** em desenvolvimento. Por enquanto existem o contrato de dados e o gerador de dados sintéticos.
+**Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos e a validação do CSV.
 
 ## Requisitos
 
@@ -41,14 +41,14 @@ São gerados `entregas.csv` (200 entregas), `operacoes.log` (300 linhas) e `imag
 
 ### Contrato do `entregas.csv`
 
-UTF-8, separado por vírgula, com cabeçalho e as colunas nesta ordem:
+UTF-8, separado por vírgula, com cabeçalho e as colunas nesta ordem. O arquivo tem no máximo 5 MiB e 10.000 linhas de dados; campos de texto não aceitam quebra de linha nem caracteres de controle.
 
 | Campo | Tipo | Formato e regras |
 |---|---|---|
 | `id` | inteiro | Sequencial, a partir de 1 |
 | `data` | data | `AAAA-MM-DD`, não pode ser futura |
 | `placa` | texto | Antiga (`ABC1234`) ou Mercosul (`ABC1D23`), maiúsculas e sem hífen |
-| `motorista` | texto | Nome livre |
+| `motorista` | texto | De 2 a 60 caracteres: letras (inclusive acentuadas), espaço, ponto, hífen e apóstrofo. Começa com letra; ponto, hífen e apóstrofo só depois de uma letra (`J. Silva`, `D'Ávila`, `Ana-Maria`) |
 | `origem` | texto | Cidade |
 | `destino` | texto | Cidade |
 | `nf` | texto | 9 dígitos, única no arquivo |
