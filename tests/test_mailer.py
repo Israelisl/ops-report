@@ -86,7 +86,7 @@ class TestMontarMensagem(unittest.TestCase):
             "Relatório\r\nBcc: x@y.test",
             "Relatório\nBcc: x@y.test",
             "Relatório\rBcc: x@y.test",
-            "Relatório Bcc: x@y.test",
+            "Relatório\u2028Bcc: x@y.test",
             "Relatório\x00",
         ):
             with self.subTest(assunto=assunto):
