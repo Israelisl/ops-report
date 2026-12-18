@@ -65,6 +65,11 @@
   --selo-alerta-fundo: var(--cor-alerta-fundo);
   --selo-erro-texto: var(--cor-erro-texto);
   --selo-erro-fundo: var(--cor-erro-fundo);
+
+  /* Grade: largura máxima do conteúdo e recuo comum a topo, conteúdo e rodapé. */
+  --largura-conteudo: 72rem;
+  --margem: clamp(1rem, 4vw, 3rem);
+  --recuo: max(var(--margem), calc((100% - var(--largura-conteudo)) / 2 + var(--margem)));
 }
 
 /* Fontes locais (SIL OFL 1.1, ver fonts/OFL.txt); subconjunto Latin-1. */
@@ -130,8 +135,14 @@ a {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem 2rem;
-  padding: 1.25rem clamp(1rem, 4vw, 3rem);
+  padding: 1.25rem var(--recuo);
   border-bottom: 1px solid var(--cor-borda);
+}
+
+.topo nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
 }
 
 .marca {
@@ -141,9 +152,7 @@ a {
 }
 
 main {
-  max-width: 72rem;
-  margin: 0 auto;
-  padding: 2rem clamp(1rem, 4vw, 3rem) 4rem;
+  padding: 2rem var(--recuo) 4rem;
 }
 
 h1 {
@@ -218,11 +227,11 @@ h2 {
   margin: 0;
   border-top: 1px solid var(--tabela-borda);
   border-left: 1px solid var(--tabela-borda);
-  background: var(--cor-superficie);
 }
 
 .resumo div {
   padding: 0.75rem 1rem;
+  background: var(--cor-superficie);
   border-right: 1px solid var(--tabela-borda);
   border-bottom: 1px solid var(--tabela-borda);
 }
@@ -240,6 +249,11 @@ h2 {
 
 .resumo dd.numero {
   text-align: left;
+}
+
+/* Data por extenso no resumo: corpo normal, não o tamanho dos números. */
+.resumo dd.data {
+  font-size: 1rem;
 }
 
 .avisos {
@@ -269,7 +283,7 @@ h2 {
 }
 
 .rodape {
-  padding: 1.5rem clamp(1rem, 4vw, 3rem);
+  padding: 1.5rem var(--recuo);
   border-top: 1px solid var(--cor-borda);
 }
 
@@ -361,11 +375,18 @@ h2 {
   max-height: 70vh;
   overflow: auto;
   border: 1px solid var(--tabela-borda);
+  scrollbar-color: var(--cor-texto-secundario) var(--cor-superficie);
 }
 
 .rolagem .tabela {
   min-width: 40rem;
   border: 0;
+}
+
+.rolagem .tabela caption {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  background: var(--cor-superficie);
 }
 
 .rolagem thead th {

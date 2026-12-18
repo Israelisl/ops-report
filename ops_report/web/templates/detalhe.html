@@ -8,8 +8,8 @@
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">Resumo</h2>
 <dl class="resumo">
-<div><dt>Início</dt><dd><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></dd></div>
-<div><dt>Fim</dt><dd><time datetime="{{ e.fim }}">{{ e.fim|extenso }}</time></dd></div>
+<div><dt>Início</dt><dd class="data"><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></dd></div>
+<div><dt>Fim</dt><dd class="data"><time datetime="{{ e.fim }}">{{ e.fim|extenso }}</time></dd></div>
 <div><dt>Entregas</dt><dd class="numero">{{ e.contagens.entregas }}</dd></div>
 <div><dt>Válidas</dt><dd class="numero">{{ e.contagens.validas }}</dd></div>
 <div><dt>Rejeitadas</dt><dd class="numero">{{ e.contagens.rejeitadas }}</dd></div>
