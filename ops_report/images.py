@@ -12,6 +12,8 @@ from ops_report.validation import FOTO
 logger = logging.getLogger(__name__)
 
 MAX_BYTES_IMAGEM = 10 * 1024 * 1024
+MAX_FOTOS = 1000
+MOTIVO_LIMITE_FOTOS = "limite de fotos por execução"
 # Cerca de 24 megapixels, folga para foto de celular. Acima disso o Pillow avisa
 # (DecompressionBombWarning) e, acima do dobro, recusa (DecompressionBombError).
 MAX_PIXELS = 24_000_000
@@ -162,7 +164,8 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
     """Gera em saida um JPEG reduzido e uma miniatura de cada foto da lista.
 
     Os originais só são lidos. Cada foto recusada vira uma rejeição registrada
-    e o lote segue até o fim. Levanta ValueError se as pastas se misturarem.
+    e o lote segue até o fim. Acima de MAX_FOTOS, as demais são rejeitadas sem
+    tocar no disco, com um único aviso no log. Levanta ValueError se as pastas se misturarem.
     """
     base, saida = origem.resolve(), saida.resolve()
     if base.is_relative_to(saida) or saida.is_relative_to(base):
@@ -175,7 +178,8 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
 
     resultado = ResultadoImagens()
     saidas_usadas: set[str] = set()
-    for nome in dict.fromkeys(nomes):
+    unicos = list(dict.fromkeys(nomes))
+    for nome in unicos[:MAX_FOTOS]:
         try:
             processada = _processar(base, nome, saida, saidas_usadas)
         except ImagemInvalida as erro:
@@ -186,4 +190,10 @@ def processar_imagens(origem: Path, nomes: list[str], saida: Path) -> ResultadoI
             _rejeitar(resultado, nome, f"erro inesperado: {type(erro).__name__}")
             continue
         resultado.processadas.append(processada)
+    for nome in unicos[MAX_FOTOS:]:
+        resultado.rejeicoes.append(RejeicaoImagem(nome, MOTIVO_LIMITE_FOTOS))
+    if len(unicos) > MAX_FOTOS:
+        logger.warning(
+            "%d foto(s) rejeitada(s): %s", len(unicos) - MAX_FOTOS, MOTIVO_LIMITE_FOTOS
+        )
     return resultado

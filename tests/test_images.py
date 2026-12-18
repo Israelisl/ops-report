@@ -247,6 +247,34 @@ class TesteProcessarImagens(BaseComPastas):
             [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
         )
 
+    def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
+        nomes = [f"f{i}.jpg" for i in range(6)]
+        for nome in nomes:
+            salvar(self.origem / nome, "JPEG")
+        with (
+            mock.patch.object(images, "MAX_FOTOS", 3),
+            mock.patch.object(
+                images, "resolver_caminho", wraps=images.resolver_caminho
+            ) as resolver,
+            self.assertLogs("ops_report.images", "WARNING") as logs,
+        ):
+            resultado = self.processar(nomes)
+        self.assertEqual([p.nome for p in resultado.processadas], nomes[:3])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [
+                images.RejeicaoImagem(nome, "limite de fotos por execução")
+                for nome in nomes[3:]
+            ],
+        )
+        self.assertEqual(resolver.call_count, 3)
+        self.assertEqual(sorted(p.name for p in self.saida.glob("*.jpg")), nomes[:3])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("3 foto(s)", logs.output[0])
+
+    def test_teto_padrao_de_fotos(self):
+        self.assertEqual(images.MAX_FOTOS, 1000)
+
     def test_nome_repetido_e_processado_uma_vez(self):
         salvar(self.origem / "a.jpg", "JPEG")
         resultado = self.processar(["a.jpg", "a.jpg"])
