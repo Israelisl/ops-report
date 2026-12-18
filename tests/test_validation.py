@@ -1,5 +1,6 @@
 import time
 import unittest
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -258,6 +259,58 @@ class TesteConverter(unittest.TestCase):
                 foto_comprovante="comprovante_001.jpg",
             ),
         )
+
+
+HOJE = date(2026, 12, 17)
+
+
+class TesteValidarSemantica(unittest.TestCase):
+    def setUp(self):
+        self.entrega = validation.converter(REGISTRO_VALIDO)
+
+    def rejeicoes(self, **alteracoes) -> list[Rejeicao]:
+        return validation.validar_semantica(
+            5, replace(self.entrega, **alteracoes), HOJE
+        )
+
+    def test_entrega_coerente_nao_gera_rejeicao(self):
+        self.assertEqual(self.rejeicoes(), [])
+
+    def test_peso_maior_que_zero(self):
+        self.assertEqual(self.rejeicoes(peso_kg=Decimal("0.01")), [])
+        for peso in ("0.00", "-10.00"):
+            with self.subTest(peso=peso):
+                self.assertEqual(
+                    self.rejeicoes(peso_kg=Decimal(peso)),
+                    [Rejeicao(5, "peso_kg", peso, "deve ser maior que zero")],
+                )
+
+    def test_frete_maior_que_zero(self):
+        self.assertEqual(self.rejeicoes(valor_frete=Decimal("0.01")), [])
+        self.assertEqual(
+            self.rejeicoes(valor_frete=Decimal("-5.00")),
+            [Rejeicao(5, "valor_frete", "-5.00", "deve ser maior que zero")],
+        )
+
+    def test_data_nao_futura(self):
+        self.assertEqual(self.rejeicoes(data=HOJE), [])
+        self.assertEqual(
+            self.rejeicoes(data=date(2026, 12, 18)),
+            [Rejeicao(5, "data", "2026-12-18", "data futura")],
+        )
+
+    def test_status_permitido(self):
+        for status in ("entregue", "pendente", "devolvida"):
+            with self.subTest(status=status):
+                self.assertEqual(self.rejeicoes(status=status), [])
+        self.assertEqual(
+            self.rejeicoes(status="extraviada"),
+            [Rejeicao(5, "status", "extraviada", "status não permitido")],
+        )
+
+    def test_varios_problemas_na_mesma_linha(self):
+        rejeicoes = self.rejeicoes(peso_kg=Decimal("-1.00"), status="em_rota")
+        self.assertEqual([r.campo for r in rejeicoes], ["peso_kg", "status"])
 
 
 if __name__ == "__main__":

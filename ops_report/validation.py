@@ -2,7 +2,7 @@ import re
 from datetime import date
 from decimal import Decimal
 
-from ops_report.models import Entrega, Rejeicao
+from ops_report.models import STATUS_PERMITIDOS, Entrega, Rejeicao
 
 TAMANHO_VALOR_REJEICAO = 200
 
@@ -107,3 +107,17 @@ def converter(registro: dict[str, str]) -> Entrega:
         status=registro["status"],
         foto_comprovante=registro["foto_comprovante"],
     )
+
+
+def validar_semantica(linha: int, entrega: Entrega, hoje: date) -> list[Rejeicao]:
+    regras = (
+        ("peso_kg", entrega.peso_kg > 0, "deve ser maior que zero"),
+        ("valor_frete", entrega.valor_frete > 0, "deve ser maior que zero"),
+        ("data", entrega.data <= hoje, "data futura"),
+        ("status", entrega.status in STATUS_PERMITIDOS, "status não permitido"),
+    )
+    return [
+        Rejeicao(linha, campo, str(getattr(entrega, campo)), motivo)
+        for campo, valido, motivo in regras
+        if not valido
+    ]
