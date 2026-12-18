@@ -1,0 +1,186 @@
+import contextlib
+import io
+import json
+import logging
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from ops_report import cli, generator, models
+
+SENHA = "senha-de-teste-que-nao-pode-vazar"
+ENV_LOCAL = (
+    "SMTP_HOST=localhost\n"
+    "SMTP_PORTA=1025\n"
+    "SMTP_REMETENTE=ops@exemplo.test\n"
+    "SMTP_DESTINATARIOS=equipe@exemplo.test\n"
+)
+ENV_COM_SENHA = (
+    "SMTP_HOST=smtp.exemplo.test\n"
+    "SMTP_PORTA=587\n"
+    "SMTP_REMETENTE=ops@exemplo.test\n"
+    "SMTP_DESTINATARIOS=equipe@exemplo.test\n"
+    "SMTP_USUARIO=ops\n"
+    f"SMTP_SENHA={SENHA}\n"
+)
+
+
+class BaseExecutar(unittest.TestCase):
+    """Roda executar dentro do processo."""
+
+    @classmethod
+    def setUpClass(cls):
+        temporaria = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporaria.cleanup)
+        cls.modelos = Path(temporaria.name)
+        generator.gerar(cls.modelos / "limpos" / "input", proporcao_erros=0.0)
+        generator.gerar(cls.modelos / "com_erros" / "input")
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.dados = self.raiz / "data"
+        self.env = self.raiz / ".env"
+        self.escrever_env(ENV_LOCAL)
+
+    def patch(self, alvo, nome, **opcoes):
+        remendo = mock.patch.object(alvo, nome, **opcoes)
+        self.addCleanup(remendo.stop)
+        return remendo.start()
+
+    def escrever_env(self, texto: str) -> None:
+        self.env.write_text(texto)
+        self.env.chmod(0o600)
+
+    def usar_dados(self, conjunto: str) -> None:
+        self.dados.mkdir(mode=0o700)
+        origem = self.modelos / conjunto / "input"
+        destino = self.dados / "input"
+        destino.mkdir()
+        (destino / "imagens").mkdir()
+        for arquivo in origem.rglob("*"):
+            if arquivo.is_file():
+                alvo = destino / arquivo.relative_to(origem)
+                alvo.write_bytes(arquivo.read_bytes())
+
+    def executar(self, *argv: str) -> tuple[int, str]:
+        saida = io.StringIO()
+        with (
+            mock.patch.object(cli, "DADOS", self.dados),
+            contextlib.redirect_stderr(saida),
+            contextlib.redirect_stdout(saida),
+            mock.patch.object(cli.sys, "stderr", saida),
+        ):
+            codigo = cli.main(["executar", "--env", str(self.env), *argv])
+        return codigo, saida.getvalue()
+
+    def pasta_execucao(self) -> Path:
+        (pasta,) = (self.dados / "output").iterdir()
+        return pasta
+
+    def resumo(self) -> dict:
+        pasta = self.pasta_execucao()
+        return json.loads((pasta / f"resumo-{pasta.name}.json").read_text())
+
+
+class TesteCodigosDeSaida(BaseExecutar):
+    def test_dados_limpos_saem_com_0_e_resumo_concluido(self):
+        self.usar_dados("limpos")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 0)
+        resumo = self.resumo()
+        self.assertEqual(resumo["status"], models.STATUS_CONCLUIDO)
+        self.assertEqual(resumo["avisos"], [])
+        self.assertEqual(resumo["contagens"]["entregas"], generator.QTD_ENTREGAS)
+        self.assertEqual(resumo["contagens"]["rejeitadas"], 0)
+
+    def test_dados_com_erros_saem_com_2(self):
+        self.usar_dados("com_erros")
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 2)
+        resumo = self.resumo()
+        self.assertEqual(resumo["status"], models.STATUS_REJEICOES)
+        self.assertGreater(resumo["contagens"]["rejeitadas"], 0)
+
+    def test_entrada_inexistente_sai_com_1_e_resumo_de_falha(self):
+        codigo, texto = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
+        self.assertIn("CSV", texto)
+
+    def test_configuracao_invalida_sai_com_1(self):
+        self.usar_dados("limpos")
+        self.escrever_env("SMTP_HOST=localhost\n")
+        codigo, texto = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("configuração inválida", texto)
+        self.assertEqual(self.resumo()["status"], models.STATUS_FALHA)
+
+    def test_env_com_permissao_aberta_sai_com_1(self):
+        self.usar_dados("limpos")
+        self.env.chmod(0o644)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+
+    def test_argumento_invalido_sai_com_1_e_ajuda_com_0(self):
+        for argv, esperado in (
+            (["--run-id", "20261218T060000Z-ab12cd34"], 1),
+            (["--nivel-log", "TRACE"], 1),
+            (["--help"], 0),
+        ):
+            with self.subTest(argv=argv):
+                codigo, texto = self.executar(*argv)
+                self.assertEqual(codigo, esperado)
+                self.assertIn("usage", texto)
+        self.assertFalse(self.dados.exists())
+
+    def test_sem_subcomando_sai_com_1(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main([]), 1)
+
+
+class TesteSaida(BaseExecutar):
+    def test_run_id_novo_a_cada_execucao(self):
+        self.usar_dados("limpos")
+        self.executar()
+        self.executar()
+        self.assertEqual(len(list((self.dados / "output").iterdir())), 2)
+
+    def test_pasta_de_saida_que_e_link_sai_com_1_sem_gravar_no_alvo(self):
+        self.usar_dados("limpos")
+        alvo = self.raiz / "alvo"
+        alvo.mkdir()
+        (self.dados / "output").symlink_to(alvo)
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(list(alvo.iterdir()), [])
+
+    def test_resumo_que_nao_grava_sai_com_1(self):
+        self.usar_dados("limpos")
+        self.patch(cli, "gravar_resumo", side_effect=OSError("disco cheio"))
+        codigo, _ = self.executar()
+        self.assertEqual(codigo, 1)
+
+    def test_log_tem_o_run_id_e_nunca_a_senha(self):
+        self.usar_dados("limpos")
+        self.escrever_env(ENV_COM_SENHA)
+        codigo, texto = self.executar("--nivel-log", "DEBUG")
+        self.assertEqual(codigo, 0)
+        run_id = self.pasta_execucao().name
+        log = (self.dados / "logs" / cli.ARQUIVO_LOG).read_text()
+        for linha in log.splitlines():
+            self.assertIn(f"run_id={run_id}", linha)
+        for conteudo in (log, texto, json.dumps(self.resumo())):
+            self.assertNotIn(SENHA, conteudo)
+
+    def test_executar_restaura_o_logging(self):
+        self.usar_dados("limpos")
+        handlers = list(logging.getLogger("ops_report").handlers)
+        self.executar()
+        self.assertEqual(logging.getLogger("ops_report").handlers, handlers)
+
+
+if __name__ == "__main__":
+    unittest.main()

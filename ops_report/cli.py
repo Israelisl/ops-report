@@ -1,4 +1,6 @@
+import argparse
 import contextlib
+import dataclasses
 import io
 import json
 import logging
@@ -6,15 +8,32 @@ import logging.handlers
 import sys
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ops_report.arquivos import (
     MODO_DATA,
+    ArquivoRecusado,
     abrir_para_anexar,
     abrir_pasta,
     gravacao_atomica,
 )
-from ops_report.models import FORMATO_HORARIO_UTC, RUN_ID, ResumoExecucao
+from ops_report.config import (
+    CAMINHO_ENV,
+    ConfigInvalida,
+    carregar_smtp,
+)
+from ops_report.models import (
+    FORMATO_HORARIO_UTC,
+    RUN_ID,
+    STATUS_FALHA,
+    STATUS_REJEICOES,
+    Contagens,
+    ResumoExecucao,
+    novo_run_id,
+    status_da_execucao,
+)
+from ops_report.validation import ArquivoInvalido, validar_csv
 
 logger = logging.getLogger(__name__)
 
@@ -102,3 +121,123 @@ def gravar_resumo(resumo: ResumoExecucao, pasta: Path) -> Path:
         texto.flush()
         texto.detach()
     return pasta / nome
+
+
+@dataclasses.dataclass
+class _Execucao:
+    run_id: str
+    inicio: datetime
+    pasta: Path
+    contagens: Contagens = dataclasses.field(default_factory=Contagens)
+    avisos: list[str] = dataclasses.field(default_factory=list)
+    health: dict | None = None
+
+    def concluir(self, falhou: bool = False) -> str:
+        """Grava o resumo e devolve o status; resumo não gravado é falha."""
+        status = status_da_execucao(falhou, self.contagens.ocorrencias, self.avisos)
+        resumo = ResumoExecucao(
+            run_id=self.run_id,
+            inicio=self.inicio,
+            fim=datetime.now(UTC),
+            contagens=self.contagens,
+            status=status,
+            avisos=tuple(self.avisos),
+            health=self.health,
+        )
+        try:
+            gravar_resumo(resumo, self.pasta)
+        except (OSError, ArquivoRecusado, ValueError) as erro:
+            logger.error("resumo não gravado: %s", type(erro).__name__)
+            return STATUS_FALHA
+        logger.info("execução terminada: %s", status)
+        return status
+
+
+def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
+    """Confere a configuração e valida o CSV; devolve o status.
+
+    Configuração inválida e CSV que não pode ser lido encerram com falha.
+    """
+    entrada = dados / "input"
+    try:
+        carregar_smtp(env)
+    except ConfigInvalida as erro:
+        print(f"configuração inválida: {erro}", file=sys.stderr)
+        logger.error("configuração inválida")
+        return execucao.concluir(falhou=True)
+    try:
+        validacao = validar_csv(entrada / "entregas.csv")
+    except ArquivoInvalido as erro:
+        print(f"CSV não processado: {erro}", file=sys.stderr)
+        logger.error("CSV de entrada não processado")
+        return execucao.concluir(falhou=True)
+    execucao.contagens = Contagens(
+        entregas=len(validacao.validas)
+        + validacao.linhas_rejeitadas
+        + len(validacao.falhas),
+        validas=len(validacao.validas),
+        rejeitadas=validacao.linhas_rejeitadas,
+        falhas_tecnicas=len(validacao.falhas),
+    )
+    return execucao.concluir()
+
+
+def _abrir_saida(dados: Path, run_id: str) -> Path:
+    """Cria data/output/<run_id>/ sem seguir link em nenhuma parte."""
+    with (
+        abrir_pasta(dados, criar=True, modo=MODO_DATA) as pasta_dados,
+        abrir_pasta(Path("output") / run_id, criar=True, dentro=pasta_dados),
+    ):
+        pass
+    return dados / "output" / run_id
+
+
+def executar(args: argparse.Namespace) -> int:
+    """Roda o fluxo diário: 0 sem rejeições, 1 falha técnica, 2 com rejeições.
+
+    O run_id nasce aqui, nunca vem de fora. Avisos não mudam o código.
+    """
+    run_id = novo_run_id()
+    inicio = datetime.now(UTC)
+    with contextlib.ExitStack() as pilha:
+        try:
+            pilha.enter_context(registrar_execucao(run_id, args.nivel_log, DADOS))
+        except (OSError, ArquivoRecusado) as erro:
+            print(f"log não iniciado: {type(erro).__name__}", file=sys.stderr)
+            return 1
+        logger.info("execução iniciada")
+        try:
+            pasta = _abrir_saida(DADOS, run_id)
+        except (OSError, ArquivoRecusado) as erro:
+            logger.error("pasta de saída recusada: %s", type(erro).__name__)
+            return 1
+        status = _fluxo(_Execucao(run_id, inicio, pasta), args.env, DADOS)
+    if status == STATUS_FALHA:
+        return 1
+    if status == STATUS_REJEICOES:
+        return 2
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ops_report", description="Relatório diário de entregas"
+    )
+    comandos = parser.add_subparsers(dest="comando", required=True)
+    execucao = comandos.add_parser(
+        "executar",
+        help="valida, gera o PDF, envia por e-mail e grava o resumo",
+        description=(
+            "Saída: 0 sem rejeições, 1 falha técnica, 2 concluído com rejeições. "
+            "A saída fica em data/output/<run_id>/ e o log em data/logs/."
+        ),
+    )
+    execucao.add_argument("--env", type=Path, default=CAMINHO_ENV, help="arquivo .env")
+    execucao.add_argument(
+        "--nivel-log", choices=NIVEIS_LOG, default="INFO", help="nível do log"
+    )
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
+    return executar(args)
