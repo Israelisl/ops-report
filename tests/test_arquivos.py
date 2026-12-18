@@ -1,5 +1,6 @@
 import contextlib
 import os
+import shutil
 import stat
 import tempfile
 import unittest
@@ -321,6 +322,64 @@ class TesteTrocarPasta(unittest.TestCase):
         self.trocar()
         self.assertTrue((movida / "destino" / "n.txt").exists())
         self.assertEqual(list(fora.iterdir()), [])
+
+
+class TesteRemoverPasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.fora = self.raiz / "fora"
+        self.fora.mkdir()
+        (self.fora / "f.txt").write_bytes(b"fora")
+        self.fd = os.open(self.raiz, arquivos.FLAGS_PASTA)
+        self.addCleanup(os.close, self.fd)
+
+    def test_rmtree_desta_plataforma_resiste_a_troca_por_link(self):
+        self.assertTrue(shutil.rmtree.avoids_symlink_attacks)
+
+    def test_remove_a_arvore_e_apaga_links_sem_seguir(self):
+        alvo = self.raiz / "velha" / "sub"
+        alvo.mkdir(parents=True)
+        (alvo / "a.txt").write_bytes(b"x")
+        (alvo / "link_pasta").symlink_to(self.fora)
+        (alvo / "link_arquivo").symlink_to(self.fora / "f.txt")
+        arquivos.remover_pasta(self.fd, "velha")
+        self.assertFalse((self.raiz / "velha").exists())
+        self.assertEqual((self.fora / "f.txt").read_bytes(), b"fora")
+
+    def test_nome_que_e_link_e_recusado_sem_tocar_no_alvo(self):
+        (self.raiz / "link").symlink_to(self.fora)
+        with self.assertRaises(arquivos.ArquivoRecusado) as erro:
+            arquivos.remover_pasta(self.fd, "link")
+        self.assertEqual(erro.exception.motivo, arquivos.CAMINHO_COM_LINK)
+        self.assertTrue((self.raiz / "link").is_symlink())
+        self.assertEqual((self.fora / "f.txt").read_bytes(), b"fora")
+
+    def test_inexistente_levanta_file_not_found(self):
+        with self.assertRaises(FileNotFoundError):
+            arquivos.remover_pasta(self.fd, "nao_existe")
+
+    def test_nomes_invalidos_sao_recusados(self):
+        for nome in ("", ".", "..", "fora/f.txt"):
+            with self.subTest(nome=nome), self.assertRaises(ValueError):
+                arquivos.remover_pasta(self.fd, nome)
+        self.assertTrue((self.fora / "f.txt").exists())
+
+    def test_pasta_trocada_por_link_depois_de_aberta_nao_desvia_a_remocao(self):
+        (self.raiz / "velha").mkdir()
+        externo = Path(tempfile.mkdtemp(dir=self.raiz.parent))
+        self.addCleanup(shutil.rmtree, externo)
+        (externo / "velha").mkdir()
+        (externo / "velha" / "e.txt").write_bytes(b"externo")
+        movida = self.raiz.with_name(self.raiz.name + "-movida")
+        self.raiz.rename(movida)
+        self.addCleanup(movida.rename, self.raiz)
+        self.raiz.symlink_to(externo)
+        self.addCleanup(self.raiz.unlink)
+        arquivos.remover_pasta(self.fd, "velha")
+        self.assertFalse((movida / "velha").exists())
+        self.assertEqual((externo / "velha" / "e.txt").read_bytes(), b"externo")
 
 
 class TesteLerArquivoComum(unittest.TestCase):

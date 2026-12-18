@@ -2,6 +2,7 @@ import contextlib
 import errno
 import os
 import secrets
+import shutil
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -178,6 +179,25 @@ def trocar_pasta(
         havia = False
     os.rename(nova, destino, src_dir_fd=pasta, dst_dir_fd=pasta)
     return havia
+
+
+def remover_pasta(pasta: int, nome: str) -> None:
+    """Apaga a subpasta nome e tudo dentro dela, pelo descritor de pasta.
+
+    O rmtree com dir_fd abre cada parte sem seguir link e confere com fstat:
+    um link dentro da árvore é apagado sem tocar no alvo, e o próprio nome
+    sendo link é recusado.
+    """
+    _conferir_nome(nome)
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise RuntimeError("rmtree sem proteção contra troca por link")
+
+    def recusar_link(funcao, _caminho, erro):
+        if funcao is os.path.islink:
+            raise ArquivoRecusado(CAMINHO_COM_LINK) from None
+        raise erro
+
+    shutil.rmtree(nome, dir_fd=pasta, onexc=recusar_link)
 
 
 @contextlib.contextmanager
