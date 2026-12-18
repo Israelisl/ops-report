@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import socket
 import stat
 import tempfile
@@ -39,7 +40,8 @@ ENV_COM_SENHA = (
 )
 SAUDE_OK = health.Saude("ok", 10.0, 20.0, 60.0, ())
 ENVIAR_DE_VERDADE = api_client.enviar_relatorio
-TOKEN_API = "Q7v_x2LmN9-pR4sT8wY1zA6bC3dE5fG0hJkUoIqW"
+# Sorteado a cada execução: nenhum token com cara de real fica versionado.
+TOKEN_API = secrets.token_urlsafe(32)
 
 
 class BaseExecutar(unittest.TestCase):
