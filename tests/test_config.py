@@ -1,4 +1,6 @@
 import os
+import secrets
+import string
 import tempfile
 import unittest
 from pathlib import Path
@@ -293,7 +295,10 @@ class TestCarregarHealth(BaseEnv):
             carregar_health(self.env)
 
 
-TOKEN = "Abc_123-" * 5 + "xyz"  # 43 caracteres, como secrets.token_urlsafe(32)
+# 43 caracteres no formato do token, mas só 11 distintos: passa no ConfigAPI
+# dos testes e é recusado por carregar_api, então copiá-lo para o .env não
+# sobe a API. Token aceito do .env nos testes é sempre sorteado na hora.
+TOKEN = "Abc_123-" * 5 + "xyz"
 
 
 class TestCarregarApi(BaseEnv):
@@ -304,9 +309,10 @@ class TestCarregarApi(BaseEnv):
         return str(contexto.exception)
 
     def test_le_o_token_e_usa_o_banco_padrao(self):
-        self.gravar(f"API_TOKEN={TOKEN}\n")
+        token = secrets.token_urlsafe(32)
+        self.gravar(f"API_TOKEN={token}\n")
         config = carregar_api(self.env)
-        self.assertEqual(config.token, TOKEN)
+        self.assertEqual(config.token, token)
         self.assertEqual(config.banco, BANCO_PADRAO)
 
     def test_token_ausente_ou_vazio_impede_a_partida(self):
@@ -329,7 +335,7 @@ class TestCarregarApi(BaseEnv):
                 self.assertNotIn(token, mensagem)
 
     def test_32_e_256_caracteres_sao_aceitos(self):
-        for token in ("a" * 32, "b" * 256):
+        for token in (secrets.token_urlsafe(24), secrets.token_urlsafe(192)):
             with self.subTest(tamanho=len(token)):
                 self.gravar(f"API_TOKEN={token}\n")
                 self.assertEqual(carregar_api(self.env).token, token)
@@ -339,6 +345,18 @@ class TestCarregarApi(BaseEnv):
             ConfigAPI(token="curto")
         with self.assertRaises(ConfigInvalida):
             ConfigAPI(token=None)
+
+    def test_token_com_poucos_caracteres_distintos_e_recusado(self):
+        for token in (TOKEN, "a" * 43, "ab" * 128, string.hexdigits[:15] * 3):
+            with self.subTest(token=token[:12]):
+                mensagem = self.falha_api(f"API_TOKEN={token}\n")
+                self.assertIn("API_TOKEN fraco", mensagem)
+                self.assertNotIn(token, mensagem)
+
+    def test_16_caracteres_distintos_e_aceito(self):
+        token = string.hexdigits[:16] * 2
+        self.gravar(f"API_TOKEN={token}\n")
+        self.assertEqual(carregar_api(self.env).token, token)
 
     def test_env_example_versionado_e_recusado(self):
         """Quem copia o exemplo sem gerar um token não sobe a API."""

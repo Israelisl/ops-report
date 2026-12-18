@@ -29,6 +29,9 @@ BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
 PORTA_API_PADRAO = 5000
+# secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
+# menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
+MIN_DISTINTOS_TOKEN = 16
 
 
 class ConfigInvalida(Exception):
@@ -198,8 +201,18 @@ def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
 
 
 def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
-    """Lê API_TOKEN do .env na partida; ausente ou fraco impede a API de subir."""
+    """Lê API_TOKEN do .env na partida; ausente ou fraco impede a API de subir.
+
+    A variedade é exigida aqui e não no ConfigAPI: os testes usam um token
+    fixo de pouca variedade, que este caminho recusa se for copiado para o .env.
+    """
     token = ler_env(caminho).get("API_TOKEN")
     if not token:
         raise ConfigInvalida("falta no .env: API_TOKEN")
-    return ConfigAPI(token=token)
+    config = ConfigAPI(token=token)
+    if len(set(token)) < MIN_DISTINTOS_TOKEN:
+        raise ConfigInvalida(
+            "API_TOKEN fraco: poucos caracteres diferentes; "
+            "gere com secrets.token_urlsafe(32)"
+        )
+    return config
