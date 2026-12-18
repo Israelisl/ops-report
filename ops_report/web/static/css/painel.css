@@ -1,0 +1,470 @@
+/* Painel do ops-report. Tokens em três níveis: primitivos (valor bruto),
+   semânticos (--cor-*, papel no tema) e de componente (--selo-*, --tabela-*).
+   Fora deste bloco, as regras só usam semânticos e de componente. Cada par
+   de cor é conferido por python -m scripts.contraste. */
+:root {
+  color-scheme: light dark;
+
+  /* Primitivos: claro */
+  --areia-50: #FCFBF8;
+  --areia-100: #F7F5EF;
+  --areia-300: #D9D8CD;
+  --oliva-600: #62645A;
+  --oliva-900: #24251F;
+  --petroleo-700: #0E6F86;
+  --verde-50: #E3F1E6;
+  --verde-800: #1E6B3A;
+  --pedra-100: #ECEBE4;
+  --pedra-800: #3F4139;
+  --ambar-50: #FBEFD9;
+  --ambar-800: #7A4A00;
+  --vermelho-50: #FBE4E2;
+  --vermelho-800: #9B1C1C;
+
+  /* Primitivos: escuro */
+  --noite-900: #1B1C17;
+  --noite-800: #23251E;
+  --noite-600: #3A3C31;
+  --cinza-400: #A2A495;
+  --cinza-100: #E9E8DE;
+  --petroleo-300: #5CC0D6;
+  --verde-900: #1F3326;
+  --verde-300: #8FD4A4;
+  --pedra-900: #2E3028;
+  --pedra-200: #D0CFC4;
+  --ambar-900: #352A14;
+  --ambar-300: #F2C46B;
+  --vermelho-900: #3A1D1B;
+  --vermelho-300: #F59A92;
+
+  /* Semânticos: light-dark(claro, escuro) */
+  --cor-fundo: light-dark(var(--areia-100), var(--noite-900));
+  --cor-superficie: light-dark(var(--areia-50), var(--noite-800));
+  --cor-texto: light-dark(var(--oliva-900), var(--cinza-100));
+  --cor-texto-secundario: light-dark(var(--oliva-600), var(--cinza-400));
+  --cor-borda: light-dark(var(--areia-300), var(--noite-600));
+  --cor-acento: light-dark(var(--petroleo-700), var(--petroleo-300));
+  --cor-foco: light-dark(var(--petroleo-700), var(--petroleo-300));
+  --cor-sucesso-texto: light-dark(var(--verde-800), var(--verde-300));
+  --cor-sucesso-fundo: light-dark(var(--verde-50), var(--verde-900));
+  --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-200));
+  --cor-neutro-fundo: light-dark(var(--pedra-100), var(--pedra-900));
+  --cor-alerta-texto: light-dark(var(--ambar-800), var(--ambar-300));
+  --cor-alerta-fundo: light-dark(var(--ambar-50), var(--ambar-900));
+  --cor-erro-texto: light-dark(var(--vermelho-800), var(--vermelho-300));
+  --cor-erro-fundo: light-dark(var(--vermelho-50), var(--vermelho-900));
+
+  /* Componente */
+  --tabela-borda: var(--cor-borda);
+  --tabela-cabecalho: var(--cor-texto-secundario);
+  --selo-sucesso-texto: var(--cor-sucesso-texto);
+  --selo-sucesso-fundo: var(--cor-sucesso-fundo);
+  --selo-neutro-texto: var(--cor-neutro-texto);
+  --selo-neutro-fundo: var(--cor-neutro-fundo);
+  --selo-alerta-texto: var(--cor-alerta-texto);
+  --selo-alerta-fundo: var(--cor-alerta-fundo);
+  --selo-erro-texto: var(--cor-erro-texto);
+  --selo-erro-fundo: var(--cor-erro-fundo);
+
+  /* Grade: largura máxima do conteúdo e recuo comum a topo, conteúdo e rodapé. */
+  --largura-conteudo: 72rem;
+  --margem: clamp(1rem, 4vw, 3rem);
+  --recuo: max(var(--margem), calc((100% - var(--largura-conteudo)) / 2 + var(--margem)));
+}
+
+/* Fontes locais (SIL OFL 1.1, ver fonts/OFL.txt); subconjunto Latin-1. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/IBMPlexSans-Medium-Latin1.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/IBMPlexMono-Regular-Latin1.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/IBMPlexMono-Medium-Latin1.woff2") format("woff2");
+}
+
+/* Estrutura: grade suíça, espaço generoso e tipografia sem enfeite. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--cor-fundo);
+  color: var(--cor-texto);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+a {
+  color: var(--cor-acento);
+  text-underline-offset: 0.2em;
+}
+
+.topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 2rem;
+  padding: 1.25rem var(--recuo);
+  border-bottom: 1px solid var(--cor-borda);
+}
+
+.topo nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+
+.marca {
+  margin: 0;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+main {
+  padding: 2rem var(--recuo) 4rem;
+}
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.secundario,
+.voltar {
+  color: var(--cor-texto-secundario);
+}
+
+.mono {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.numero {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Dados: borda fina, sem sombra nem cantos arredondados. */
+.tabela {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--tabela-borda);
+  background: var(--cor-superficie);
+}
+
+.tabela caption {
+  padding: 0 0 0.5rem;
+  color: var(--cor-texto-secundario);
+  text-align: left;
+}
+
+.tabela th,
+.tabela td {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  text-align: left;
+  vertical-align: top;
+}
+
+.tabela thead th {
+  color: var(--tabela-cabecalho);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tabela .numero {
+  text-align: right;
+}
+
+.tabela td.mono {
+  overflow-wrap: anywhere;
+}
+
+.resumo {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--tabela-borda);
+  border-left: 1px solid var(--tabela-borda);
+}
+
+.resumo div {
+  padding: 0.75rem 1rem;
+  background: var(--cor-superficie);
+  border-right: 1px solid var(--tabela-borda);
+  border-bottom: 1px solid var(--tabela-borda);
+}
+
+.resumo dt {
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+}
+
+.resumo dd {
+  margin: 0;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.resumo dd.numero {
+  text-align: left;
+}
+
+/* Data por extenso no resumo: corpo normal, não o tamanho dos números. */
+.resumo dd.data {
+  font-size: 1rem;
+}
+
+.avisos {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.aviso-limite {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--selo-alerta-texto);
+  background: var(--selo-alerta-fundo);
+  color: var(--selo-alerta-texto);
+}
+
+.paginacao {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  margin-top: 1.5rem;
+}
+
+.vazio pre {
+  padding: 1rem;
+  border: 1px solid var(--cor-borda);
+  background: var(--cor-superficie);
+  overflow-x: auto;
+}
+
+.rodape {
+  padding: 1.5rem var(--recuo);
+  border-top: 1px solid var(--cor-borda);
+}
+
+/* Selo de status: ícone e texto, nunca só a cor. O ícone é máscara pintada
+   com a cor do texto, então acompanha o tema e o contraste conferido. */
+.selo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid currentcolor;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.selo::before {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: currentcolor;
+  -webkit-mask: var(--selo-icone) center / contain no-repeat;
+  mask: var(--selo-icone) center / contain no-repeat;
+}
+
+.selo-sucesso {
+  --selo-icone: url("../icones/sucesso.svg");
+  background: var(--selo-sucesso-fundo);
+  color: var(--selo-sucesso-texto);
+}
+
+.selo-neutro {
+  --selo-icone: url("../icones/informacao.svg");
+  background: var(--selo-neutro-fundo);
+  color: var(--selo-neutro-texto);
+}
+
+.selo-alerta {
+  --selo-icone: url("../icones/alerta.svg");
+  background: var(--selo-alerta-fundo);
+  color: var(--selo-alerta-texto);
+}
+
+.selo-erro {
+  --selo-icone: url("../icones/erro.svg");
+  background: var(--selo-erro-fundo);
+  color: var(--selo-erro-texto);
+}
+
+.rodape .selo {
+  margin: 0;
+}
+
+/* Acessibilidade: link para o conteúdo, foco visível e alvos de 44 px. */
+.pular {
+  position: absolute;
+  top: -100%;
+  left: 1rem;
+  z-index: 1;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--cor-foco);
+  background: var(--cor-superficie);
+}
+
+.pular:focus {
+  top: 1rem;
+}
+
+:focus-visible {
+  outline: 3px solid var(--cor-foco);
+  outline-offset: 2px;
+}
+
+.topo nav a,
+.paginacao a,
+.voltar a,
+.pular,
+.tabela-execucoes th a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Rejeições: a tabela rola dentro do próprio bloco, não a página. */
+.rolagem {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--tabela-borda);
+  scrollbar-color: var(--cor-texto-secundario) var(--cor-superficie);
+}
+
+.rolagem .tabela {
+  min-width: 40rem;
+  border: 0;
+}
+
+.rolagem .tabela caption {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  background: var(--cor-superficie);
+}
+
+.rolagem thead th {
+  position: sticky;
+  top: 0;
+  background: var(--cor-superficie);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Celular (a partir de 360 px): cada execução vira um cartão. */
+@media (max-width: 40rem) {
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  .tabela-execucoes,
+  .tabela-execucoes caption,
+  .tabela-execucoes tbody,
+  .tabela-execucoes tr,
+  .tabela-execucoes th,
+  .tabela-execucoes td {
+    display: block;
+  }
+
+  .tabela-execucoes {
+    border: 0;
+    background: transparent;
+  }
+
+  .tabela-execucoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .tabela-execucoes tr {
+    margin-bottom: 1rem;
+    border: 1px solid var(--tabela-borda);
+    background: var(--cor-superficie);
+  }
+
+  .tabela-execucoes th[scope="row"],
+  .tabela-execucoes td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    text-align: right;
+  }
+
+  .tabela-execucoes th[scope="row"]::before,
+  .tabela-execucoes td::before {
+    content: attr(data-rotulo);
+    color: var(--cor-texto-secundario);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .tabela-execucoes th a {
+    overflow-wrap: anywhere;
+  }
+}

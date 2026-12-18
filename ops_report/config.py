@@ -1,5 +1,7 @@
+import hmac
 import ipaddress
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,10 +30,36 @@ TOKEN_API = re.compile(r"[A-Za-z0-9_-]{32,256}")
 BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
+# Menor que o da API: o navegador repete a senha do painel a cada pedido,
+# então quem erra é uma pessoa digitando ou alguém tentando adivinhar.
+LIMITE_401_PAINEL_PADRAO = "5 per minute"
 PORTA_API_PADRAO = 5000
+API_URL_PADRAO = "http://127.0.0.1:5000"
+MAX_URL = 2048
 # secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
 # menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
 MIN_DISTINTOS_TOKEN = 16
+MIN_SENHA_PAINEL = 16
+MIN_DISTINTOS_SENHA = 10
+# Senha que contém uma destas palavras (sem diferença de maiúsculas) é fraca.
+# Só trechos de 5 ou mais caracteres: um sorteio praticamente nunca os forma,
+# e senha toda em sequência ("abcd...", "1234...") cai na regra de sequência.
+TRECHOS_FRACOS = (
+    "senha",
+    "password",
+    "passwd",
+    "admin",
+    "operador",
+    "painel",
+    "opsreport",
+    "ops-report",
+    "qwerty",
+    "12345",
+    "abcde",
+)
+# Mais de 1/3 dos pares vizinhos iguais ou consecutivos ("aaaa", "abab",
+# "0123") indica padrão; num sorteio isso quase nunca acontece.
+MAX_FRACAO_SEQUENCIA = 1 / 3
 
 
 class ConfigInvalida(Exception):
@@ -67,7 +95,10 @@ class ConfigAPI:
     banco: Path = BANCO_PADRAO
     limite_geral: str = LIMITE_GERAL_PADRAO
     limite_401: str = LIMITE_401_PADRAO
+    limite_401_painel: str = LIMITE_401_PAINEL_PADRAO
     porta: int = PORTA_API_PADRAO
+    # Sem senha, o painel fica desligado; a API segue de pé.
+    senha_painel: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.token, str) or not TOKEN_API.fullmatch(self.token):
@@ -75,6 +106,49 @@ class ConfigAPI:
                 "API_TOKEN inválido: use 32 a 256 caracteres "
                 "gerados com secrets.token_urlsafe(32)"
             )
+        senha = self.senha_painel
+        if senha is None:
+            return
+        if (
+            not isinstance(senha, str)
+            or not MIN_SENHA_PAINEL <= len(senha) <= MAX_SENHA
+            or not senha.isprintable()
+        ):
+            raise ConfigInvalida(
+                f"PAINEL_SENHA inválida: use {MIN_SENHA_PAINEL} a {MAX_SENHA} "
+                "caracteres visíveis"
+            )
+        if senha_fraca(senha):
+            raise ConfigInvalida(
+                "PAINEL_SENHA fraca: gere com "
+                'python -c "import secrets; print(secrets.token_urlsafe(24))"'
+            )
+        if hmac.compare_digest(senha.encode("utf-8"), self.token.encode("utf-8")):
+            raise ConfigInvalida("PAINEL_SENHA não pode repetir o API_TOKEN")
+
+
+def senha_fraca(senha: str) -> bool:
+    """Pouca variedade, trecho óbvio ou padrão de sequência.
+
+    Confere a forma, não a origem: uma senha de secrets.token_urlsafe(24)
+    passa; "aaaa...", "abcabc...", "0123...", "SenhaDoPainel..." não.
+    """
+    if len(set(senha)) < MIN_DISTINTOS_SENHA:
+        return True
+    minusculas = senha.casefold()
+    if any(trecho in minusculas for trecho in TRECHOS_FRACOS):
+        return True
+    pares = list(zip(senha, senha[1:]))
+    seguidos = sum(1 for a, b in pares if abs(ord(a) - ord(b)) <= 1)
+    return seguidos > MAX_FRACAO_SEQUENCIA * len(pares)
+
+
+@dataclass(frozen=True)
+class ConfigClienteAPI:
+    """Destino do POST /v1/reports: URL já validada, sem barra no fim."""
+
+    url: str
+    token: str = field(repr=False)
 
 
 def ler_env(caminho: Path) -> dict[str, str]:
@@ -201,18 +275,73 @@ def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
 
 
 def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
-    """Lê API_TOKEN do .env na partida; ausente ou fraco impede a API de subir.
+    """Lê API_TOKEN e PAINEL_SENHA do .env; token ausente ou fraco impede a partida.
 
     A variedade é exigida aqui e não no ConfigAPI: os testes usam um token
     fixo de pouca variedade, que este caminho recusa se for copiado para o .env.
     """
-    token = ler_env(caminho).get("API_TOKEN")
+    valores = ler_env(caminho)
+    token = valores.get("API_TOKEN")
     if not token:
         raise ConfigInvalida("falta no .env: API_TOKEN")
-    config = ConfigAPI(token=token)
+    return ConfigAPI(
+        token=_token_forte(token), senha_painel=valores.get("PAINEL_SENHA") or None
+    )
+
+
+def _token_forte(token: str) -> str:
+    ConfigAPI(token=token)
     if len(set(token)) < MIN_DISTINTOS_TOKEN:
         raise ConfigInvalida(
             "API_TOKEN fraco: poucos caracteres diferentes; "
             "gere com secrets.token_urlsafe(32)"
         )
-    return config
+    return token
+
+
+def _url_api(url: str) -> str:
+    """http(s) com host e porta, sem usuário, caminho, query nem fragmento.
+
+    Fora do loopback só https: o token vai no cabeçalho de cada envio.
+    """
+    if len(url) > MAX_URL or not (url.isascii() and url.isprintable()):
+        raise ConfigInvalida("API_URL inválida")
+    try:
+        partes = urllib.parse.urlsplit(url)
+        porta = partes.port
+    except ValueError:
+        raise ConfigInvalida("API_URL inválida") from None
+    host = partes.hostname or ""
+    if (
+        partes.scheme not in ("http", "https")
+        or partes.username is not None
+        or partes.password is not None
+        or partes.path not in ("", "/")
+        or partes.query
+        or partes.fragment
+        or url.endswith(("?", "#"))
+        or porta == 0
+        or not (_local(host) or (len(host) <= 253 and HOST.fullmatch(host)))
+    ):
+        raise ConfigInvalida("API_URL inválida")
+    if partes.scheme == "http" and not _local(host):
+        raise ConfigInvalida("API_URL inválida: fora do loopback use https")
+    return url.rstrip("/")
+
+
+def carregar_cliente_api(caminho: Path = CAMINHO_ENV) -> ConfigClienteAPI | None:
+    """Destino do envio do relatório; sem API_TOKEN o envio fica desligado.
+
+    A CLI roda completa sem a API. Valor presente e inválido é erro de
+    configuração, como no resto do .env.
+    """
+    valores = ler_env(caminho)
+    token = valores.get("API_TOKEN")
+    url = valores.get("API_URL")
+    if not token:
+        if url:
+            raise ConfigInvalida("API_URL sem API_TOKEN")
+        return None
+    return ConfigClienteAPI(
+        url=_url_api(url or API_URL_PADRAO), token=_token_forte(token)
+    )

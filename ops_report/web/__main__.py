@@ -1,38 +1,51 @@
-"""python -m ops_report.web: sobe a API em 127.0.0.1, com debug desligado."""
+"""python -m ops_report.web: sobe a API em 127.0.0.1 pelo waitress.
+
+O servidor de desenvolvimento do Werkzeug segura uma thread por conexão
+sem prazo; o waitress fecha conexão parada, limita quantas ficam abertas e
+recusa cabeçalho e corpo grandes antes de chegar ao Flask.
+"""
 
 import logging
 import sys
 from pathlib import Path
 
-from werkzeug.serving import WSGIRequestHandler
+import waitress
+from flask import Flask, Response, request
 
 from ops_report.arquivos import ArquivoRecusado
 from ops_report.config import CAMINHO_ENV, ConfigInvalida, carregar_api
-from ops_report.web.app import create_app
+from ops_report.web.app import MAX_CORPO, create_app
 from ops_report.web.db import BancoInvalido
 
 logger = logging.getLogger("ops_report.web.servidor")
 
+AJUSTES = {
+    "threads": 4,
+    # Conexão sem tráfego por 30 s é fechada: conexões lentas de propósito
+    # não seguram as threads.
+    "channel_timeout": 30,
+    "connection_limit": 20,
+    "max_request_header_size": 16 * 1024,
+    "max_request_body_size": MAX_CORPO,
+    # Cabeçalho Server sem nome nem versão do servidor.
+    "ident": "ops-report",
+    "expose_tracebacks": False,
+    "clear_untrusted_proxy_headers": True,
+}
 
-class Requisicoes(WSGIRequestHandler):
-    """Servidor sem versão no cabeçalho Server e log sem query string.
 
-    A query pode carregar um token colado na URL por engano; o log leva só
-    método, caminho e código.
+def registrar_pedidos(app: Flask) -> Flask:
+    """Log de cada pedido só com método, caminho e código, nunca a query.
+
+    A query pode carregar um token colado na URL por engano.
     """
 
-    server_version = "ops-report"
-    sys_version = ""
+    @app.after_request
+    def _registrar(resposta: Response) -> Response:
+        logger.info("%r %r %s", request.method, request.path, resposta.status_code)
+        return resposta
 
-    def version_string(self) -> str:
-        return self.server_version
-
-    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        caminho = self.path.partition("?")[0]
-        logger.info("%r %r %s", self.command, caminho, getattr(code, "value", code))
-
-    def log_error(self, format: str, *args: object) -> None:
-        logger.warning("pedido HTTP recusado pelo servidor")
+    return app
 
 
 def main(env: Path = CAMINHO_ENV) -> int:
@@ -52,12 +65,8 @@ def main(env: Path = CAMINHO_ENV) -> int:
     except BancoInvalido:
         print("banco recusado: schema mais novo que o código", file=sys.stderr)
         return 1
-    app.run(
-        host="127.0.0.1",
-        port=config.porta,
-        debug=False,
-        load_dotenv=False,
-        request_handler=Requisicoes,
+    waitress.serve(
+        registrar_pedidos(app), host="127.0.0.1", port=config.porta, **AJUSTES
     )
     return 0
 

@@ -1,0 +1,709 @@
+import base64
+import contextlib
+import hashlib
+import hmac
+import os
+import re
+import socket
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urlsplit
+
+import waitress
+
+from ops_report.config import ConfigAPI
+from ops_report.web import db, dono, painel
+from ops_report.web.__main__ import AJUSTES
+from ops_report.web.app import create_app
+from ops_report.web.painel import (
+    COMANDO_EXECUTAR,
+    MAX_EXIBIDO,
+    POR_PAGINA,
+    USUARIO,
+    data_por_extenso,
+)
+from ops_report.web.relatorio import MAX_REJEICOES
+from tests.test_config import SENHA_PAINEL, TOKEN
+from tests.test_web_app import ClienteLocal
+from tests.test_web_db import relatorio
+
+
+def basic(usuario: str, senha: str) -> dict:
+    par = base64.b64encode(f"{usuario}:{senha}".encode()).decode()
+    return {"Authorization": f"Basic {par}"}
+
+
+CERTA = basic(USUARIO, SENHA_PAINEL)
+
+
+class BasePainel(unittest.TestCase):
+    # Folga para os testes de credencial; TestLimiteDoPainel usa o padrão.
+    limites = {"limite_401_painel": "1000 per minute"}
+
+    def setUp(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.banco = pasta / "data" / "ops.db"
+        self.config = ConfigAPI(
+            token=TOKEN,
+            banco=self.banco,
+            senha_painel=SENHA_PAINEL,
+            limite_geral="1000 per minute",
+            limite_401="1000 per minute",
+            **self.limites,
+        )
+        self.app = create_app(self.config)
+        self.app.test_client_class = ClienteLocal
+        self.cliente = self.app.test_client()
+
+    def gravar(self, *relatorios: dict) -> None:
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            for dados in relatorios:
+                db.gravar_relatorio(conexao, dados, "2026-12-18T10:02:00Z")
+
+    def get(self, caminho: str = "/painel/", headers=CERTA):
+        return self.cliente.get(caminho, headers=headers)
+
+    def assertPaginaGenerica(self, resposta, codigo: int) -> None:
+        self.assertEqual(resposta.status_code, codigo)
+        self.assertEqual(resposta.mimetype, "text/html")
+        for vazamento in (b"Traceback", b"ops_report", b"Werkzeug", b"/home/"):
+            self.assertNotIn(vazamento, resposta.data)
+
+
+class TestHttpBasic(BasePainel):
+    def test_credencial_correta_da_200(self):
+        resposta = self.get()
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "text/html")
+
+    def test_sem_credencial_ou_errada_da_401_com_www_authenticate(self):
+        for headers in (
+            {},
+            basic(USUARIO, SENHA_PAINEL + "x"),
+            basic("admin", SENHA_PAINEL),
+            basic(USUARIO, ""),
+            {"Authorization": f"Bearer {TOKEN}"},
+            {"Authorization": "Basic !!!não-é-base64"},
+            {"Authorization": "Basic " + "A" * 2000},
+            {"Authorization": "Basic"},
+            {"Authorization": "Basic \u0661\u0662"},
+            {"Authorization": "Basic " + base64.b64encode(b"sem-dois-pontos").decode()},
+        ):
+            with self.subTest(headers=headers):
+                resposta = self.get(headers=headers)
+                self.assertPaginaGenerica(resposta, 401)
+                self.assertTrue(
+                    resposta.headers["WWW-Authenticate"].startswith("Basic realm=")
+                )
+
+    def test_senha_com_acento_ou_bytes_invalidos_da_401_nunca_500(self):
+        latin1 = base64.b64encode(f"{USUARIO}:sen\u00e7a".encode("latin-1")).decode()
+        for headers in (
+            basic(USUARIO, "sen\u00e7a-errada-\u00e9"),
+            basic("opera\u00e7\u00e3o", SENHA_PAINEL),
+            {"Authorization": f"Basic {latin1}"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertPaginaGenerica(self.get(headers=headers), 401)
+
+    def test_comparacao_sempre_entre_resumos_de_32_bytes(self):
+        tamanhos = []
+        original = hmac.compare_digest
+
+        def comparar(a, b):
+            tamanhos.append((len(a), len(b)))
+            return original(a, b)
+
+        with mock.patch.object(painel.hmac, "compare_digest", comparar):
+            for senha in ("x", SENHA_PAINEL, "y" * 200, ""):
+                self.get(headers=basic(USUARIO, senha))
+        self.assertTrue(tamanhos)
+        self.assertEqual(set(tamanhos), {(32, 32)})
+
+    def test_senha_nao_aparece_no_log(self):
+        with self.assertLogs("ops_report.web", "WARNING") as logs:
+            self.get(headers=basic(USUARIO, "senha-tentada-errada"))
+        texto = "\n".join(logs.output)
+        self.assertNotIn("senha-tentada-errada", texto)
+        self.assertNotIn(USUARIO, texto)
+        self.assertNotIn(SENHA_PAINEL, texto)
+
+    def test_token_da_api_nao_abre_o_painel_nem_a_senha_abre_a_api(self):
+        self.assertEqual(self.get(headers=basic(USUARIO, TOKEN)).status_code, 401)
+        resposta = self.cliente.get("/v1/reports", headers=CERTA)
+        self.assertEqual(resposta.status_code, 401)
+
+
+def run_id(numero: int) -> str:
+    return f"20261218T{numero:06d}Z-0123abcd"
+
+
+class TestLista(BasePainel):
+    def test_lista_mostra_execucao_com_status_e_totais(self):
+        self.gravar(relatorio())
+        resposta = self.get()
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn("20261218T100000Z-0123abcd", html)
+        self.assertIn("Com rejeições", html)
+        self.assertIn('<th scope="col">Execução</th>', html)
+        self.assertIn("<caption>", html)
+        self.assertNotIn("Nenhuma execução", html)
+
+    def test_lista_vazia_mostra_o_comando_da_cli(self):
+        resposta = self.get()
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn("Nenhuma execução registrada", html)
+        self.assertIn(COMANDO_EXECUTAR, html)
+        self.assertNotIn("<table", html)
+
+    def test_rotulo_de_cada_status_gravado(self):
+        for numero, (status, rotulo) in enumerate(
+            (
+                ("concluido", "Concluído"),
+                ("concluido_com_avisos", "Concluído com avisos"),
+                ("concluido_com_rejeicoes", "Com rejeições"),
+                ("falha", "Falha técnica"),
+            )
+        ):
+            self.gravar(relatorio(run_id(numero), status=status))
+        html = self.get().get_data(as_text=True)
+        for rotulo in ("Concluído com avisos", "Com rejeições", "Falha técnica"):
+            self.assertIn(rotulo, html)
+
+    def test_selo_de_cada_status_com_classe_e_texto(self):
+        for numero, status in enumerate(
+            ("concluido", "concluido_com_avisos", "concluido_com_rejeicoes", "falha")
+        ):
+            self.gravar(relatorio(run_id(numero), status=status))
+        html = self.get().get_data(as_text=True)
+        for classe, rotulo in (
+            ("sucesso", "Concluído"),
+            ("neutro", "Concluído com avisos"),
+            ("alerta", "Com rejeições"),
+            ("erro", "Falha técnica"),
+        ):
+            with self.subTest(classe=classe):
+                self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
+
+    def test_rodape_com_selo_de_dados_sinteticos_em_toda_pagina(self):
+        for caminho in ("/painel/", "/painel/nada"):
+            with self.subTest(caminho=caminho):
+                self.assertIn(
+                    '<p class="selo selo-neutro">Dados sintéticos</p>',
+                    self.get(caminho).get_data(as_text=True),
+                )
+
+    def test_icones_dos_selos_sao_svg_locais(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        for icone in ("sucesso", "informacao", "alerta", "erro"):
+            with self.subTest(icone=icone):
+                self.assertIn(f'url("../icones/{icone}.svg")', css)
+                resposta = self.get(f"/painel/static/icones/{icone}.svg")
+                self.assertEqual(resposta.status_code, 200)
+                self.assertEqual(resposta.mimetype, "image/svg+xml")
+
+    def test_paginacao_com_proxima_e_anterior(self):
+        total = POR_PAGINA + 5
+        self.gravar(*(relatorio(run_id(n)) for n in range(total)))
+        primeira = self.get().get_data(as_text=True)
+        self.assertEqual(primeira.count('<th scope="row"'), POR_PAGINA)
+        self.assertIn("/painel/?pagina=2", primeira)
+        self.assertNotIn("Página anterior", primeira)
+        self.assertIn(run_id(total - 1), primeira)
+        segunda = self.get("/painel/?pagina=2").get_data(as_text=True)
+        self.assertEqual(segunda.count('<th scope="row"'), 5)
+        self.assertIn("Página anterior", segunda)
+        self.assertNotIn("Próxima página", segunda)
+        self.assertIn(run_id(0), segunda)
+
+    def test_pagina_invalida_ou_alem_do_fim_da_404(self):
+        self.gravar(relatorio())
+        for pagina in ("0", "-1", "abc", "1.5", "9999999", "", "\u0661", "2"):
+            with self.subTest(pagina=pagina):
+                resposta = self.get(f"/painel/?pagina={pagina}")
+                self.assertEqual(resposta.status_code, 404)
+
+
+RUN = "20261218T100000Z-0123abcd"
+DETALHE = f"/painel/execucoes/{RUN}"
+XSS = "<script>alert(1)</script>"
+
+
+def rejeicao(linha: int, valor: str = "ZZZ") -> dict:
+    return {
+        "linha": linha,
+        "campo": "placa",
+        "valor": valor,
+        "motivo": "placa inválida",
+    }
+
+
+class TestDetalhe(BasePainel):
+    def inserir_direto(self, valor: str, motivo: str = "motivo") -> None:
+        """Grava sem passar pela validação da API nem da S02."""
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            with conexao:
+                conexao.execute(
+                    "INSERT INTO rejections (run_id, linha, campo, valor, motivo)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (RUN, 99, valor, valor, motivo),
+                )
+
+    def html(self, caminho: str = DETALHE) -> str:
+        resposta = self.get(caminho)
+        self.assertEqual(resposta.status_code, 200)
+        return resposta.get_data(as_text=True)
+
+    def test_detalhe_mostra_totais_avisos_e_rejeicoes(self):
+        self.gravar(relatorio())
+        html = self.html()
+        self.assertIn(RUN, html)
+        self.assertIn("Com rejeições", html)
+        self.assertIn("e-mail não enviado", html)
+        self.assertIn("placa inválida", html)
+        self.assertIn('<th scope="col">Motivo</th>', html)
+        self.assertNotIn("Lista limitada", html)
+
+    def test_lista_aponta_para_o_detalhe(self):
+        self.gravar(relatorio())
+        self.assertIn(f'href="{DETALHE}"', self.get().get_data(as_text=True))
+
+    def test_detalhe_sem_rejeicoes_nao_tem_tabela(self):
+        self.gravar(relatorio(rejeicoes=[], status="concluido"))
+        html = self.html()
+        self.assertIn("Nenhuma rejeição registrada", html)
+        self.assertNotIn("<table", html)
+
+    def test_1000_rejeicoes_mostram_lista_limitada(self):
+        rejeicoes = [rejeicao(n) for n in range(MAX_REJEICOES)]
+        self.gravar(relatorio(rejeicoes=rejeicoes))
+        self.assertIn("Lista limitada a 1000 rejeições", self.html())
+        ultima = self.html(f"{DETALHE}?pagina={MAX_REJEICOES // 100}")
+        self.assertIn("Lista limitada a 1000 rejeições", ultima)
+        self.assertNotIn("Próxima página", ultima)
+
+    def test_rejeicoes_paginadas(self):
+        self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(150)]))
+        primeira = self.html()
+        self.assertEqual(primeira.count("placa inválida"), 100)
+        self.assertIn(f"{DETALHE}?pagina=2", primeira)
+        self.assertEqual(self.html(f"{DETALHE}?pagina=2").count("placa inválida"), 50)
+        self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
+
+    def test_xss_gravado_direto_sai_escapado(self):
+        self.gravar(relatorio(rejeicoes=[], avisos=[XSS]))
+        self.inserir_direto(XSS, motivo='"><img src=x onerror=alert(1)>')
+        html = self.html()
+        self.assertNotIn("<script>alert", html)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+        self.assertIn("&#34;&gt;&lt;img src=x onerror=alert(1)&gt;", html)
+
+    def test_unicode_invisivel_gravado_direto_e_neutralizado(self):
+        self.gravar(relatorio(rejeicoes=[], avisos=["aviso\u202eoculto"]))
+        self.inserir_direto("ABC\u202e1234\u200b", motivo="m\u2028n")
+        html = self.html()
+        for invisivel in ("\u202e", "\u200b", "\u2028"):
+            self.assertNotIn(invisivel, html)
+        self.assertIn("ABC\\u202e1234\\u200b", html)
+        self.assertIn("aviso\\u202eoculto", html)
+
+    def test_campo_longo_e_cortado_no_teto(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        self.inserir_direto("A" * 5000)
+        html = self.html()
+        self.assertNotIn("A" * MAX_EXIBIDO, html)
+        self.assertIn("A" * (MAX_EXIBIDO - 1) + "\u2026", html)
+
+    def test_run_id_invalido_ou_inexistente_da_404(self):
+        self.gravar(relatorio())
+        for caminho in (
+            "/painel/execucoes/20261218T100000Z-ffffffff",
+            "/painel/execucoes/x'%20OR%201=1--",
+            "/painel/execucoes/" + "1" * 300,
+            f"{DETALHE}?pagina=0",
+        ):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(self.get(caminho).status_code, 404)
+
+    def test_detalhe_faz_no_maximo_2_consultas(self):
+        self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(50)]))
+        consultas = []
+        original = db.conectar
+
+        def conectar_rastreado(caminho):
+            conexao = original(caminho)
+            conexao.set_trace_callback(consultas.append)
+            return conexao
+
+        with mock.patch.object(db, "conectar", conectar_rastreado):
+            self.html()
+        selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(selects), 2, selects)
+
+
+class TestErros(BasePainel):
+    def test_caminho_inexistente_da_404_em_html(self):
+        for caminho in ("/painel/nada", "/painel/execucoes/", "/painel/execucoes/x/y"):
+            with self.subTest(caminho=caminho):
+                resposta = self.get(caminho)
+                self.assertPaginaGenerica(resposta, 404)
+                self.assertIn("Página não encontrada", resposta.get_data(as_text=True))
+
+    def test_metodos_que_alterariam_estado_dao_405(self):
+        self.gravar(relatorio())
+        for metodo in ("post", "put", "delete", "patch"):
+            for caminho in ("/painel/", DETALHE):
+                with self.subTest(metodo=metodo, caminho=caminho):
+                    resposta = getattr(self.cliente, metodo)(caminho, headers=CERTA)
+                    self.assertPaginaGenerica(resposta, 405)
+                    self.assertIn("GET", resposta.headers["Allow"])
+
+    def test_erro_interno_da_500_generico_sem_detalhe_no_log(self):
+        falha = sqlite3.OperationalError("disk I/O error em /home/x/ops.db")
+        with (
+            mock.patch.object(db, "listar_execucoes", side_effect=falha),
+            self.assertLogs("ops_report.web", "WARNING") as logs,
+        ):
+            resposta = self.get()
+        self.assertPaginaGenerica(resposta, 500)
+        self.assertIn("Erro interno", resposta.get_data(as_text=True))
+        self.assertNotIn(b"disk I/O", resposta.data)
+        self.assertNotIn("/home/x", "\n".join(logs.output))
+
+    def test_paginas_de_erro_sem_versao_nem_servidor(self):
+        for resposta in (self.get("/painel/nada"), self.get(headers={})):
+            with self.subTest(codigo=resposta.status_code):
+                html = resposta.get_data(as_text=True).lower()
+                for vazamento in ("flask", "python", "jinja", "werkzeug", "sqlite"):
+                    self.assertNotIn(vazamento, html)
+
+    def test_erros_da_api_seguem_em_json(self):
+        resposta = self.cliente.get("/v1/nada", headers={"Authorization": "x"})
+        self.assertEqual(resposta.mimetype, "application/json")
+
+
+class TestCabecalhos(BasePainel):
+    def test_csp_restritiva_em_pagina_erro_e_estatico(self):
+        for resposta in (
+            self.get(),
+            self.get("/painel/nada"),
+            self.get(headers={}),
+            self.get("/painel/static/favicon.svg"),
+        ):
+            with self.subTest(codigo=resposta.status_code):
+                csp = resposta.headers["Content-Security-Policy"]
+                for diretiva in (
+                    "default-src 'self'",
+                    "style-src 'self'",
+                    "font-src 'self'",
+                    "img-src 'self'",
+                    "script-src 'none'",
+                    "frame-ancestors 'none'",
+                ):
+                    self.assertIn(diretiva, csp)
+                self.assertNotIn("unsafe-inline", csp)
+                self.assertNotIn("unsafe-eval", csp)
+                self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(resposta.headers["X-Frame-Options"], "DENY")
+
+    def test_api_mantem_a_csp_dela(self):
+        resposta = self.cliente.get("/health")
+        self.assertEqual(
+            resposta.headers["Content-Security-Policy"], "default-src 'none'"
+        )
+
+
+PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
+# Conferidos contra os releases @ibm/plex-sans@2.0.0 e @ibm/plex-mono@2.5.0
+# (packages/plex-*/fonts/split/woff2/). Fonte trocada precisa de hash novo.
+SHA256_FONTES = {
+    "IBMPlexSans-Regular-Latin1.woff2": "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f",
+    "IBMPlexSans-Medium-Latin1.woff2": "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a",
+    "IBMPlexMono-Regular-Latin1.woff2": "e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56",
+    "IBMPlexMono-Medium-Latin1.woff2": "41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d",
+}
+
+
+class TestFontesFixadas(unittest.TestCase):
+    def test_cada_fonte_tem_o_sha256_do_release(self):
+        for nome, esperado in SHA256_FONTES.items():
+            with self.subTest(fonte=nome):
+                conteudo = (PASTA_FONTES / nome).read_bytes()
+                self.assertEqual(hashlib.sha256(conteudo).hexdigest(), esperado)
+
+    def test_pasta_de_fontes_so_tem_as_fixadas_e_a_licenca(self):
+        presentes = {c.name for c in PASTA_FONTES.iterdir()}
+        self.assertEqual(presentes, set(SHA256_FONTES) | {"OFL.txt"})
+
+
+class TestEstatico(BasePainel):
+    def test_arquivo_estatico_sai_com_tipo_certo_e_nosniff(self):
+        resposta = self.get("/painel/static/favicon.svg")
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "image/svg+xml")
+        self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+
+    def test_pagina_usa_o_css_local_servido_como_text_css(self):
+        html = self.get().get_data(as_text=True)
+        self.assertIn('href="/painel/static/css/painel.css"', html)
+        resposta = self.get("/painel/static/css/painel.css")
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "text/css")
+
+    def test_fontes_locais_woff2_com_swap(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertEqual(css.count("font-display: swap"), 4)
+        for arquivo in (
+            "IBMPlexSans-Regular-Latin1.woff2",
+            "IBMPlexSans-Medium-Latin1.woff2",
+            "IBMPlexMono-Regular-Latin1.woff2",
+            "IBMPlexMono-Medium-Latin1.woff2",
+        ):
+            with self.subTest(arquivo=arquivo):
+                self.assertIn(f'url("../fonts/{arquivo}")', css)
+                resposta = self.get(f"/painel/static/fonts/{arquivo}")
+                self.assertEqual(resposta.status_code, 200)
+                self.assertEqual(resposta.mimetype, "font/woff2")
+                self.assertEqual(resposta.data[:4], b"wOF2")
+
+    def test_estatico_tambem_exige_senha(self):
+        self.assertEqual(
+            self.get("/painel/static/favicon.svg", headers={}).status_code, 401
+        )
+
+    def test_caminho_fora_da_pasta_estatica_da_404(self):
+        for caminho in (
+            "/painel/static/../painel.py",
+            "/painel/static/%2e%2e/painel.py",
+            "/painel/static/..%2fpainel.py",
+            "/painel/static/%2e%2e%2fpainel.py",
+            "/painel/static/css/../../painel.py",
+            "/painel/static//etc/passwd",
+            "/painel/static/%2fetc%2fpasswd",
+            "/painel/static/..%5cpainel.py",
+            "/painel/static/nada.css",
+        ):
+            with self.subTest(caminho=caminho):
+                # Barra dupla recebe 308 para o caminho com uma barra só,
+                # ainda dentro de /painel/static/, que então dá 404.
+                resposta = self.cliente.get(
+                    caminho, headers=CERTA, follow_redirects=True
+                )
+                self.assertEqual(resposta.status_code, 404)
+                for anterior in resposta.history:
+                    destino = urlsplit(anterior.headers["Location"])
+                    self.assertIn(destino.netloc, ("", "localhost:5000"))
+                    self.assertTrue(destino.path.startswith("/painel/static/"))
+                self.assertNotIn(b"import", resposta.data)
+                self.assertNotIn(b"root:", resposta.data)
+
+
+class TestDatas(BasePainel):
+    def test_horario_utc_por_extenso_em_portugues(self):
+        for texto, esperado in (
+            ("2026-12-18T10:00:00Z", "18 de dezembro de 2026, 10:00 UTC"),
+            ("2027-03-01T07:05:59Z", "1 de março de 2027, 07:05 UTC"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_por_extenso(texto), esperado)
+
+    def test_horario_fora_do_formato_sai_neutralizado(self):
+        self.assertEqual(data_por_extenso("ontem\u202e"), "ontem\\u202e")
+        self.assertEqual(
+            data_por_extenso("2026-13-40T99:00:00Z"), "2026-13-40T99:00:00Z"
+        )
+
+    def test_lista_e_detalhe_mostram_a_data_por_extenso(self):
+        self.gravar(relatorio())
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn("18 de dezembro de 2026, 10:00 UTC", html)
+                self.assertIn('datetime="2026-12-18T10:00:00Z"', html)
+
+    def test_cada_tela_tem_titulo_proprio_e_lang(self):
+        self.gravar(relatorio())
+        for caminho, titulo in (
+            ("/painel/", "<title>Execuções · ops-report</title>"),
+            (DETALHE, f"<title>Execução {RUN} · ops-report</title>"),
+            ("/painel/nada", "<title>Erro 404 · ops-report</title>"),
+        ):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn(titulo, html)
+                self.assertIn('<html lang="pt-BR">', html)
+
+
+CABECALHO_HTML = re.compile(r"<h([1-6])\b")
+
+
+class TestAcessibilidade(BasePainel):
+    def setUp(self):
+        super().setUp()
+        self.gravar(relatorio())
+        self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+
+    def test_link_para_o_conteudo_e_marcos_da_pagina(self):
+        for caminho in ("/painel/", DETALHE, "/painel/nada"):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                corpo = html.split("<body>", 1)[1].lstrip()
+                self.assertTrue(corpo.startswith('<a class="pular" href="#conteudo">'))
+                self.assertIn('<main id="conteudo">', html)
+                self.assertIn('<nav aria-label="Principal">', html)
+
+    def test_cabecalhos_em_ordem_sem_pular_nivel(self):
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                niveis = [
+                    int(n)
+                    for n in CABECALHO_HTML.findall(
+                        self.get(caminho).get_data(as_text=True)
+                    )
+                ]
+                self.assertEqual(niveis.count(1), 1)
+                self.assertEqual(niveis[0], 1)
+                for anterior, atual in zip(niveis, niveis[1:]):
+                    self.assertLessEqual(atual - anterior, 1)
+
+    def test_tabela_de_rejeicoes_rola_no_proprio_bloco(self):
+        html = self.get(DETALHE).get_data(as_text=True)
+        self.assertIn('<div class="rolagem" tabindex="0" role="region"', html)
+        self.assertIn("<caption>", html)
+        self.assertIn('<th scope="col" class="numero">Linha</th>', html)
+        self.assertIn("overflow: auto", self.css)
+
+    def test_foco_visivel_alvos_de_44px_e_movimento_reduzido(self):
+        self.assertIn(":focus-visible", self.css)
+        self.assertIn("min-height: 44px", self.css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
+
+    def test_lista_vira_cartoes_no_celular(self):
+        self.assertIn("@media (max-width: 40rem)", self.css)
+        self.assertIn("content: attr(data-rotulo)", self.css)
+        html = self.get().get_data(as_text=True)
+        self.assertIn('data-rotulo="Status"', html)
+        self.assertIn(
+            '<meta name="viewport" content="width=device-width, initial-scale=1">', html
+        )
+
+    def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
+        self.assertIn("font-size: 100%", self.css)
+        self.assertIn("font-size: 1rem", self.css)
+        self.assertIn("font-variant-numeric: tabular-nums", self.css)
+
+
+class TestServidorReal(unittest.TestCase):
+    """waitress de verdade: socket real e dono lido do /proc, sem simulação."""
+
+    def setUp(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with socket.socket() as livre:
+            livre.bind(("127.0.0.1", 0))
+            self.porta = livre.getsockname()[1]
+        config = ConfigAPI(
+            token=TOKEN,
+            banco=pasta / "data" / "ops.db",
+            senha_painel=SENHA_PAINEL,
+            porta=self.porta,
+        )
+        servidor = waitress.create_server(
+            create_app(config), host="127.0.0.1", port=self.porta, **AJUSTES
+        )
+        threading.Thread(target=servidor.run, daemon=True).start()
+        self.addCleanup(servidor.close)
+
+    def pedir(self, caminho: str, headers: dict) -> int:
+        pedido = urllib.request.Request(
+            f"http://127.0.0.1:{self.porta}{caminho}", headers=headers
+        )
+        try:
+            with urllib.request.urlopen(pedido, timeout=5) as resposta:  # nosec B310
+                return resposta.status
+        except urllib.error.HTTPError as erro:
+            erro.close()
+            return erro.code
+
+    def test_usuario_do_programa_entra_com_a_senha(self):
+        self.assertEqual(self.pedir("/painel/", CERTA), 200)
+        self.assertEqual(self.pedir("/painel/", {}), 401)
+
+    def test_outro_usuario_recebe_403_mesmo_com_a_senha(self):
+        with mock.patch.object(dono, "uid_da_conexao", return_value=os.getuid() + 1):
+            self.assertEqual(self.pedir("/painel/", CERTA), 403)
+            self.assertEqual(self.pedir("/health", {}), 403)
+
+
+class TestSair(BasePainel):
+    limites = {}
+
+    def test_sair_responde_401_com_desafio_para_o_navegador_esquecer(self):
+        resposta = self.get("/painel/sair")
+        self.assertPaginaGenerica(resposta, 401)
+        self.assertTrue(resposta.headers["WWW-Authenticate"].startswith("Basic realm="))
+        self.assertIn("Você saiu do painel", resposta.get_data(as_text=True))
+
+    def test_toda_pagina_tem_o_link_sair(self):
+        self.assertIn('href="/painel/sair"', self.get().get_data(as_text=True))
+
+    def test_sair_com_a_senha_certa_nao_gasta_o_limite(self):
+        for _ in range(10):
+            self.assertEqual(self.get("/painel/sair").status_code, 401)
+        self.assertEqual(self.get().status_code, 200)
+        errada = basic(USUARIO, "errada-errada-errada")
+        self.assertEqual(self.get(headers=errada).status_code, 401)
+
+    def test_sair_sem_a_senha_conta_no_limite(self):
+        errada = basic(USUARIO, "errada-errada-errada")
+        codigos = [
+            self.get("/painel/sair", headers=errada).status_code for _ in range(7)
+        ]
+        self.assertEqual(codigos[:5], [401] * 5)
+        self.assertEqual(codigos[-1], 429)
+        self.assertNotIn(
+            "Você saiu", self.get("/painel/sair", headers={}).get_data(as_text=True)
+        )
+
+    def test_sair_so_aceita_get(self):
+        for metodo in ("post", "put", "delete"):
+            with self.subTest(metodo=metodo):
+                resposta = getattr(self.cliente, metodo)("/painel/sair", headers=CERTA)
+                self.assertEqual(resposta.status_code, 405)
+
+
+class TestPainelDesligado(unittest.TestCase):
+    def test_sem_senha_o_painel_nao_existe(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            app = create_app(ConfigAPI(token=TOKEN, banco=Path(pasta) / "ops.db"))
+            app.test_client_class = ClienteLocal
+            resposta = app.test_client().get("/painel/", headers=CERTA)
+        self.assertEqual(resposta.status_code, 404)
+        self.assertNotIn("painel.lista", app.view_functions)
+
+
+class TestLimiteDoPainel(BasePainel):
+    limites = {}
+
+    def test_muitas_senhas_erradas_chegam_a_429(self):
+        errada = basic(USUARIO, "errada-errada-errada")
+        codigos = [self.get(headers=errada).status_code for _ in range(8)]
+        self.assertEqual(codigos[:5], [401] * 5)
+        self.assertEqual(codigos[-1], 429)
+        self.assertPaginaGenerica(self.get(), 429)
+
+    def test_acessos_certos_nao_gastam_o_limite_de_401(self):
+        for _ in range(10):
+            self.assertEqual(self.get().status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

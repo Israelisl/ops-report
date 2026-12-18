@@ -68,6 +68,7 @@ NOME_DE_SEGREDO = re.compile(
 # O núcleo roda completo sem Flask: só web/ e mcp_server.py importam estes.
 FORA_DO_NUCLEO = {"web", "mcp_server", "flask", "flask_limiter", "werkzeug", "jinja2"}
 HOST_PERMITIDO = "127.0.0.1"
+SERVIDORES_WSGI = {"serve", "create_server"}
 # Sem "chave": no código ela é quase sempre chave de dicionário.
 SEGREDO_COMPARADO = re.compile(
     r"token|senha|password|passwd|segredo|secret|api_?key|credencia|authorization|bearer",
@@ -458,6 +459,18 @@ def violacoes_host(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
         if not isinstance(no, ast.Call):
             continue
         nome = _nome(no.func)
+        if nome.rpartition(".")[2] in SERVIDORES_WSGI:
+            # O padrão do waitress é 0.0.0.0: o host é obrigatório e listen,
+            # que troca o host, é proibido.
+            host = _palavra_chave(no, "host")
+            if (
+                host is None
+                or not isinstance(host.value, ast.Constant)
+                or host.value.value != HOST_PERMITIDO
+                or _palavra_chave(no, "listen") is not None
+            ):
+                achados.append((no, "host fora do loopback", nome))
+            continue
         if nome.rpartition(".")[2] not in ("run", "run_simple", "make_server"):
             continue
         host = _palavra_chave(no, "host")
@@ -529,6 +542,145 @@ def violacoes_sql_montado(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     return achados
 
 
+def violacoes_cliente_http(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Cliente HTTP confere o certificado e não segue redirecionamento.
+
+    verify só aceita o literal True; requests.<método> exige
+    allow_redirects=False escrito, porque o padrão do requests é seguir e um
+    redirecionamento levaria o token para outro destino.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            nome = _nome(no.func)
+            verify = _palavra_chave(no, "verify")
+            if verify is not None and not (
+                isinstance(verify.value, ast.Constant) and verify.value.value is True
+            ):
+                achados.append((no, "verify desligado", nome))
+            seguir = _palavra_chave(no, "follow_redirects")
+            if seguir is not None and _nao_e_falso(seguir.value):
+                achados.append((no, "redirecionamento seguido", nome))
+            if nome.startswith("requests.") and nome.rpartition(".")[2] in HTTP:
+                redirecionar = _palavra_chave(no, "allow_redirects")
+                if redirecionar is None or _nao_e_falso(redirecionar.value):
+                    achados.append((no, "redirecionamento seguido", nome))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                if (
+                    isinstance(alvo, ast.Attribute)
+                    and alvo.attr == "verify"
+                    and not (
+                        isinstance(no.value, ast.Constant) and no.value.value is True
+                    )
+                ):
+                    achados.append((no, "verify desligado", "verify"))
+    return achados
+
+
+def _escape_ligado(no: ast.AST | None) -> bool:
+    if isinstance(no, ast.Constant):
+        return no.value is True
+    return isinstance(no, ast.Call) and _nome(no.func).endswith("select_autoescape")
+
+
+def violacoes_jinja(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Jinja sempre com autoescape; HTML nunca montado no código.
+
+    autoescape só aceita o literal True ou select_autoescape(...). Markup()
+    marca texto como seguro e render_template_string compila texto como
+    template: os dois abrem caminho para dado externo virar HTML ativo.
+    """
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Call):
+            nome = _nome(no.func)
+            ultimo = nome.rpartition(".")[2]
+            chave = _palavra_chave(no, "autoescape")
+            if chave is not None and not _escape_ligado(chave.value):
+                achados.append((no, "autoescape desligado", nome))
+            if ultimo == "Markup":
+                achados.append((no, "Markup em código", nome))
+            if ultimo == "render_template_string":
+                achados.append((no, "render_template_string", nome))
+        elif isinstance(no, ast.Dict):
+            for chave, valor in zip(no.keys, no.values):
+                if (
+                    isinstance(chave, ast.Constant)
+                    and chave.value == "autoescape"
+                    and not _escape_ligado(valor)
+                ):
+                    achados.append((no, "autoescape desligado", "autoescape"))
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            for alvo in alvos:
+                if (
+                    isinstance(alvo, ast.Attribute)
+                    and alvo.attr == "autoescape"
+                    and not _escape_ligado(no.value)
+                ):
+                    achados.append((no, "autoescape desligado", "autoescape"))
+    return achados
+
+
+SAFE_NO_TEMPLATE = re.compile(r"\|\s*safe\b|\{%-?\s*filter\s+safe\b")
+AUTOESCAPE_DESLIGADO = re.compile(r"\{%-?\s*autoescape\s+false\b", re.IGNORECASE)
+
+
+def violacoes_template(caminho: str, texto: str) -> list[str]:
+    """Template Jinja sem |safe e sem bloco que desligue o autoescape."""
+    achados = []
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        if SAFE_NO_TEMPLATE.search(linha):
+            achados.append(f"{caminho}:{numero}: |safe")
+        if AUTOESCAPE_DESLIGADO.search(linha):
+            achados.append(f"{caminho}:{numero}: autoescape desligado no template")
+    return achados
+
+
+# A CSP do painel não tem 'unsafe-inline' nem script: estilo e código inline
+# quebrariam a página e dariam motivo para afrouxá-la. Tudo vem de 'self'.
+REGRAS_DE_INTERFACE = (
+    (re.compile(r"<\s*style\b", re.IGNORECASE), "<style>"),
+    (re.compile(r"<\s*script\b", re.IGNORECASE), "<script>"),
+    (re.compile(r"\sstyle\s*=", re.IGNORECASE), "style inline"),
+    (re.compile(r"\son[a-z]+\s*=", re.IGNORECASE), "atributo on*"),
+    (
+        re.compile(
+            r"https?://|(?:src|href)\s*=\s*[\"']?//|url\(\s*[\"']?//", re.IGNORECASE
+        ),
+        "URL externa",
+    ),
+    (re.compile(r"javascript:", re.IGNORECASE), "javascript:"),
+    (re.compile(r"@import\b", re.IGNORECASE), "@import"),
+)
+# Namespace obrigatório do SVG; é identificador, o navegador não o busca.
+NAMESPACE_SVG = re.compile(r'\sxmlns(?::[a-z]+)?="http://www\.w3\.org/[^"]*"')
+EXTENSOES_DE_INTERFACE = (".html", ".svg", ".css")
+
+
+def violacoes_interface(caminho: str, texto: str) -> list[str]:
+    """HTML, SVG e CSS sem estilo ou script inline, on*, @import nem URL externa."""
+    achados = violacoes_template(caminho, texto) if caminho.endswith(".html") else []
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        linha = NAMESPACE_SVG.sub("", linha)
+        for padrao, regra in REGRAS_DE_INTERFACE:
+            if padrao.search(linha):
+                achados.append(f"{caminho}:{numero}: {regra}")
+    return achados
+
+
+def violacoes_da_interface(pacote: Path) -> list[str]:
+    """Aplica as regras a todo .html, .svg e .css do pacote (templates e static)."""
+    achados = []
+    for caminho in sorted(pacote.rglob("*")):
+        if caminho.suffix in EXTENSOES_DE_INTERFACE:
+            nome = caminho.relative_to(pacote).as_posix()
+            achados += violacoes_interface(nome, caminho.read_text("utf-8"))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -556,6 +708,8 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
         + violacoes_host(arvore)
         + violacoes_token_com_igual(arvore)
         + violacoes_sql_montado(arvore)
+        + violacoes_cliente_http(arvore)
+        + violacoes_jinja(arvore)
     ):
         acusar(no, regra, chamada)
     for no in ast.walk(arvore):
@@ -706,6 +860,18 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
         achados = violacoes_do_pacote(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_templates_do_pacote_respeitam_as_regras(self):
+        achados = violacoes_da_interface(PACOTE)
+        self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_regras_de_template_alcancam_subpastas(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            templates = Path(pasta) / "web" / "templates"
+            templates.mkdir(parents=True)
+            (templates / "base.html").write_text("{{ x|safe }}\n", encoding="utf-8")
+            achados = violacoes_da_interface(Path(pasta))
+        self.assertEqual(achados, ["web/templates/base.html:1: |safe"])
 
     def test_regras_alcancam_subpacotes(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -889,7 +1055,7 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         for fonte in (
             "smtplib.SMTP('h', 25, local_hostname='d', timeout=10)",
             "urlopen(url, timeout=5)",
-            "requests.get(url, timeout=5)",
+            "requests.get(url, timeout=5, allow_redirects=False)",
             "subprocess.run(['ls'], timeout=5)",
             "dados.get('chave')",
         ):
@@ -1088,6 +1254,18 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        for fonte in (
+            "waitress.serve(app, port=5000)\n",
+            "serve(app, host='0.0.0.0', port=5000)\n",
+            "waitress.serve(app, host=HOST)\n",
+            "serve(app, host='127.0.0.1', listen='0.0.0.0:5000')\n",
+            "create_server(app)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "host fora do loopback", "web/__main__.py")
+        self.nao_acusa(
+            "waitress.serve(app, host='127.0.0.1', port=5000)\n", "web/__main__.py"
+        )
         self.nao_acusa("app.run(host='127.0.0.1', port=5000)\n", "web/__main__.py")
         self.nao_acusa("asyncio.run(principal())\n", "web/__main__.py")
 
@@ -1130,6 +1308,131 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "web/db.py",
         )
         self.nao_acusa("conexao.executescript(SCHEMA)\n", "web/db.py")
+
+    def test_q_cliente_http_sem_verify_ou_com_redirecionamento(self):
+        for fonte, regra in (
+            (
+                "requests.post(u, timeout=5, verify=False, allow_redirects=False)",
+                "verify desligado",
+            ),
+            (
+                "requests.post(u, timeout=5, verify=caminho, allow_redirects=False)",
+                "verify desligado",
+            ),
+            ("sessao.get(u, verify=False)", "verify desligado"),
+            ("sessao.verify = False", "verify desligado"),
+            (
+                "httpx.get(u, timeout=5, follow_redirects=True)",
+                "redirecionamento seguido",
+            ),
+            ("requests.post(u, timeout=5)", "redirecionamento seguido"),
+            (
+                "requests.get(u, timeout=5, allow_redirects=True)",
+                "redirecionamento seguido",
+            ),
+            (
+                "requests.get(u, timeout=5, allow_redirects=seguir)",
+                "redirecionamento seguido",
+            ),
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra, "api_client.py")
+        self.nao_acusa("requests.post(u, timeout=5, allow_redirects=False)\n")
+        self.nao_acusa(
+            "requests.post(u, timeout=5, verify=True, allow_redirects=False)\n"
+        )
+        self.nao_acusa("dados.get('chave')\n")
+
+    def test_r_jinja_sem_autoescape_ou_com_markup(self):
+        for fonte, regra in (
+            ("Environment(autoescape=False)", "autoescape desligado"),
+            ("Environment(loader=c, autoescape=modo)", "autoescape desligado"),
+            ("app.jinja_env.autoescape = False", "autoescape desligado"),
+            ("app.jinja_options = {'autoescape': False}", "autoescape desligado"),
+            ("html = Markup(texto)", "Markup em código"),
+            ("html = markupsafe.Markup(texto)", "Markup em código"),
+            ("render_template_string(modelo, nome=nome)", "render_template_string"),
+            (
+                "flask.render_template_string('<p>{{ x }}</p>')",
+                "render_template_string",
+            ),
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra, "web/painel.py")
+        for fonte in (
+            "Environment(autoescape=True)\n",
+            "Environment(autoescape=select_autoescape(['html']))\n",
+            "app.jinja_env.autoescape = True\n",
+            "render_template('lista.html', execucoes=execucoes)\n",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte, "web/painel.py")
+
+    def test_r2_template_com_safe_ou_sem_autoescape(self):
+        for texto, regra in (
+            ("<td>{{ r.motivo|safe }}</td>", "|safe"),
+            ("<td>{{ r.motivo | safe }}</td>", "|safe"),
+            ("{% filter safe %}{{ x }}{% endfilter %}", "|safe"),
+            ("{% autoescape false %}{{ x }}{% endautoescape %}", "autoescape"),
+            ("{%- autoescape False -%}{{ x }}{% endautoescape %}", "autoescape"),
+        ):
+            with self.subTest(texto=texto):
+                achados = violacoes_template("lista.html", texto)
+                self.assertTrue(any(regra in a for a in achados), achados)
+        self.assertEqual(
+            violacoes_template("lista.html", "<td>{{ r.motivo }}</td>\n"), []
+        )
+        self.assertEqual(
+            violacoes_template("lista.html", "<td>{{ r.safety }}</td>\n"), []
+        )
+
+    def test_s_interface_sem_inline_script_nem_url_externa(self):
+        for caminho, texto, regra in (
+            ("base.html", '<p style="color:red">x</p>', "style inline"),
+            ("base.html", "<p STYLE = 'x'>x</p>", "style inline"),
+            ("base.html", "<style>p{}</style>", "<style>"),
+            ("base.html", "<script>alert(1)</script>", "<script>"),
+            ("base.html", '<script src="/s.js"></script>', "<script>"),
+            ("base.html", '<img src="/a.svg" onerror="x()">', "atributo on*"),
+            ("base.html", '<body onload="x()">', "atributo on*"),
+            ("base.html", '<link href="https://cdn.exemplo/x.css">', "URL externa"),
+            ("base.html", '<link href="//cdn.exemplo/x.css">', "URL externa"),
+            ("base.html", '<a href="javascript:x()">', "javascript:"),
+            ("icone.svg", "<svg><script>x()</script></svg>", "<script>"),
+            ("icone.svg", '<svg onload="x()"></svg>', "atributo on*"),
+            ("painel.css", "@import url(http://cdn.exemplo/f.css);", "URL externa"),
+            ("painel.css", "src: url('//cdn.exemplo/f.woff2');", "URL externa"),
+            ("painel.css", 'src: url("https://x/f.woff2");', "URL externa"),
+            ("painel.css", "@import url(local.css);", "@import"),
+        ):
+            with self.subTest(caminho=caminho, texto=texto):
+                achados = violacoes_interface(caminho, texto)
+                self.assertTrue(any(regra in a for a in achados), achados)
+        for caminho, texto in (
+            ("base.html", '<link rel="stylesheet" href="/painel/static/css/p.css">'),
+            ("base.html", "<a href=\"{{ url_for('painel.lista') }}\">Lista</a>"),
+            ("base.html", "<p>Execuções concluídas</p>"),
+            ("icone.svg", '<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>'),
+            ("painel.css", "src: url('../fonts/plex.woff2') format('woff2');"),
+            ("painel.css", ":root { color-scheme: light dark; }"),
+        ):
+            with self.subTest(caminho=caminho, texto=texto):
+                self.assertEqual(violacoes_interface(caminho, texto), [])
+
+    def test_s2_varredura_inclui_svg_e_css(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            static = Path(pasta) / "web" / "static"
+            (static / "css").mkdir(parents=True)
+            (static / "css" / "p.css").write_text("a{}\n@import url(x.css);\n")
+            (static / "i.svg").write_text("<svg onload='x()'/>\n")
+            achados = violacoes_da_interface(Path(pasta))
+        self.assertEqual(
+            achados,
+            [
+                "web/static/css/p.css:2: @import",
+                "web/static/i.svg:1: atributo on*",
+            ],
+        )
 
     def test_k_assert_e_random(self):
         self.acusa("assert x > 0", "assert no pacote")

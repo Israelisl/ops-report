@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block titulo %}Execuções{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
+{% block conteudo %}
+<h1>Execuções</h1>
+{% if execucoes %}
+<table class="tabela tabela-execucoes">
+<caption>Execuções registradas, da mais recente para a mais antiga. Página {{ pagina }}.</caption>
+<thead>
+<tr>
+<th scope="col">Execução</th>
+<th scope="col">Início</th>
+<th scope="col">Status</th>
+<th scope="col" class="numero">Entregas</th>
+<th scope="col" class="numero">Válidas</th>
+<th scope="col" class="numero">Rejeitadas</th>
+<th scope="col" class="numero">Falhas técnicas</th>
+</tr>
+</thead>
+<tbody>
+{% for e in execucoes %}
+<tr>
+<th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a></th>
+<td data-rotulo="Início"><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></td>
+<td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
+<td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>
+<td class="numero" data-rotulo="Válidas">{{ e.contagens.validas }}</td>
+<td class="numero" data-rotulo="Rejeitadas">{{ e.contagens.rejeitadas }}</td>
+<td class="numero" data-rotulo="Falhas técnicas">{{ e.contagens.falhas_tecnicas }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+<nav class="paginacao" aria-label="Páginas">
+{% if pagina > 1 %}<a href="{{ url_for('painel.lista', pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ url_for('painel.lista', pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
+</nav>
+{% else %}
+<section class="vazio">
+<h2>Nenhuma execução registrada</h2>
+<p>Rode a automação com a API no ar para a primeira execução aparecer aqui:</p>
+<pre class="mono"><code>{{ comando }}</code></pre>
+</section>
+{% endif %}
+{% endblock %}

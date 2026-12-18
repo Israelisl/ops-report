@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block titulo %}Execução {{ e.run_id }}{% endblock %}
+{% block conteudo %}
+<p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
+<h1>Execução <span class="mono">{{ e.run_id }}</span></h1>
+<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></p>
+
+<section aria-labelledby="titulo-resumo">
+<h2 id="titulo-resumo">Resumo</h2>
+<dl class="resumo">
+<div><dt>Início</dt><dd class="data"><time datetime="{{ e.inicio }}">{{ e.inicio|extenso }}</time></dd></div>
+<div><dt>Fim</dt><dd class="data"><time datetime="{{ e.fim }}">{{ e.fim|extenso }}</time></dd></div>
+<div><dt>Entregas</dt><dd class="numero">{{ e.contagens.entregas }}</dd></div>
+<div><dt>Válidas</dt><dd class="numero">{{ e.contagens.validas }}</dd></div>
+<div><dt>Rejeitadas</dt><dd class="numero">{{ e.contagens.rejeitadas }}</dd></div>
+<div><dt>Falhas técnicas</dt><dd class="numero">{{ e.contagens.falhas_tecnicas }}</dd></div>
+<div><dt>Fotos processadas</dt><dd class="numero">{{ e.contagens.fotos_processadas }}</dd></div>
+<div><dt>Fotos rejeitadas</dt><dd class="numero">{{ e.contagens.fotos_rejeitadas }}</dd></div>
+</dl>
+</section>
+
+{% if e.avisos %}
+<section aria-labelledby="titulo-avisos">
+<h2 id="titulo-avisos">Avisos</h2>
+<ul class="avisos">
+{% for aviso in e.avisos %}<li>{{ aviso|visivel }}</li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
+
+<section aria-labelledby="titulo-rejeicoes">
+<h2 id="titulo-rejeicoes">Rejeições</h2>
+{% if limitada %}
+<p class="aviso-limite">Lista limitada a {{ max_rejeicoes }} rejeições.</p>
+{% endif %}
+{% if e.rejeicoes %}
+<div class="rolagem" tabindex="0" role="region" aria-labelledby="titulo-rejeicoes">
+<table class="tabela tabela-rejeicoes">
+<caption>{{ e.rejeicoes_registradas }} rejeições registradas, por linha do CSV. Página {{ pagina }}.</caption>
+<thead>
+<tr>
+<th scope="col" class="numero">Linha</th>
+<th scope="col">Campo</th>
+<th scope="col">Valor</th>
+<th scope="col">Motivo</th>
+</tr>
+</thead>
+<tbody>
+{% for r in e.rejeicoes %}
+<tr>
+<td class="numero">{{ r.linha }}</td>
+<td class="mono">{{ r.campo|visivel }}</td>
+<td class="mono">{{ r.valor|visivel }}</td>
+<td>{{ r.motivo|visivel }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<nav class="paginacao" aria-label="Páginas de rejeições">
+{% if pagina > 1 %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
+</nav>
+{% else %}
+<p>Nenhuma rejeição registrada nesta execução.</p>
+{% endif %}
+</section>
+{% endblock %}

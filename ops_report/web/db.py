@@ -73,6 +73,17 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
+# Uma consulta só: a execução vem repetida em cada linha de rejeição, e o
+# total sai da janela, contado antes do LIMIT. Sem rejeição, o LEFT JOIN
+# devolve uma linha com as colunas de rejeição nulas.
+SQL_DETALHE = """
+SELECT runs.*, COUNT(rejections.id) OVER () AS rejeicoes_registradas,
+    rejections.linha, rejections.campo, rejections.valor, rejections.motivo
+FROM runs LEFT JOIN rejections ON rejections.run_id = runs.run_id
+WHERE runs.run_id = ?
+ORDER BY rejections.linha, rejections.id
+LIMIT ? OFFSET ?
+"""
 
 
 class BancoInvalido(Exception):
@@ -194,3 +205,25 @@ def listar_execucoes(
     limite = max(0, min(limite, MAX_LIMITE))
     linhas = conexao.execute(SQL_LISTAR, (limite, max(0, deslocamento)))
     return [_execucao(linha) for linha in linhas]
+
+
+def buscar_execucao(
+    conexao: sqlite3.Connection, run_id: str, limite: int, deslocamento: int
+) -> dict | None:
+    """Execução com uma página de rejeições, por linha do CSV; None se não há.
+
+    Página além do fim também dá None: quem chama responde 404 nos dois casos.
+    """
+    limite = max(1, min(limite, MAX_LIMITE))
+    linhas = conexao.execute(
+        SQL_DETALHE, (run_id, limite, max(0, deslocamento))
+    ).fetchall()
+    if not linhas:
+        return None
+    execucao = _execucao(linhas[0])
+    execucao["rejeicoes"] = [
+        {nome: linha[nome] for nome in ("linha", "campo", "valor", "motivo")}
+        for linha in linhas
+        if linha["linha"] is not None
+    ]
+    return execucao

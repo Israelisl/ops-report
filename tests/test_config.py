@@ -6,13 +6,16 @@ import unittest
 from pathlib import Path
 
 from ops_report.config import (
+    API_URL_PADRAO,
     BANCO_PADRAO,
     MAX_BYTES_ENV,
     MAX_DESTINATARIOS,
     ConfigAPI,
+    ConfigClienteAPI,
     ConfigInvalida,
     LimitesHealth,
     carregar_api,
+    carregar_cliente_api,
     carregar_health,
     carregar_smtp,
     ler_env,
@@ -365,6 +368,184 @@ class TestCarregarApi(BaseEnv):
 
     def test_token_nao_aparece_no_repr(self):
         self.assertNotIn(TOKEN, repr(ConfigAPI(token=TOKEN)))
+
+
+SENHA_PAINEL = "cavalo-correto-bateria-grampo"
+
+
+class TestSenhaDoPainel(BaseEnv):
+    def setUp(self):
+        super().setUp()
+        self.token = secrets.token_urlsafe(32)
+
+    def carregar(self, linha: str) -> ConfigAPI:
+        self.gravar(f"API_TOKEN={self.token}\n{linha}\n")
+        return carregar_api(self.env)
+
+    def falha(self, linha: str) -> str:
+        with self.assertRaises(ConfigInvalida) as contexto:
+            self.carregar(linha)
+        return str(contexto.exception)
+
+    def test_sem_a_variavel_o_painel_fica_desligado(self):
+        for linha in ("", "PAINEL_SENHA="):
+            with self.subTest(linha=linha):
+                self.assertIsNone(self.carregar(linha).senha_painel)
+
+    def test_le_a_senha_inclusive_com_acento(self):
+        for senha in (SENHA_PAINEL, "sen\u00e7a-com-acento-\u00e9-longa"):
+            with self.subTest(senha=senha):
+                config = self.carregar(f"PAINEL_SENHA={senha}")
+                self.assertEqual(config.senha_painel, senha)
+
+    def test_senha_curta_longa_ou_com_controle_e_recusada(self):
+        for senha in ("curta", "a" * 15 + "b" * 242, SENHA_PAINEL + "\u202e"):
+            with self.subTest(tamanho=len(senha)):
+                mensagem = self.falha(f"PAINEL_SENHA={senha}")
+                self.assertIn("PAINEL_SENHA inválida", mensagem)
+                self.assertNotIn(senha, mensagem)
+
+    def test_senha_fraca_e_recusada_sem_repetir_o_valor(self):
+        for senha in (
+            "a" * 16,
+            "ab" * 10,
+            "0123456789abcdefgh",
+            "abcdefghijklmnopqrst",
+            "zyxwvutsrqponmlkjihg",
+            "aabbccddeeffgghhiijj",
+            "1111222233334444",
+            "qwerty-Plus-Something!",
+            "MinhaSenha-do-painel1",
+            "Password-Forte-2026",
+            "Operador-Xz-9fkq-Lmw",
+            "ADMIN-qualquer-coisa-7",
+            "Kp-12345-wqzrtyvm",
+            "x9-ops-report-Wq7m",
+        ):
+            with self.subTest(senha=senha):
+                mensagem = self.falha(f"PAINEL_SENHA={senha}")
+                self.assertIn("PAINEL_SENHA fraca", mensagem)
+                self.assertNotIn(senha, mensagem)
+
+    def test_senha_forte_passa(self):
+        for senha in (
+            SENHA_PAINEL,
+            "Tr0vao-Lim\u00e3o-Ciclo-Ponte",
+            "mx7-Qk2-zLp9-Wv4-Rt8",
+        ):
+            with self.subTest(senha=senha):
+                self.assertEqual(
+                    self.carregar(f"PAINEL_SENHA={senha}").senha_painel, senha
+                )
+
+    def test_config_criada_direto_tambem_recusa_senha_fraca(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel="a" * 20)
+
+    def test_senha_igual_ao_token_e_recusada(self):
+        mensagem = self.falha(f"PAINEL_SENHA={self.token}")
+        self.assertIn("PAINEL_SENHA", mensagem)
+        self.assertNotIn(self.token, mensagem)
+
+    def test_config_criada_direto_tambem_valida(self):
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel="curta")
+        with self.assertRaises(ConfigInvalida):
+            ConfigAPI(token=TOKEN, senha_painel=b"bytes-nao-sao-senha-valida")
+
+    def test_senha_nao_aparece_no_repr(self):
+        config = ConfigAPI(token=TOKEN, senha_painel=SENHA_PAINEL)
+        self.assertNotIn(SENHA_PAINEL, repr(config))
+
+
+class TestCarregarClienteApi(BaseEnv):
+    def setUp(self):
+        super().setUp()
+        self.token = secrets.token_urlsafe(32)
+
+    def carregar(self, texto: str) -> ConfigClienteAPI | None:
+        self.gravar(texto)
+        return carregar_cliente_api(self.env)
+
+    def falha_cliente(self, texto: str) -> str:
+        self.gravar(texto)
+        with self.assertRaises(ConfigInvalida) as contexto:
+            carregar_cliente_api(self.env)
+        return str(contexto.exception)
+
+    def test_sem_token_o_envio_fica_desligado(self):
+        """A CLI roda sem a API: sem API_TOKEN não há envio, e não é erro."""
+        for texto in ("SMTP_HOST=localhost\n", "API_TOKEN=\n"):
+            with self.subTest(texto=texto):
+                self.assertIsNone(self.carregar(texto))
+
+    def test_env_example_versionado_deixa_o_envio_desligado(self):
+        exemplo = Path(__file__).resolve().parent.parent / ".env.example"
+        self.assertIsNone(self.carregar(exemplo.read_text("utf-8")))
+
+    def test_sem_url_usa_a_api_local(self):
+        config = self.carregar(f"API_TOKEN={self.token}\n")
+        self.assertEqual(config.url, API_URL_PADRAO)
+        self.assertEqual(config.token, self.token)
+        self.assertEqual(API_URL_PADRAO, "http://127.0.0.1:5000")
+
+    def test_urls_aceitas(self):
+        for url in (
+            "http://127.0.0.1:5000",
+            "http://localhost:8080/",
+            "http://[::1]:5000",
+            "https://api.exemplo.test",
+            "https://api.exemplo.test:8443",
+        ):
+            with self.subTest(url=url):
+                config = self.carregar(f"API_TOKEN={self.token}\nAPI_URL={url}\n")
+                self.assertEqual(config.url, url.rstrip("/"))
+
+    def test_urls_recusadas_citam_so_o_nome(self):
+        for url in (
+            "file:///etc/passwd",
+            "ftp://127.0.0.1/",
+            "javascript:alert(1)",
+            "http://api.exemplo.test",
+            "http://192.168.0.10:5000",
+            "http://127.0.0.1.exemplo.test",
+            "https://usuario:senha@api.exemplo.test",
+            "https://api.exemplo.test/v1",
+            "https://api.exemplo.test/?x=1",
+            "https://api.exemplo.test/#x",
+            "https://api.exemplo.test:0",
+            "https://api.exemplo.test:99999",
+            "https://api.exemplo.test:porta",
+            "https://api_exemplo.test",
+            "https://",
+            "127.0.0.1:5000",
+            "https://api.exemplo.test\u00e9",
+            "https://" + "a" * 300 + ".test",
+        ):
+            with self.subTest(url=url):
+                mensagem = self.falha_cliente(
+                    f"API_TOKEN={self.token}\nAPI_URL={url}\n"
+                )
+                self.assertIn("API_URL inválida", mensagem)
+                self.assertNotIn(url, mensagem)
+
+    def test_token_presente_mas_fraco_ou_invalido_e_recusado(self):
+        for token, motivo in (
+            (TOKEN[:31], "API_TOKEN inválido"),
+            (TOKEN, "API_TOKEN fraco"),
+        ):
+            with self.subTest(motivo=motivo):
+                mensagem = self.falha_cliente(f"API_TOKEN={token}\n")
+                self.assertIn(motivo, mensagem)
+                self.assertNotIn(token, mensagem)
+
+    def test_url_sem_token_e_recusada(self):
+        mensagem = self.falha_cliente("API_URL=http://127.0.0.1:5000\n")
+        self.assertIn("API_URL sem API_TOKEN", mensagem)
+
+    def test_token_nao_aparece_no_repr(self):
+        config = ConfigClienteAPI(url=API_URL_PADRAO, token=self.token)
+        self.assertNotIn(self.token, repr(config))
 
 
 if __name__ == "__main__":

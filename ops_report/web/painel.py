@@ -1,0 +1,269 @@
+"""Painel do histórico: HTML somente leitura sobre o banco da API.
+
+Protegido por HTTP Basic (usuário fixo, senha do .env). Todo texto do banco
+veio do CSV e é dado não confiável: sai só pelo autoescape do Jinja.
+"""
+
+import base64
+import binascii
+import hashlib
+import hmac
+import logging
+from datetime import datetime
+import re
+import sqlite3
+
+from flask import Blueprint, Response, abort, g, render_template, request
+
+from ops_report.config import ConfigAPI
+from ops_report.models import (
+    FORMATO_HORARIO_UTC,
+    RUN_ID,
+    STATUS_AVISOS,
+    STATUS_CONCLUIDO,
+    STATUS_FALHA,
+    STATUS_REJEICOES,
+    texto_visivel,
+)
+from ops_report.web import db
+from ops_report.web.relatorio import MAX_REJEICOES
+
+logger = logging.getLogger(__name__)
+
+USUARIO = "operador"
+MAX_CABECALHO_BASIC = 1024
+DESAFIO = 'Basic realm="ops-report painel", charset="UTF-8"'
+MENSAGENS = {
+    400: "Requisição inválida",
+    401: "Acesso não autorizado",
+    403: "Acesso só para o usuário que roda o programa",
+    404: "Página não encontrada",
+    405: "Método não permitido",
+    429: "Muitas tentativas. Aguarde um minuto e tente de novo.",
+    500: "Erro interno",
+}
+POR_PAGINA = 20
+MAX_PAGINA = 100_000
+PAGINA = re.compile(r"[0-9]{1,6}")
+# Pelo valor gravado em STATUS_EXECUCAO, nunca pelo código de saída da CLI.
+ROTULOS_STATUS = {
+    STATUS_CONCLUIDO: "Concluído",
+    STATUS_AVISOS: "Concluído com avisos",
+    STATUS_REJEICOES: "Com rejeições",
+    STATUS_FALHA: "Falha técnica",
+}
+# Classe do selo: verde, neutro (ícone de informação), âmbar e vermelho.
+CLASSES_STATUS = {
+    STATUS_CONCLUIDO: "sucesso",
+    STATUS_AVISOS: "neutro",
+    STATUS_REJEICOES: "alerta",
+    STATUS_FALHA: "erro",
+}
+COMANDO_EXECUTAR = "python -m ops_report executar"
+REJEICOES_POR_PAGINA = db.MAX_LIMITE
+# Teto por campo exibido, contado depois da troca dos invisíveis por \uXXXX.
+MAX_EXIBIDO = 200
+
+
+def ler_basic(cabecalho: str | None) -> tuple[bytes, bytes] | None:
+    """Usuário e senha do "Authorization: Basic ..."; None se fora do formato.
+
+    Lido aqui e não por request.authorization: o Werkzeug levanta ValueError
+    com caractere fora do ASCII no cabeçalho, o que viraria 500.
+    """
+    if not cabecalho or len(cabecalho) > MAX_CABECALHO_BASIC:
+        return None
+    esquema, _, codificado = cabecalho.partition(" ")
+    codificado = codificado.strip()
+    if esquema.lower() != "basic" or not codificado.isascii():
+        return None
+    try:
+        par = base64.b64decode(codificado, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    usuario, separador, senha = par.partition(b":")
+    if not separador:
+        return None
+    return usuario, senha
+
+
+def _resumo(valor: bytes) -> bytes:
+    return hashlib.sha256(valor).digest()
+
+
+def credenciais_validas(cabecalho: str | None, senha: str) -> bool:
+    """Usuário e senha comparados pelo SHA-256, sem parar no primeiro que falha.
+
+    compare_digest leva tempo constante só entre valores do mesmo tamanho; com
+    tamanhos diferentes, o tempo revelaria o comprimento da senha. O resumo
+    tem sempre 32 bytes. Em bytes porque compare_digest com str recusa texto
+    fora do ASCII, e uma senha com acento viraria 500 em vez de 401.
+    """
+    par = ler_basic(cabecalho)
+    if par is None:
+        return False
+    usuario_ok = hmac.compare_digest(_resumo(par[0]), _resumo(USUARIO.encode("utf-8")))
+    senha_ok = hmac.compare_digest(_resumo(par[1]), _resumo(senha.encode("utf-8")))
+    return usuario_ok & senha_ok
+
+
+def pagina_de_erro(codigo: int) -> tuple[Response, int]:
+    """Página genérica: só a mensagem fixa do código, sem detalhe do erro."""
+    codigo = codigo if codigo in MENSAGENS else 500
+    resposta = Response(
+        render_template("erro.html", codigo=codigo, mensagem=MENSAGENS[codigo]),
+        mimetype="text/html",
+    )
+    if codigo == 401:
+        resposta.headers["WWW-Authenticate"] = DESAFIO
+    return resposta, codigo
+
+
+def conta_no_limite_de_401(resposta: Response) -> bool:
+    """Todo 401 conta, menos o da saída pedida por quem acertou a senha."""
+    return resposta.status_code == 401 and not g.get("saida_autenticada", False)
+
+
+def numero_da_pagina() -> int:
+    """?pagina= de 1 a MAX_PAGINA; qualquer outra coisa é página que não existe."""
+    valor = request.args.get("pagina", "1")
+    if not PAGINA.fullmatch(valor) or not 1 <= int(valor) <= MAX_PAGINA:
+        abort(404)
+    return int(valor)
+
+
+def visivel(texto: object) -> str:
+    """Texto do banco para o HTML: invisíveis neutralizados e teto de caracteres.
+
+    O escape de HTML fica com o autoescape do Jinja, depois deste filtro.
+    """
+    texto = texto_visivel(str(texto))
+    if len(texto) > MAX_EXIBIDO:
+        return texto[: MAX_EXIBIDO - 1] + "\u2026"
+    return texto
+
+
+MESES = (
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+)
+
+
+def data_por_extenso(texto: object) -> str:
+    """Horário da API por extenso: 2026-12-18T10:00:00Z vira 18 de dezembro de 2026, 10:00 UTC.
+
+    Fora do formato gravado pela API, sai o texto neutralizado, sem erro.
+    """
+    try:
+        momento = datetime.strptime(str(texto), FORMATO_HORARIO_UTC)
+    except ValueError:
+        return visivel(texto)
+    return (
+        f"{momento.day} de {MESES[momento.month - 1]} de {momento.year}, "
+        f"{momento:%H:%M} UTC"
+    )
+
+
+def criar_painel(config: ConfigAPI) -> Blueprint:
+    painel = Blueprint(
+        "painel",
+        __name__,
+        url_prefix="/painel",
+        template_folder="templates",
+        static_folder="static",
+    )
+
+    def conexao() -> sqlite3.Connection:
+        if "conexao" not in g:
+            g.conexao = db.conectar(config.banco)
+        return g.conexao
+
+    @painel.teardown_request
+    def _fechar_conexao(_erro):
+        conexao_aberta = g.pop("conexao", None)
+        if conexao_aberta is not None:
+            conexao_aberta.close()
+
+    @painel.app_template_filter("rotulo_status")
+    def _rotulo_status(status: str) -> str:
+        return ROTULOS_STATUS.get(status, "Status desconhecido")
+
+    @painel.app_template_filter("classe_status")
+    def _classe_status(status: str) -> str:
+        return CLASSES_STATUS.get(status, "neutro")
+
+    painel.add_app_template_filter(visivel, "visivel")
+    painel.add_app_template_filter(data_por_extenso, "extenso")
+
+    @painel.before_request
+    def _exigir_senha():
+        cabecalho = request.headers.get("Authorization")
+        if not credenciais_validas(cabecalho, config.senha_painel):
+            logger.warning("painel: autenticação recusada de %r", request.remote_addr)
+            return pagina_de_erro(401)
+        return None
+
+    @painel.get("/")
+    def lista():
+        pagina = numero_da_pagina()
+        # Um a mais que a página: se vier, existe a seguinte.
+        execucoes = db.listar_execucoes(
+            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA
+        )
+        if pagina > 1 and not execucoes:
+            abort(404)
+        return render_template(
+            "lista.html",
+            execucoes=execucoes[:POR_PAGINA],
+            pagina=pagina,
+            proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
+            comando=COMANDO_EXECUTAR,
+        )
+
+    @painel.get("/sair")
+    def sair():
+        """Responde 401 com o mesmo desafio: o navegador descarta a credencial.
+
+        Só chega aqui quem passou pela senha; sem ela, o before_request já
+        devolveu o 401 comum, que conta no limite.
+        """
+        g.saida_autenticada = True
+        resposta = Response(render_template("saiu.html"), mimetype="text/html")
+        resposta.headers["WWW-Authenticate"] = DESAFIO
+        return resposta, 401
+
+    @painel.get("/execucoes/<run_id>")
+    def detalhe(run_id: str):
+        if not RUN_ID.fullmatch(run_id):
+            abort(404)
+        pagina = numero_da_pagina()
+        execucao = db.buscar_execucao(
+            conexao(),
+            run_id,
+            REJEICOES_POR_PAGINA,
+            (pagina - 1) * REJEICOES_POR_PAGINA,
+        )
+        if execucao is None:
+            abort(404)
+        total = execucao["rejeicoes_registradas"]
+        return render_template(
+            "detalhe.html",
+            e=execucao,
+            pagina=pagina,
+            proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
+            # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
+            limitada=total >= MAX_REJEICOES,
+            max_rejeicoes=MAX_REJEICOES,
+        )
+
+    return painel

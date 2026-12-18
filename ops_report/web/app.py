@@ -8,6 +8,7 @@ caminho nem versão.
 import hmac
 import json
 import logging
+import os
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -19,7 +20,8 @@ from werkzeug.exceptions import HTTPException
 
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
-from ops_report.web import db
+from ops_report.web import db, dono
+from ops_report.web.painel import conta_no_limite_de_401, criar_painel, pagina_de_erro
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,7 @@ MAX_CORPO = 1024 * 1024
 MENSAGENS = {
     400: "requisição inválida",
     401: "não autorizado",
+    403: "conexão de outro usuário da máquina",
     404: "não encontrado",
     405: "método não permitido",
     409: "relatório já registrado",
@@ -39,6 +42,7 @@ MENSAGENS = {
 LIMITE_PADRAO = 20
 MAX_PAGINA = 100_000
 NUMERO = re.compile(r"[0-9]{1,6}")
+PORTA = re.compile(r"[0-9]{1,5}")
 CABECALHOS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
@@ -46,6 +50,13 @@ CABECALHOS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'",
 }
+# Painel: CSS, fontes e imagens só do próprio servidor; nenhum script, nem
+# inline. Sem 'unsafe-inline', um HTML injetado não executa nem estiliza.
+CSP_PAINEL = (
+    "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+    "script-src 'none'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
 
 
 def _erro(codigo: int) -> tuple[Response, int]:
@@ -70,6 +81,29 @@ def autorizado(cabecalho: str | None, token: str) -> bool:
     return hmac.compare_digest(
         recebido.encode("utf-8", "replace"), token.encode("utf-8", "replace")
     )
+
+
+def _porta_do_environ(chave: str) -> int | None:
+    """Porta do environ: texto no waitress, int no servidor do Werkzeug."""
+    valor = request.environ.get(chave)
+    if type(valor) is int:
+        valor = str(valor)
+    if not isinstance(valor, str) or not PORTA.fullmatch(valor):
+        return None
+    return int(valor)
+
+
+def do_usuario_do_programa() -> bool:
+    """A conexão vem de um socket do mesmo usuário que roda a API.
+
+    Sem porta legível ou sem dono único na tabela do kernel, a resposta é
+    não: na dúvida, ninguém de fora passa.
+    """
+    porta_cliente = _porta_do_environ("REMOTE_PORT")
+    porta_servidor = _porta_do_environ("SERVER_PORT")
+    if porta_cliente is None or porta_servidor is None:
+        return False
+    return dono.uid_da_conexao(porta_cliente, porta_servidor) == os.getuid()
 
 
 def _sem_chave_repetida(pares: list[tuple[str, object]]) -> dict:
@@ -175,14 +209,37 @@ def create_app(config: ConfigAPI) -> Flask:
         if request.host.lower() not in hosts:
             abort(400)
 
+    # Registrado antes do Limiter: a conexão de outro usuário da máquina
+    # recebe 403 sem gastar o limite do IP, que é o mesmo 127.0.0.1 do
+    # operador, e sem chegar ao token nem à senha.
+    @app.before_request
+    def _conferir_dono():
+        if not do_usuario_do_programa():
+            logger.warning("conexão recusada: não é do usuário do programa")
+            abort(403)
+
     @app.after_request
     def _cabecalhos(resposta: Response) -> Response:
         resposta.headers.update(CABECALHOS)
+        if _no_painel():
+            resposta.headers["Content-Security-Policy"] = CSP_PAINEL
         return resposta
+
+    painel_ligado = config.senha_painel is not None
+
+    def _no_painel() -> bool:
+        return painel_ligado and (
+            request.path == "/painel" or request.path.startswith("/painel/")
+        )
+
+    def _resposta_de_erro(codigo: int) -> tuple[Response, int]:
+        """No painel, página HTML genérica; no resto, o JSON da API."""
+        return pagina_de_erro(codigo) if _no_painel() else _erro(codigo)
 
     @app.errorhandler(HTTPException)
     def _erro_http(erro: HTTPException):
-        resposta, codigo = _erro(erro.code if erro.code in MENSAGENS else 500)
+        codigo = erro.code if erro.code in MENSAGENS else 500
+        resposta, codigo = _resposta_de_erro(codigo)
         if codigo == 405 and erro.get_headers():
             permitidos = dict(erro.get_headers()).get("Allow")
             if permitidos:
@@ -192,7 +249,7 @@ def create_app(config: ConfigAPI) -> Flask:
     @app.errorhandler(Exception)
     def _erro_interno(erro: Exception):
         logger.warning("erro interno: %s", type(erro).__name__)
-        return _erro(500)
+        return _resposta_de_erro(500)
 
     @app.get("/health")
     def health():
@@ -214,4 +271,12 @@ def create_app(config: ConfigAPI) -> Flask:
         override_defaults=False,
     )(v1)
     app.register_blueprint(v1)
+    if config.senha_painel is not None:
+        painel = criar_painel(config)
+        limiter.limit(
+            config.limite_401_painel,
+            deduct_when=conta_no_limite_de_401,
+            override_defaults=False,
+        )(painel)
+        app.register_blueprint(painel)
     return app
