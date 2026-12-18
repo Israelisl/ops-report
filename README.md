@@ -223,6 +223,8 @@ O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `sec
 | `POST /v1/reports` | sim | `201` com `{"run_id": ...}`; `409` se o `run_id` já existe |
 | `GET /v1/reports?limite=20&pagina=1` | sim | execuções da mais recente para a mais antiga; `limite` de 1 a 100 |
 
+Só são aceitos pedidos com o cabeçalho `Host` igual a `127.0.0.1:5000` ou `localhost:5000` (a porta configurada); qualquer outro Host, inclusive IPv6 ou sem porta, recebe `400` antes da checagem do token.
+
 O token só é aceito no cabeçalho `Authorization: Bearer <token>`; na URL ou em outro cabeçalho, a resposta é `401`. Ele é comparado com `hmac.compare_digest` e não aparece em log nem em resposta.
 
 O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exatamente estes campos:
