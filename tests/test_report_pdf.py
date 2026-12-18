@@ -1,7 +1,14 @@
+import base64
+import re
+import tempfile
 import unittest
+import zlib
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
+
+from PIL import Image
 
 from ops_report import report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
@@ -125,6 +132,157 @@ class TesteNomeArquivo(unittest.TestCase):
             with self.subTest(run_id=run_id):
                 with self.assertRaises(ValueError):
                     report_pdf.nome_arquivo(run_id, DATA)
+
+
+STRING_PDF = re.compile(rb"\(((?:\\.|[^\\()])*)\)\s*Tj|T\*", re.S)
+ESCAPE_PDF = re.compile(rb"\\([0-7]{1,3}|.)", re.S)
+
+
+def _desescapar(string: bytes) -> bytes:
+    def trocar(achado):
+        codigo = achado[1]
+        return bytes([int(codigo, 8)]) if codigo.isdigit() else codigo
+
+    return ESCAPE_PDF.sub(trocar, string)
+
+
+def texto_do_pdf(conteudo: bytes) -> str:
+    """Devolve o texto desenhado nas páginas, na ordem do arquivo.
+
+    Os streams de página vêm em ASCII85 e depois Flate; o da miniatura (JPEG)
+    não descomprime e é pulado. O ReportLab quebra o texto em vários "(...) Tj"
+    e marca cada quebra de linha com "T*", que aqui vira um espaço.
+    """
+    partes = []
+    for stream in re.findall(rb"stream\r?\n(.*?)endstream", conteudo, re.S):
+        try:
+            pagina = zlib.decompress(
+                base64.a85decode(stream.strip().removesuffix(b"~>"))
+            )
+        except (ValueError, zlib.error):
+            continue
+        for achado in STRING_PDF.finditer(pagina):
+            partes.append(b" " if achado[1] is None else _desescapar(achado[1]))
+    return b"".join(partes).decode("cp1252")
+
+
+class TesteGerarPdf(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def gerar(self, **kwargs) -> tuple[Path, bytes]:
+        caminho = report_pdf.gerar_pdf(preparar(**kwargs), self.pasta)
+        return caminho, caminho.read_bytes()
+
+    def rejeicao_de_motorista(self, valor: str) -> ResultadoValidacao:
+        # O payload entra direto na rejeição, sem passar pela validação.
+        return ResultadoValidacao(
+            rejeicoes=[Rejeicao(7, "motorista", valor, "formato inválido")]
+        )
+
+    def test_cria_o_pdf_com_o_nome_do_padrao(self):
+        caminho, conteudo = self.gerar()
+        self.assertEqual(caminho, self.pasta / f"relatorio-2026-12-17-{RUN_ID}.pdf")
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+
+    def test_cabecalho_e_totais_aparecem_no_texto(self):
+        validacao = ResultadoValidacao(
+            validas=[entrega(1, "1234.50", "2500.00")],
+            rejeicoes=[Rejeicao(3, "placa", "ABC12", "formato inválido")],
+        )
+        texto = texto_do_pdf(self.gerar(validacao=validacao)[1])
+        for esperado in (RUN_ID, "17/12/2026", "1.234,50 kg", "R$ 2.500,00", "ABC12"):
+            with self.subTest(esperado=esperado):
+                self.assertIn(esperado, texto)
+
+    def test_continua_legivel_com_mais_de_200_entregas(self):
+        validacao = ResultadoValidacao(
+            validas=[entrega(i) for i in range(1, 251)],
+            rejeicoes=[
+                Rejeicao(300 + i, "placa", f"PLACA{i}", "formato inválido")
+                for i in range(250)
+            ],
+        )
+        conteudo = self.gerar(validacao=validacao)[1]
+        texto = texto_do_pdf(conteudo)
+        self.assertGreater(len(re.findall(rb"/Type /Page\b", conteudo)), 1)
+        self.assertIn("PLACA249", texto)
+        self.assertIn("R$ 25.000,00", texto)
+
+    def test_script_vira_texto_literal(self):
+        payload = "<script>alert(1)</script>"
+        conteudo = self.gerar(validacao=self.rejeicao_de_motorista(payload))[1]
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+        self.assertIn(payload, texto_do_pdf(conteudo))
+
+    def test_markup_de_imagem_e_link_nao_le_arquivo_nem_busca_url(self):
+        payload = (
+            '<img src="file:///etc/passwd"/><a href="http://exemplo.invalid">x</a>'
+        )
+        with (
+            mock.patch(
+                "reportlab.platypus.paraparser.ImageReader",
+                side_effect=AssertionError("tentou ler a imagem"),
+            ) as leitor,
+            mock.patch(
+                "urllib.request.urlopen",
+                side_effect=AssertionError("tentou buscar a URL"),
+            ) as busca,
+        ):
+            conteudo = self.gerar(validacao=self.rejeicao_de_motorista(payload))[1]
+        leitor.assert_not_called()
+        busca.assert_not_called()
+        self.assertIn(payload, texto_do_pdf(conteudo))
+        self.assertNotIn(b"/URI", conteudo)
+
+    def test_texto_do_log_tambem_e_escapado(self):
+        resumo = resumo_log()
+        resumo["fora_do_padrao"] = 1
+        resumo["amostras_fora_do_padrao"] = [{"linha": 4, "texto": "<b>negrito</b>"}]
+        resumo["erros_por_tipo"] = {"<font size=40>tipo</font>": 2}
+        texto = texto_do_pdf(self.gerar(resumo=resumo)[1])
+        self.assertIn("<b>negrito</b>", texto)
+        self.assertIn("<font size=40>tipo</font>", texto)
+
+    def test_falha_do_log_aparece_no_relatorio(self):
+        texto = texto_do_pdf(
+            self.gerar(resumo=resumo_log("arquivo de log não encontrado"))[1]
+        )
+        self.assertIn("arquivo de log n", texto)
+
+    def test_caracteres_fora_do_latin1_nao_quebram(self):
+        validacao = self.rejeicao_de_motorista("Ana 😀 漢字 \u200b\x07")
+        self.assertTrue(self.gerar(validacao=validacao)[1].startswith(b"%PDF"))
+
+    def test_miniatura_entra_como_imagem(self):
+        miniatura = self.pasta / "m.jpg"
+        Image.new("RGB", (200, 150), "red").save(miniatura, "JPEG")
+        imagens = ResultadoImagens(
+            processadas=[ImagemProcessada("comprovante_001.jpg", miniatura, miniatura)]
+        )
+        conteudo = self.gerar(imagens=imagens)[1]
+        self.assertIn(b"/Subtype /Image", conteudo)
+        self.assertIn("comprovante_001.jpg", texto_do_pdf(conteudo))
+
+    def test_miniatura_ilegivel_vira_aviso_sem_derrubar(self):
+        quebrada = self.pasta / "quebrada.jpg"
+        quebrada.write_bytes(b"nao e jpeg")
+        imagens = ResultadoImagens(
+            processadas=[
+                ImagemProcessada("a.jpg", quebrada, quebrada),
+                ImagemProcessada(
+                    "b.jpg", self.pasta / "sumiu.jpg", self.pasta / "sumiu.jpg"
+                ),
+            ]
+        )
+        with self.assertLogs("ops_report.report_pdf", "WARNING") as logs:
+            conteudo = self.gerar(imagens=imagens)[1]
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+        self.assertNotIn(b"/Subtype /Image", conteudo)
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("'a.jpg'", logs.output[0])
 
 
 if __name__ == "__main__":

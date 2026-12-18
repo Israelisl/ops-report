@@ -1,18 +1,50 @@
+import io
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import cm
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import (
+    Image,
+    LongTable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 from ops_report.images import ResultadoImagens
 from ops_report.models import Rejeicao
 from ops_report.validation import ResultadoValidacao
+
+logger = logging.getLogger(__name__)
 
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
 # O run_id entra no nome do arquivo: só caracteres que não mudam de pasta.
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MARGEM = 2 * cm
+LADO_MINIATURA = 3.5 * cm
+MINIATURAS_POR_LINHA = 4
+
+ESTILOS = getSampleStyleSheet()
+ESTILO_TABELA = TableStyle(
+    [
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -74,3 +106,156 @@ def nome_arquivo(run_id: str, data: date) -> str:
     if not RUN_ID.fullmatch(run_id):
         raise ValueError("run_id inválido para nome de arquivo")
     return f"relatorio-{data:%Y-%m-%d}-{run_id}.pdf"
+
+
+def _p(texto: object, estilo: str = "BodyText") -> Paragraph:
+    """Único jeito de pôr texto num Paragraph neste módulo: sempre escapado.
+
+    O Paragraph interpreta marcação parecida com HTML (<b>, <font>, <img src>,
+    <a href>). Sem o escape, um valor do CSV ou do log viraria marcação, e um
+    <img src="file:..."> faria o ReportLab abrir o arquivo.
+    """
+    return Paragraph(escape(str(texto)), ESTILOS[estilo])
+
+
+def _numero(valor: Decimal) -> str:
+    return f"{valor:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def _tabela(linhas: list[list], larguras: list[float] | None = None) -> Table:
+    tabela = LongTable(linhas, colWidths=larguras, repeatRows=1)
+    tabela.setStyle(ESTILO_TABELA)
+    return tabela
+
+
+def _secao_totais(totais: Totais) -> list:
+    linhas = [
+        ["Indicador", "Valor"],
+        ["Entregas no arquivo", str(totais.entregas)],
+        ["Válidas", str(totais.validas)],
+        ["Rejeitadas", str(totais.rejeitadas)],
+        ["Falhas técnicas", str(totais.falhas)],
+        ["Peso total (válidas)", f"{_numero(totais.peso_total)} kg"],
+        ["Frete total (válidas)", f"R$ {_numero(totais.frete_total)}"],
+    ]
+    return [_p("Totais", "Heading2"), _tabela(linhas, [8 * cm, 6 * cm])]
+
+
+def _secao_rejeicoes(dados: DadosRelatorio) -> list:
+    story: list = [_p("Rejeições", "Heading2")]
+    if not dados.rejeicoes:
+        return story + [_p("Nenhuma rejeição.")]
+    linhas = [[_p("Linha"), _p("Campo"), _p("Valor"), _p("Motivo")]]
+    linhas += [
+        [_p(r.linha), _p(r.campo), _p(r.valor), _p(r.motivo)] for r in dados.rejeicoes
+    ]
+    story.append(_tabela(linhas, [1.6 * cm, 3.6 * cm, 6.6 * cm, 5.2 * cm]))
+    if dados.rejeicoes_omitidas:
+        story.append(_p(f"Mais {dados.rejeicoes_omitidas} rejeições fora do PDF."))
+    return story
+
+
+def _secao_log(resumo: dict) -> list:
+    story: list = [_p("Resumo do log", "Heading2")]
+    if resumo["falha"]:
+        return story + [_p(f"Log não analisado: {resumo['falha']}")]
+    story.append(_p(f"Linhas lidas: {resumo['linhas']}"))
+    niveis = [["Nível", "Linhas"]]
+    niveis += [[_p(n), str(q)] for n, q in resumo["por_nivel"].items()]
+    story.append(_tabela(niveis, [8 * cm, 6 * cm]))
+    if resumo["erros_por_tipo"]:
+        tipos = [["Tipo de erro", "Ocorrências"]]
+        tipos += [[_p(t), str(q)] for t, q in resumo["erros_por_tipo"].items()]
+        story += [Spacer(0, 0.3 * cm), _tabela(tipos, [8 * cm, 6 * cm])]
+    if resumo["erros_por_hora"]:
+        horas = [["Hora", "Erros"]]
+        horas += [[_p(f"{h}h"), str(q)] for h, q in resumo["erros_por_hora"].items()]
+        story += [Spacer(0, 0.3 * cm), _tabela(horas, [8 * cm, 6 * cm])]
+    if resumo["fora_do_padrao"]:
+        story.append(_p(f"Linhas fora do padrão: {resumo['fora_do_padrao']}"))
+        story += [
+            _p(f"linha {a['linha']}: {a['texto']}", "Code")
+            for a in resumo["amostras_fora_do_padrao"]
+        ]
+    return story
+
+
+def _miniatura(nome: str, caminho: Path) -> list | None:
+    try:
+        conteudo = caminho.read_bytes()
+        largura, altura = ImageReader(io.BytesIO(conteudo)).getSize()
+    except Exception as erro:  # noqa: BLE001 - foto ilegível não derruba o PDF
+        logger.warning("miniatura %r ignorada: %s", nome, type(erro).__name__)
+        return None
+    escala = LADO_MINIATURA / max(largura, altura)
+    imagem = Image(io.BytesIO(conteudo), largura * escala, altura * escala)
+    return [imagem, _p(nome)]
+
+
+def _secao_miniaturas(dados: DadosRelatorio) -> list:
+    story: list = [_p("Comprovantes", "Heading2")]
+    celulas = [
+        celula
+        for nome, caminho in dados.miniaturas
+        if (celula := _miniatura(nome, caminho)) is not None
+    ]
+    if celulas:
+        linhas = [
+            celulas[i : i + MINIATURAS_POR_LINHA]
+            for i in range(0, len(celulas), MINIATURAS_POR_LINHA)
+        ]
+        linhas[-1] += [""] * (MINIATURAS_POR_LINHA - len(linhas[-1]))
+        largura = (A4[0] - 2 * MARGEM) / MINIATURAS_POR_LINHA
+        story.append(Table(linhas, colWidths=[largura] * MINIATURAS_POR_LINHA))
+    else:
+        story.append(_p("Nenhuma miniatura disponível."))
+    if dados.miniaturas_omitidas:
+        story.append(_p(f"Mais {dados.miniaturas_omitidas} fotos fora do PDF."))
+    if dados.fotos_recusadas:
+        story.append(_p(f"Fotos recusadas no processamento: {dados.fotos_recusadas}"))
+    return story
+
+
+def montar_story(dados: DadosRelatorio) -> list:
+    """Lista de flowables, na ordem em que aparecem no documento."""
+    return [
+        _p("Relatório de entregas", "Title"),
+        _p(f"Execução {dados.run_id} · {dados.data:%d/%m/%Y}"),
+        *_secao_totais(dados.totais),
+        *_secao_rejeicoes(dados),
+        *_secao_log(dados.resumo_log),
+        *_secao_miniaturas(dados),
+    ]
+
+
+def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
+    """Grava o relatório em pasta e devolve o caminho do PDF.
+
+    O PDF é montado num arquivo temporário e só então renomeado, para nunca
+    deixar um relatório pela metade com o nome final.
+    """
+    caminho = pasta / nome_arquivo(dados.run_id, dados.data)
+    temporario = caminho.with_name(caminho.name + ".tmp")
+
+    def rodape(canvas, documento):
+        canvas.setFont("Helvetica", 8)
+        canvas.drawRightString(
+            A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
+        )
+
+    documento = SimpleDocTemplate(
+        str(temporario),
+        pagesize=A4,
+        leftMargin=MARGEM,
+        rightMargin=MARGEM,
+        topMargin=MARGEM,
+        bottomMargin=MARGEM,
+        title=f"Relatório {dados.run_id}",
+        author="ops-report",
+    )
+    try:
+        documento.build(montar_story(dados), onFirstPage=rodape, onLaterPages=rodape)
+        temporario.replace(caminho)
+    finally:
+        temporario.unlink(missing_ok=True)
+    return caminho
