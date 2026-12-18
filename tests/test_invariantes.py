@@ -9,6 +9,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 PACOTE = RAIZ / "ops_report"
 UNICO_COM_ARQUIVO = "arquivos.py"
+UNICO_COM_RANDOM = "generator.py"
 
 # (arquivo, chamada) -> justificativa. Fica vazio sempre que der.
 EXCECOES_ARQUIVO = {
@@ -415,6 +416,13 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
             modulos = [a.name for a in no.names] + [getattr(no, "module", "") or ""]
             if any(m.split(".")[0] == "pickle" for m in modulos):
                 acusar(no, "pickle", "import")
+            if arquivo != UNICO_COM_RANDOM and any(
+                m.split(".")[0] == "random" for m in modulos
+            ):
+                acusar(no, "random fora do gerador", "import")
+            continue
+        if isinstance(no, ast.Assert):
+            acusar(no, "assert no pacote", "assert")
             continue
         if not isinstance(no, ast.Call):
             continue
@@ -802,6 +810,20 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.nao_acusa(fonte)
+
+    def test_k_assert_e_random(self):
+        self.acusa("assert x > 0", "assert no pacote")
+        self.acusa("def f(x):\n    assert x, 'msg'", "assert no pacote")
+        for fonte in (
+            "import random",
+            "from random import choice",
+            "import random as r",
+            "from random import SystemRandom",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "random fora do gerador")
+        self.nao_acusa("import random", arquivo=UNICO_COM_RANDOM)
+        self.nao_acusa("import secrets\nsecrets.token_hex(8)")
 
 
 if __name__ == "__main__":
