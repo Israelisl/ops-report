@@ -1,0 +1,3 @@
+# Falsos positivos revisados, um por linha, presos ao commit e à linha.
+# tests/test_web_main.py: "token=TOKEN, banco=self.pasta" é argumento de teste, não segredo.
+0bd4feb59f0d8c267c38f654bef29896fcf8a71a:tests/test_web_main.py:generic-api-key:37
