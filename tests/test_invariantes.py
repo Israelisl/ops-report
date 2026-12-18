@@ -626,11 +626,45 @@ def violacoes_template(caminho: str, texto: str) -> list[str]:
     return achados
 
 
-def violacoes_dos_templates(pacote: Path) -> list[str]:
+# A CSP do painel não tem 'unsafe-inline' nem script: estilo e código inline
+# quebrariam a página e dariam motivo para afrouxá-la. Tudo vem de 'self'.
+REGRAS_DE_INTERFACE = (
+    (re.compile(r"<\s*style\b", re.IGNORECASE), "<style>"),
+    (re.compile(r"<\s*script\b", re.IGNORECASE), "<script>"),
+    (re.compile(r"\sstyle\s*=", re.IGNORECASE), "style inline"),
+    (re.compile(r"\son[a-z]+\s*=", re.IGNORECASE), "atributo on*"),
+    (
+        re.compile(
+            r"https?://|(?:src|href)\s*=\s*[\"']?//|url\(\s*[\"']?//", re.IGNORECASE
+        ),
+        "URL externa",
+    ),
+    (re.compile(r"javascript:", re.IGNORECASE), "javascript:"),
+    (re.compile(r"@import\b", re.IGNORECASE), "@import"),
+)
+# Namespace obrigatório do SVG; é identificador, o navegador não o busca.
+NAMESPACE_SVG = re.compile(r'\sxmlns(?::[a-z]+)?="http://www\.w3\.org/[^"]*"')
+EXTENSOES_DE_INTERFACE = (".html", ".svg", ".css")
+
+
+def violacoes_interface(caminho: str, texto: str) -> list[str]:
+    """HTML, SVG e CSS sem estilo ou script inline, on*, @import nem URL externa."""
+    achados = violacoes_template(caminho, texto) if caminho.endswith(".html") else []
+    for numero, linha in enumerate(texto.splitlines(), 1):
+        linha = NAMESPACE_SVG.sub("", linha)
+        for padrao, regra in REGRAS_DE_INTERFACE:
+            if padrao.search(linha):
+                achados.append(f"{caminho}:{numero}: {regra}")
+    return achados
+
+
+def violacoes_da_interface(pacote: Path) -> list[str]:
+    """Aplica as regras a todo .html, .svg e .css do pacote (templates e static)."""
     achados = []
-    for caminho in sorted(pacote.rglob("*.html")):
-        nome = caminho.relative_to(pacote).as_posix()
-        achados += violacoes_template(nome, caminho.read_text("utf-8"))
+    for caminho in sorted(pacote.rglob("*")):
+        if caminho.suffix in EXTENSOES_DE_INTERFACE:
+            nome = caminho.relative_to(pacote).as_posix()
+            achados += violacoes_interface(nome, caminho.read_text("utf-8"))
     return achados
 
 
@@ -815,7 +849,7 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
 
     def test_templates_do_pacote_respeitam_as_regras(self):
-        achados = violacoes_dos_templates(PACOTE)
+        achados = violacoes_da_interface(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
 
     def test_regras_de_template_alcancam_subpastas(self):
@@ -823,7 +857,7 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
             templates = Path(pasta) / "web" / "templates"
             templates.mkdir(parents=True)
             (templates / "base.html").write_text("{{ x|safe }}\n", encoding="utf-8")
-            achados = violacoes_dos_templates(Path(pasta))
+            achados = violacoes_da_interface(Path(pasta))
         self.assertEqual(achados, ["web/templates/base.html:1: |safe"])
 
     def test_regras_alcancam_subpacotes(self):
@@ -1325,6 +1359,54 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         )
         self.assertEqual(
             violacoes_template("lista.html", "<td>{{ r.safety }}</td>\n"), []
+        )
+
+    def test_s_interface_sem_inline_script_nem_url_externa(self):
+        for caminho, texto, regra in (
+            ("base.html", '<p style="color:red">x</p>', "style inline"),
+            ("base.html", "<p STYLE = 'x'>x</p>", "style inline"),
+            ("base.html", "<style>p{}</style>", "<style>"),
+            ("base.html", "<script>alert(1)</script>", "<script>"),
+            ("base.html", '<script src="/s.js"></script>', "<script>"),
+            ("base.html", '<img src="/a.svg" onerror="x()">', "atributo on*"),
+            ("base.html", '<body onload="x()">', "atributo on*"),
+            ("base.html", '<link href="https://cdn.exemplo/x.css">', "URL externa"),
+            ("base.html", '<link href="//cdn.exemplo/x.css">', "URL externa"),
+            ("base.html", '<a href="javascript:x()">', "javascript:"),
+            ("icone.svg", "<svg><script>x()</script></svg>", "<script>"),
+            ("icone.svg", '<svg onload="x()"></svg>', "atributo on*"),
+            ("painel.css", "@import url(http://cdn.exemplo/f.css);", "URL externa"),
+            ("painel.css", "src: url('//cdn.exemplo/f.woff2');", "URL externa"),
+            ("painel.css", 'src: url("https://x/f.woff2");', "URL externa"),
+            ("painel.css", "@import url(local.css);", "@import"),
+        ):
+            with self.subTest(caminho=caminho, texto=texto):
+                achados = violacoes_interface(caminho, texto)
+                self.assertTrue(any(regra in a for a in achados), achados)
+        for caminho, texto in (
+            ("base.html", '<link rel="stylesheet" href="/painel/static/css/p.css">'),
+            ("base.html", "<a href=\"{{ url_for('painel.lista') }}\">Lista</a>"),
+            ("base.html", "<p>Execuções concluídas</p>"),
+            ("icone.svg", '<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>'),
+            ("painel.css", "src: url('../fonts/plex.woff2') format('woff2');"),
+            ("painel.css", ":root { color-scheme: light dark; }"),
+        ):
+            with self.subTest(caminho=caminho, texto=texto):
+                self.assertEqual(violacoes_interface(caminho, texto), [])
+
+    def test_s2_varredura_inclui_svg_e_css(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            static = Path(pasta) / "web" / "static"
+            (static / "css").mkdir(parents=True)
+            (static / "css" / "p.css").write_text("a{}\n@import url(x.css);\n")
+            (static / "i.svg").write_text("<svg onload='x()'/>\n")
+            achados = violacoes_da_interface(Path(pasta))
+        self.assertEqual(
+            achados,
+            [
+                "web/static/css/p.css:2: @import",
+                "web/static/i.svg:1: atributo on*",
+            ],
         )
 
     def test_k_assert_e_random(self):
