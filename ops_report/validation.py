@@ -22,8 +22,10 @@ logger = logging.getLogger(__name__)
 COLUNAS = tuple(campo.name for campo in fields(Entrega))
 MAX_BYTES_CSV = 5 * 1024 * 1024
 MAX_LINHAS_CSV = 10_000
+MAX_LINHAS_LOG = 100
 MOTIVO_COLUNAS = f"esperadas {len(COLUNAS)} colunas"
 MOTIVO_MALFORMADA = "linha malformada"
+MOTIVO_ERRO_INESPERADO = "erro inesperado"
 
 # Teto contra campo gigante, checado antes de qualquer regex. O formato exato de
 # cada campo fica com a regex.
@@ -216,21 +218,40 @@ def _falha_de_leitura(campos: list[str]) -> str | None:
     return None
 
 
+def _ocorrencias(resultado: ResultadoValidacao) -> int:
+    return len(resultado.rejeicoes) + len(resultado.falhas)
+
+
 def _registrar(resultado: ResultadoValidacao, rejeicoes: list[Rejeicao]) -> None:
     for rejeicao in rejeicoes:
-        logger.warning(
-            "linha %d rejeitada: campo %s, %s, valor %r",
-            rejeicao.linha,
-            rejeicao.campo,
-            rejeicao.motivo,
-            rejeicao.valor,
-        )
-    resultado.rejeicoes.extend(rejeicoes)
+        if _ocorrencias(resultado) < MAX_LINHAS_LOG:
+            logger.warning(
+                "linha %d rejeitada: campo %s, %s, valor %r",
+                rejeicao.linha,
+                rejeicao.campo,
+                rejeicao.motivo,
+                rejeicao.valor,
+            )
+        resultado.rejeicoes.append(rejeicao)
 
 
-def _registrar_falha(resultado: ResultadoValidacao, linha: int, motivo: str) -> None:
-    logger.error("linha %d: falha técnica, %s", linha, motivo)
+def _registrar_falha(
+    resultado: ResultadoValidacao, linha: int, motivo: str, tipo: str = ""
+) -> None:
+    """tipo é o nome da classe da exceção inesperada; vai só para o log."""
+    if _ocorrencias(resultado) < MAX_LINHAS_LOG:
+        sufixo = f" ({tipo})" if tipo else ""
+        logger.error("linha %d: falha técnica, %s%s", linha, motivo, sufixo)
     resultado.falhas.append(FalhaTecnica(linha, motivo))
+
+
+def _resumir_excedente(resultado: ResultadoValidacao) -> None:
+    if (excedente := _ocorrencias(resultado) - MAX_LINHAS_LOG) > 0:
+        logger.warning(
+            "%d ocorrência(s) sem linha própria no log: teto de %d",
+            excedente,
+            MAX_LINHAS_LOG,
+        )
 
 
 def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
@@ -261,15 +282,14 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
         try:
             entrega, rejeicoes = validar_linha(linha, campos, hoje, nfs_vistas)
         except Exception as erro:  # noqa: BLE001 - nenhuma linha derruba o lote
-            # Sem traceback: a mensagem pode trazer texto do CSV, e vai com %r.
-            logger.error("linha %d: detalhe da falha %r", linha, str(erro))
             _registrar_falha(
-                resultado, linha, f"erro inesperado: {type(erro).__name__}"
+                resultado, linha, MOTIVO_ERRO_INESPERADO, type(erro).__name__
             )
             continue
         if entrega is not None:
             resultado.validas.append(entrega)
         _registrar(resultado, rejeicoes)
+    _resumir_excedente(resultado)
     return resultado
 
 
@@ -305,6 +325,8 @@ def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
         )
     except ArquivoRecusado as erro:
         raise ArquivoInvalido(f"CSV {erro.motivo}") from None
+    except OSError as erro:
+        raise ArquivoInvalido(f"CSV ilegível: {type(erro).__name__}") from None
     with arquivo:
         linhas = caracteres = 0
         for linha in _linhas_com_teto(

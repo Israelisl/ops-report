@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ops_report import health
+from ops_report.arquivos import PERMISSAO_ABERTA
 from ops_report.config import ConfigSMTP, LimitesHealth
 from ops_report.health import (
     DISCO,
@@ -16,7 +17,7 @@ from ops_report.health import (
     medir,
     verificar,
 )
-from tests.apoio import limite_de_tempo
+from tests.apoio import limite_de_tempo, umask
 
 LIMITES = LimitesHealth(cpu_max=80.0, memoria_max=90.0, disco_livre_min=20.0)
 SMTP = ConfigSMTP(
@@ -30,11 +31,25 @@ AGORA = 1_800_000_000.0
 NORMAL = {"cpu": 30.0, "memoria": 50.0, "disco_usado": 40.0}
 
 
+def identidade(pasta: Path) -> tuple[int, int]:
+    info = pasta.stat()
+    return info.st_dev, info.st_ino
+
+
 def psutil_falso(cpu: float, memoria: float, disco_usado: float) -> mock.Mock:
+    """psutil simulado; medidos guarda a identidade da pasta de cada disk_usage."""
     falso = mock.Mock()
     falso.cpu_percent.return_value = cpu
     falso.virtual_memory.return_value.percent = memoria
-    falso.disk_usage.return_value.percent = disco_usado
+    falso.medidos = []
+    uso = mock.Mock(percent=disco_usado)
+
+    def disk_usage(descritor):
+        info = os.fstat(descritor)
+        falso.medidos.append((info.st_dev, info.st_ino))
+        return uso
+
+    falso.disk_usage.side_effect = disk_usage
     return falso
 
 
@@ -72,7 +87,7 @@ class TestMedir(unittest.TestCase):
             saude = medir(LIMITES)
         falso.cpu_percent.assert_called_once_with(interval=INTERVALO_CPU)
         esperado = DISCO if DISCO.is_dir() else health.RAIZ_PROJETO
-        falso.disk_usage.assert_called_once_with(str(esperado))
+        self.assertEqual(falso.medidos, [identidade(esperado)])
         self.assertGreater(INTERVALO_CPU, 0)
         self.assertTrue(DISCO.is_absolute())
         self.assertEqual((saude.cpu, saude.memoria), (12.5, 40.0))
@@ -90,7 +105,46 @@ class TestMedir(unittest.TestCase):
             mock.patch("ops_report.health.psutil", falso),
         ):
             medir(LIMITES)
-        falso.disk_usage.assert_called_once_with(str(existente))
+        self.assertEqual(falso.medidos, [identidade(existente)])
+
+    def test_data_que_e_link_ou_arquivo_vira_falha_sem_medir(self):
+        raiz = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (raiz / "fora").mkdir()
+        (raiz / "link").symlink_to(raiz / "fora")
+        (raiz / "arquivo").write_bytes(b"x")
+        for nome in ("link", "arquivo"):
+            with self.subTest(nome=nome):
+                falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+                with (
+                    mock.patch.object(health, "DISCO", raiz / nome),
+                    mock.patch("ops_report.health.psutil", falso),
+                    self.assertLogs("ops_report.health", "WARNING"),
+                ):
+                    saude = medir(LIMITES)
+                self.assertEqual(saude.estado, "falha")
+                self.assertEqual(falso.medidos, [])
+
+    def test_data_trocada_por_link_depois_de_aberta_mede_a_pasta_original(self):
+        raiz = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        data, fora = raiz / "data", raiz / "fora"
+        data.mkdir()
+        fora.mkdir()
+        original = identidade(data)
+        falso = psutil_falso(cpu=1.0, memoria=1.0, disco_usado=1.0)
+        medir_real = falso.disk_usage.side_effect
+
+        def trocar_e_medir(descritor):
+            os.rename(data, raiz / "movida")
+            os.symlink(fora, data)
+            return medir_real(descritor)
+
+        falso.disk_usage.side_effect = trocar_e_medir
+        with (
+            mock.patch.object(health, "DISCO", data),
+            mock.patch("ops_report.health.psutil", falso),
+        ):
+            medir(LIMITES)
+        self.assertEqual(falso.medidos, [original])
 
     def test_sem_a_pasta_data_mede_a_pasta_do_projeto(self):
         ausente = Path(self.enterContext(tempfile.TemporaryDirectory())) / "data"
@@ -100,10 +154,10 @@ class TestMedir(unittest.TestCase):
             mock.patch("ops_report.health.psutil", falso),
         ):
             medir(LIMITES)
-        falso.disk_usage.assert_called_once_with(str(health.RAIZ_PROJETO))
+        self.assertEqual(falso.medidos, [identidade(health.RAIZ_PROJETO)])
 
     def test_disco_nao_muda_com_variaveis_do_env(self):
-        esperado = str(DISCO if DISCO.is_dir() else health.RAIZ_PROJETO)
+        esperado = DISCO if DISCO.is_dir() else health.RAIZ_PROJETO
         pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
         env = pasta / ".env"
         extras = {"DISCO": "/", "HEALTH_DISCO": "/etc", "PASTA_DADOS": str(pasta)}
@@ -122,7 +176,7 @@ class TestMedir(unittest.TestCase):
             limite_de_tempo(5),
         ):
             self.assertEqual(health.main(["--env", str(env)]), 0)
-        falso.disk_usage.assert_called_once_with(esperado)
+        self.assertEqual(falso.medidos, [identidade(esperado)])
 
     def test_disco_nao_vem_de_parametro(self):
         with self.assertRaises(TypeError):
@@ -196,6 +250,12 @@ class TestVerificar(BaseVerificar):
         self.rodar(cpu=95.0, disco_usado=95.0)
         self.assertEqual(self.enviar.call_count, 2)
 
+    def test_pasta_do_estado_e_data_criada_em_0700_mesmo_com_umask_zero(self):
+        self.assertEqual(health.CAMINHO_ESTADO.parent, health.RAIZ_PROJETO / "data")
+        with umask(0):
+            self.rodar(cpu=95.0)
+        self.assertEqual(os.stat(self.estado.parent).st_mode & 0o777, 0o700)
+
     def test_estado_gravado_em_0600(self):
         self.rodar(cpu=95.0)
         self.assertEqual(os.stat(self.estado).st_mode & 0o777, 0o600)
@@ -224,6 +284,16 @@ class TestVerificar(BaseVerificar):
             saude = self.rodar(cpu=95.0)
         self.assertEqual(saude.estado, "alerta")
         self.assertIn("FileExistsError", "\n".join(logs.output))
+
+    def test_pasta_do_estado_que_e_link_vira_aviso_sem_gravar_no_alvo(self):
+        fora = self.pasta / "fora"
+        fora.mkdir()
+        self.estado.parent.symlink_to(fora)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            saude = self.rodar(cpu=95.0)
+        self.assertEqual(saude.estado, "alerta")
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+        self.assertEqual(list(fora.iterdir()), [])
 
 
 class TestEstadoHostil(BaseVerificar):
@@ -256,6 +326,9 @@ class TestEstadoHostil(BaseVerificar):
             ).encode(),
             "horario_booleano": b'{"alertas": ["cpu"], "enviado_em": true}',
             "horario_nan": b'{"alertas": ["cpu"], "enviado_em": NaN}',
+            "horario_inteiro_enorme": b'{"alertas": ["cpu"], "enviado_em": -'
+            + b"9" * 400
+            + b"}",
             "horario_futuro": json.dumps(
                 {"alertas": ["cpu"], "enviado_em": AGORA + 10}
             ).encode(),
@@ -272,6 +345,15 @@ class TestEstadoHostil(BaseVerificar):
         conteudo = json.dumps({"alertas": ["cpu"], "enviado_em": AGORA - 60})
         self.gravar_estado(conteudo.encode(), 0o666)
         self.assertEnviaComAviso()
+
+    def test_aviso_de_estado_recusado_leva_so_o_motivo_constante(self):
+        conteudo = json.dumps({"alertas": ["cpu"], "enviado_em": AGORA - 60})
+        self.gravar_estado(conteudo.encode(), 0o666)
+        with self.assertLogs("ops_report.health", "WARNING") as logs:
+            self.rodar(cpu=95.0)
+        texto = "\n".join(logs.output)
+        self.assertIn(PERMISSAO_ABERTA, texto)
+        self.assertNotIn("0666", texto)
 
     def test_estado_que_e_diretorio_e_ignorado(self):
         self.estado.mkdir(parents=True)

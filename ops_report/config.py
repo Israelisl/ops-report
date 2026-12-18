@@ -80,6 +80,11 @@ def ler_env(caminho: Path) -> dict[str, str]:
     return valores
 
 
+def _ascii_imprimivel(valor: str) -> bool:
+    # O smtplib codifica usuário e senha em ASCII no login.
+    return valor.isascii() and valor.isprintable()
+
+
 def _local(host: str) -> bool:
     if host.lower() == "localhost":
         return True
@@ -123,9 +128,9 @@ def carregar_smtp(caminho: Path = CAMINHO_ENV) -> ConfigSMTP:
     senha = valores.get("SMTP_SENHA") or None
     if (usuario is None) != (senha is None):
         raise ConfigInvalida("SMTP_USUARIO e SMTP_SENHA vão juntos")
-    if usuario and (len(usuario) > 254 or not usuario.isprintable()):
+    if usuario and (len(usuario) > 254 or not _ascii_imprimivel(usuario)):
         raise ConfigInvalida("SMTP_USUARIO inválido")
-    if senha and (len(senha) > MAX_SENHA or not senha.isprintable()):
+    if senha and (len(senha) > MAX_SENHA or not _ascii_imprimivel(senha)):
         raise ConfigInvalida("SMTP_SENHA inválida")
     tls = not _local(host)
     if usuario and not tls:

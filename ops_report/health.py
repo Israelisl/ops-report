@@ -10,7 +10,13 @@ from pathlib import Path
 
 import psutil
 
-from ops_report.arquivos import ArquivoRecusado, gravacao_atomica, ler_arquivo_comum
+from ops_report.arquivos import (
+    MODO_DATA,
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+    ler_arquivo_comum,
+)
 from ops_report.config import (
     CAMINHO_ENV,
     ConfigInvalida,
@@ -66,6 +72,20 @@ def avaliar(
     )
 
 
+def _uso_do_disco() -> float:
+    """Percentual usado do disco de data/ (ou do projeto, sem data/).
+
+    A pasta é aberta por abrir_pasta e medida pelo descritor: link no caminho
+    é recusado, e a troca depois de aberta não muda o disco medido.
+    """
+    try:
+        with abrir_pasta(DISCO) as pasta:
+            return psutil.disk_usage(pasta).percent
+    except FileNotFoundError:
+        with abrir_pasta(RAIZ_PROJETO) as pasta:
+            return psutil.disk_usage(pasta).percent
+
+
 def medir(limites: LimitesHealth) -> Saude:
     """CPU no intervalo, memória em uso e espaço livre do disco fixo.
 
@@ -75,8 +95,7 @@ def medir(limites: LimitesHealth) -> Saude:
     try:
         cpu = psutil.cpu_percent(interval=INTERVALO_CPU)
         memoria = psutil.virtual_memory().percent
-        disco = DISCO if DISCO.is_dir() else RAIZ_PROJETO
-        disco_livre = 100.0 - psutil.disk_usage(str(disco)).percent
+        disco_livre = 100.0 - _uso_do_disco()
     except Exception as erro:  # noqa: BLE001 - falha técnica vira aviso
         logger.warning("%s: %s", MOTIVO_FALHA_MEDICAO, type(erro).__name__)
         return Saude("falha", 0.0, 0.0, 0.0, (), falha=MOTIVO_FALHA_MEDICAO)
@@ -105,9 +124,9 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
     except FileNotFoundError:
         return None
     except ArquivoRecusado as erro:
-        logger.warning("estado do health check ignorado: %s", erro)
+        logger.warning("estado do health check ignorado: %s", erro.motivo)
         return None
-    except (OSError, ValueError, KeyError, TypeError) as erro:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as erro:
         logger.warning("estado do health check ignorado: %s", type(erro).__name__)
         return None
     return tuple(alertas), float(enviado_em)
@@ -115,12 +134,14 @@ def _ler_estado(caminho: Path, agora: float) -> tuple[tuple[str, ...], float] | 
 
 def _gravar_estado(caminho: Path, alertas: tuple[str, ...], agora: float) -> None:
     try:
-        caminho.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with gravacao_atomica(caminho) as arquivo:
+        with (
+            abrir_pasta(caminho.parent, criar=True, modo=MODO_DATA) as pasta,
+            gravacao_atomica(pasta, caminho.name) as arquivo,
+        ):
             arquivo.write(
                 json.dumps({"alertas": list(alertas), "enviado_em": agora}).encode()
             )
-    except OSError as erro:
+    except (OSError, ArquivoRecusado) as erro:
         logger.warning("estado do health check não gravado: %s", type(erro).__name__)
 
 
@@ -199,7 +220,10 @@ def verificar(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Health check da máquina")
     parser.add_argument("--env", type=Path, default=CAMINHO_ENV, help="arquivo .env")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
         limites = carregar_health(args.env)

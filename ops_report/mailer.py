@@ -2,6 +2,7 @@ import argparse
 import logging
 import re
 import smtplib
+import socket
 import ssl
 import sys
 import time
@@ -20,13 +21,23 @@ TENTATIVAS = 3
 # Espera antes da 2ª e da 3ª tentativa.
 ESPERAS = (1, 2)
 MAX_BYTES_ANEXO = 10 * 1024 * 1024
+# O TIMEOUT vale por operação; estes limitam a conexão inteira.
+PRAZO_TOTAL = 120
+MAX_BYTES_RESPOSTA = 64 * 1024
 MAX_ASSUNTO = 200
 MAX_CORPO = 100_000
 NOME_ANEXO = re.compile(r"[A-Za-z0-9._-]{1,120}\.pdf")
+MOTIVO_ASSUNTO = "assunto vazio, longo ou com caractere de controle"
+MOTIVO_CORPO = "corpo acima do limite de caracteres"
+MOTIVO_NOME_ANEXO = "nome do anexo fora do formato"
 
 
 class MensagemInvalida(ValueError):
     """Assunto, corpo ou nome do anexo recusado antes de montar a mensagem."""
+
+    def __init__(self, motivo: str) -> None:
+        super().__init__(motivo)
+        self.motivo = motivo
 
 
 def montar_mensagem(
@@ -43,11 +54,11 @@ def montar_mensagem(
     abriria um cabeçalho novo (por exemplo, Bcc).
     """
     if not assunto or len(assunto) > MAX_ASSUNTO or not assunto.isprintable():
-        raise MensagemInvalida("assunto vazio, longo ou com caractere de controle")
+        raise MensagemInvalida(MOTIVO_ASSUNTO)
     if len(corpo) > MAX_CORPO:
-        raise MensagemInvalida(f"corpo acima de {MAX_CORPO} caracteres")
+        raise MensagemInvalida(MOTIVO_CORPO)
     if anexo is not None and not NOME_ANEXO.fullmatch(nome_anexo or ""):
-        raise MensagemInvalida("nome do anexo fora do formato")
+        raise MensagemInvalida(MOTIVO_NOME_ANEXO)
     mensagem = EmailMessage()
     mensagem["From"] = config.remetente
     mensagem["To"] = ", ".join(config.destinatarios)
@@ -80,12 +91,67 @@ def _descrever(erro: Exception) -> str:
     return type(erro).__name__ + (f" {codigo}" if codigo else "")
 
 
+class _RespostaLimitada:
+    """Arquivo de leitura das respostas SMTP com prazo total e teto de bytes.
+
+    O smtplib só tem timeout por operação e junta linhas de continuação sem
+    limite: um servidor que goteja um byte por vez ou nunca termina a resposta
+    prenderia o envio e a memória. Prazo e teto viram OSError, que o smtplib
+    converte em SMTPServerDisconnected.
+    """
+
+    def __init__(self, conexao: socket.socket, prazo: float) -> None:
+        self._conexao = conexao
+        self._prazo = prazo
+        self._pendente = b""
+        self._lidos = 0
+
+    def readline(self, tamanho: int) -> bytes:
+        while b"\n" not in self._pendente and len(self._pendente) < tamanho:
+            restante = self._prazo - time.monotonic()
+            if restante <= 0:
+                raise TimeoutError("prazo total do SMTP esgotado")
+            self._conexao.settimeout(min(TIMEOUT, restante))
+            pedaco = self._conexao.recv(4096)
+            if not pedaco:
+                break
+            self._lidos += len(pedaco)
+            if self._lidos > MAX_BYTES_RESPOSTA:
+                raise ConnectionError("resposta SMTP acima do limite de bytes")
+            self._pendente += pedaco
+        fim = min(self._pendente.find(b"\n") + 1 or len(self._pendente), tamanho)
+        linha, self._pendente = self._pendente[:fim], self._pendente[fim:]
+        return linha
+
+    def close(self) -> None:
+        """O socket é fechado pelo próprio smtplib."""
+
+
+def _limitar_respostas(smtp: smtplib.SMTP, prazo: float) -> None:
+    # O smtplib cria o arquivo de leitura no getreply (de novo depois do
+    # STARTTLS, descartando o que veio antes): trocá-lo ali cobre a saudação,
+    # cada comando e a sessão cifrada.
+    ler_resposta = smtp.getreply
+
+    def getreply():
+        if smtp.file is None and smtp.sock is not None:
+            smtp.file = _RespostaLimitada(smtp.sock, prazo)
+        return ler_resposta()
+
+    smtp.getreply = getreply
+
+
 def _transmitir(config: ConfigSMTP, mensagem: EmailMessage) -> None:
-    # Sem local_hostname, o EHLO levaria o nome da máquina.
+    # Sem local_hostname, o EHLO levaria o nome da máquina. Sem host, o
+    # construtor não conecta: a saudação já é lida com os limites.
     dominio = config.remetente.rpartition("@")[2]
-    with smtplib.SMTP(
-        config.host, config.porta, local_hostname=dominio, timeout=TIMEOUT
-    ) as smtp:
+    conexao = smtplib.SMTP(local_hostname=dominio, timeout=TIMEOUT)
+    _limitar_respostas(conexao, time.monotonic() + PRAZO_TOTAL)
+    # O starttls confere o certificado por _host, que o smtplib só preenche
+    # quando o host vai ao construtor.
+    conexao._host = config.host
+    with conexao as smtp:
+        smtp.connect(config.host, config.porta)
         if config.tls:
             smtp.starttls(context=ssl.create_default_context())
         if config.usuario:
@@ -112,7 +178,7 @@ def enviar(
     for tentativa in range(1, TENTATIVAS + 1):
         try:
             _transmitir(config, mensagem)
-        except (smtplib.SMTPException, OSError) as erro:
+        except (smtplib.SMTPException, OSError, UnicodeError) as erro:
             if not _transitorio(erro):
                 logger.error("e-mail não enviado: %s", _descrever(erro))
                 return False
@@ -154,7 +220,7 @@ def enviar_relatorio(
     try:
         conteudo = ler_arquivo_comum(caminho_pdf, MAX_BYTES_ANEXO)
     except ArquivoRecusado as erro:
-        logger.warning("anexo %r não enviado: %s", nome, erro)
+        logger.warning("anexo %r não enviado: %s", nome, erro.motivo)
         return False
     except OSError as erro:
         logger.warning("anexo %r não enviado: %s", nome, type(erro).__name__)
@@ -162,7 +228,7 @@ def enviar_relatorio(
     try:
         mensagem = montar_mensagem(config, assunto, corpo, conteudo, nome)
     except MensagemInvalida as erro:
-        logger.error("e-mail não enviado: %s", erro)
+        logger.error("e-mail não enviado: %s", erro.motivo)
         return False
     return enviar(config, mensagem, esperar=esperar)
 
@@ -171,7 +237,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Envia um relatório PDF por e-mail")
     parser.add_argument("pdf", type=Path, help="caminho do PDF")
     parser.add_argument("--env", type=Path, default=CAMINHO_ENV, help="arquivo .env")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
         config = carregar_smtp(args.env)

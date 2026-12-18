@@ -1,12 +1,16 @@
 import os
 import smtplib
+import socket
 import ssl
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from ops_report import mailer
+from ops_report.arquivos import ACIMA_DO_LIMITE
 from ops_report.config import ConfigSMTP
 from ops_report.mailer import (
     ESPERAS,
@@ -129,8 +133,9 @@ class TestEnviar(BaseSmtp):
     def test_local_conecta_com_timeout_sem_tls_e_sem_login(self):
         self.assertTrue(self.enviar())
         self.classe.assert_called_once_with(
-            "localhost", 1025, local_hostname="exemplo.test", timeout=TIMEOUT
+            local_hostname="exemplo.test", timeout=TIMEOUT
         )
+        self.smtp.connect.assert_called_once_with("localhost", 1025)
         self.assertEqual(TIMEOUT, 10)
         self.smtp.starttls.assert_not_called()
         self.smtp.login.assert_not_called()
@@ -279,6 +284,131 @@ class TestEnviar(BaseSmtp):
             self.assertFalse(self.enviar())
 
 
+class TestCredencialForaDoAscii(BaseSmtp):
+    def test_erro_de_codificacao_no_login_vira_falha_sem_o_caractere(self):
+        senha = "senh\u00e1"
+        self.smtp.login.side_effect = UnicodeEncodeError(
+            "ascii", senha, 4, 5, "ordinal not in range(128)"
+        )
+        with self.assertLogs("ops_report.mailer", "ERROR") as logs:
+            self.assertFalse(self.enviar(REMOTO))
+        self.assertEqual(self.classe.call_count, 1)
+        self.assertEqual(self.esperas, [])
+        for linha in logs.output:
+            self.assertNotIn("\u00e1", linha)
+            self.assertNotIn("\\xe1", linha)
+            self.assertIn("UnicodeEncodeError", linha)
+
+
+def _continuacao_sem_fim(conexao: socket.socket, parar: threading.Event) -> None:
+    while not parar.is_set():
+        conexao.sendall(b"220-" + b"x" * 100 + b"\r\n")
+        time.sleep(0.001)
+
+
+def _gotejando(conexao: socket.socket, parar: threading.Event) -> None:
+    conexao.sendall(b"220 ")
+    while not parar.wait(0.05):
+        conexao.sendall(b"x")
+
+
+def _anuncia_starttls(conexao: socket.socket, parar: threading.Event) -> None:
+    conexao.sendall(b"220 ok\r\n")
+    with conexao.makefile("rb") as arquivo:
+        for linha in arquivo:
+            comando = linha.split()[0].upper()
+            if comando == b"EHLO":
+                conexao.sendall(b"250-exemplo\r\n250 STARTTLS\r\n")
+            elif comando == b"STARTTLS":
+                conexao.sendall(b"220 pronto\r\n")
+                return
+            else:
+                conexao.sendall(b"502 nao\r\n")
+
+
+class TestServidorHostil(unittest.TestCase):
+    """Servidor SMTP real em 127.0.0.1 que nunca termina a resposta."""
+
+    def servir(self, comportamento) -> ConfigSMTP:
+        servidor = socket.create_server(("127.0.0.1", 0))
+        # accept() bloqueado não acorda com close() de outra thread.
+        servidor.settimeout(0.1)
+        parar = threading.Event()
+
+        def atender():
+            while not parar.is_set():
+                try:
+                    conexao, _ = servidor.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return
+                with conexao:
+                    try:
+                        comportamento(conexao, parar)
+                    except OSError:
+                        pass
+
+        linha = threading.Thread(target=atender, daemon=True)
+        linha.start()
+
+        def encerrar():
+            parar.set()
+            servidor.close()
+            linha.join(5)
+
+        self.addCleanup(encerrar)
+        porta = servidor.getsockname()[1]
+        return ConfigSMTP(
+            "127.0.0.1", porta, LOCAL.remetente, LOCAL.destinatarios, False
+        )
+
+    def enviar_ao_servidor(self, comportamento):
+        config = self.servir(comportamento)
+        esperas: list[float] = []
+        with (
+            mock.patch.object(mailer, "PRAZO_TOTAL", 0.5, create=True),
+            self.assertLogs("ops_report.mailer", "WARNING") as logs,
+            limite_de_tempo(5),
+        ):
+            inicio = time.monotonic()
+            self.assertFalse(enviar(config, mensagem(config), esperar=esperas.append))
+            duracao = time.monotonic() - inicio
+        self.assertEqual(esperas, list(ESPERAS))
+        self.assertLess(duracao, TENTATIVAS * 0.5 + 1)
+        for linha in logs.output:
+            self.assertNotIn("xxx", linha)
+        return logs.output
+
+    def test_linhas_de_continuacao_sem_fim_param_no_teto_de_bytes(self):
+        self.assertEqual(mailer.MAX_BYTES_RESPOSTA, 64 * 1024)
+        saida = self.enviar_ao_servidor(_continuacao_sem_fim)
+        self.assertIn("SMTPServerDisconnected", saida[-1])
+
+    def test_starttls_confere_o_certificado_pelo_nome_do_host(self):
+        local = self.servir(_anuncia_starttls)
+        config = ConfigSMTP(
+            local.host, local.porta, local.remetente, local.destinatarios, True
+        )
+        contexto = mock.Mock()
+        contexto.wrap_socket.side_effect = ssl.SSLError("certificado recusado")
+        with (
+            mock.patch("ops_report.mailer.ssl.create_default_context") as criar,
+            self.assertLogs("ops_report.mailer", "ERROR"),
+            limite_de_tempo(5),
+        ):
+            criar.return_value = contexto
+            self.assertFalse(enviar(config, mensagem(config), esperar=lambda _: None))
+        criar.assert_called_once_with()
+        self.assertEqual(
+            contexto.wrap_socket.call_args.kwargs["server_hostname"], "127.0.0.1"
+        )
+
+    def test_resposta_gotejando_para_no_prazo_total(self):
+        saida = self.enviar_ao_servidor(_gotejando)
+        self.assertIn("SMTPServerDisconnected", saida[-1])
+
+
 class TestEnviarRelatorio(BaseSmtp):
     def setUp(self):
         super().setUp()
@@ -309,6 +439,24 @@ class TestEnviarRelatorio(BaseSmtp):
                 self.assertFalse(self.relatorio())
         self.classe.assert_not_called()
         self.assertTrue(any(NOME_PDF in linha for linha in logs.output))
+        texto = "\n".join(logs.output)
+        self.assertIn(ACIMA_DO_LIMITE, texto)
+        self.assertNotIn(str(len(PDF)), texto)
+
+    def test_mensagem_invalida_vira_erro_com_o_motivo_constante(self):
+        with self.assertLogs("ops_report.mailer", "ERROR") as logs:
+            self.assertFalse(self.relatorio(assunto="a\nBcc: x@exemplo.test"))
+        self.classe.assert_not_called()
+        self.assertEqual(
+            logs.output,
+            ["ERROR:ops_report.mailer:e-mail não enviado: " + mailer.MOTIVO_ASSUNTO],
+        )
+
+    def test_mensagem_invalida_guarda_o_motivo(self):
+        with self.assertRaises(MensagemInvalida) as contexto:
+            mensagem(corpo="x" * (mailer.MAX_CORPO + 1))
+        self.assertEqual(contexto.exception.motivo, mailer.MOTIVO_CORPO)
+        self.assertEqual(str(contexto.exception), mailer.MOTIVO_CORPO)
 
     def test_limite_padrao_do_anexo(self):
         self.assertEqual(mailer.MAX_BYTES_ANEXO, 10 * 1024 * 1024)

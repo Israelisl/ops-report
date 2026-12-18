@@ -2,7 +2,9 @@
 
 Aplicação prática de automação Python, administração de sistemas e servidor MCP.
 
-O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. O projeto aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic.
+O objetivo é uma ferramenta de linha de comando, executada todo dia, que valida dados sintéticos de entregas, gera um relatório em PDF, envia por e-mail, checa a saúde da máquina e registra cada execução numa API própria. É um projeto de estudo pessoal que aplica o conteúdo do Google IT Automation with Python Professional Certificate e dos cursos de MCP da Anthropic, sem vínculo com essas empresas nem aprovação delas.
+
+Todos os dados do projeto (entregas, motoristas, placas, notas fiscais, fotos, logs e endereços de e-mail) são sintéticos e fictícios, criados pelo gerador ou escritos à mão para os testes. Os nomes de cidades são municípios reais, usados só como rótulo. Qualquer semelhança com pessoas, veículos ou empresas reais é coincidência.
 
 **Status:** em desenvolvimento. Por enquanto existem o contrato de dados, o gerador de dados sintéticos, a validação do CSV, a análise do log, o processamento das fotos, o relatório em PDF e o envio por e-mail.
 
@@ -38,6 +40,8 @@ python -m ops_report.generator
 | `--seed N` | `42` | A mesma seed gera sempre os mesmos arquivos |
 | `--proporcao-erros P` | `0.1` | Fração das entregas com um erro proposital (de `0` até menos de `1`) |
 | `--maliciosos` | desligado | Acrescenta 5 entregas com entradas hostis, usadas para testar as defesas |
+
+A cada execução, `data/input/` é substituída por inteiro: o conjunto novo é montado numa pasta ao lado e só entra no lugar no fim. Se a geração falhar, o conjunto anterior fica intacto. Arquivos colocados à mão em `data/input/` são apagados na geração seguinte. Se o processo for encerrado à força, as pastas temporárias `.input.antiga-*` e `.input.nova-*` ficam para trás e a próxima geração as apaga; se isso acontecer no instante da troca, `data/input/` pode ficar ausente até lá. Duas gerações ao mesmo tempo não são permitidas: a segunda sai com erro, sem apagar nada.
 
 São gerados `entregas.csv` (200 entregas), `operacoes.log` (300 linhas) e `imagens/` (20 comprovantes em JPEG). Uma mesma foto pode comprovar mais de uma entrega.
 

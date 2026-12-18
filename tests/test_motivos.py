@@ -15,7 +15,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import images, logs, validation
+from ops_report import arquivos, config, generator, images, logs, validation
 from tests.apoio import limite_de_tempo
 
 HOJE = date(2026, 12, 18)
@@ -144,6 +144,60 @@ class TesteMotivosDoLog(BaseMotivos):
             return motivos
 
         self.assertMotivosConstantes(gerar)
+
+
+class TesteMotivosDeCaminhoComLink(BaseMotivos):
+    """Link no caminho vira sempre a mesma mensagem, sem o nome do link."""
+
+    def links(self, marca: str) -> list[Path]:
+        raiz = self.pasta()
+        alvo = raiz / "alvo"
+        alvo.mkdir(mode=0o700)
+        (alvo / "a.txt").write_bytes(b"x")
+        (alvo / ".env").write_bytes(b"SMTP_HOST=localhost\n")
+        os.chmod(alvo / ".env", 0o600)
+        criados = []
+        for nome in hostis(marca):
+            if "/" in nome or len(nome.encode()) > 200:
+                continue
+            link = raiz / nome
+            link.symlink_to(alvo)
+            criados.append(link)
+        return criados
+
+    def test_mensagem_constante_em_cada_ponto_que_le_ou_grava(self):
+        def gerar(marca: str) -> list[str]:
+            mensagens = []
+            for link in self.links(marca):
+                chamadas = (
+                    lambda: arquivos.abrir_pasta(link).__enter__(),
+                    lambda: arquivos.ler_arquivo_comum(link / "a.txt", 10),
+                    lambda: arquivos.abrir_arquivo_comum(
+                        link / "a.txt", 10, errors="strict"
+                    ),
+                    lambda: validation.validar_csv(link / "a.txt", HOJE),
+                    lambda: config.carregar_smtp(link / ".env"),
+                    lambda: generator.gerar(link / "input"),
+                )
+                for chamada in chamadas:
+                    with self.assertRaises(Exception) as contexto:
+                        chamada()
+                    mensagens.append(str(contexto.exception))
+                with self.assertLogs("ops_report.logs", "ERROR"):
+                    mensagens.append(logs.analisar_log(link / "a.txt")["falha"])
+            return mensagens
+
+        self.assertMotivosConstantes(gerar)
+
+    def test_texto_da_mensagem(self):
+        self.assertEqual(
+            arquivos.CAMINHO_COM_LINK,
+            "caminho com link simbólico ou com parte que não é pasta",
+        )
+        with self.assertRaises(arquivos.ArquivoRecusado) as contexto:
+            with arquivos.abrir_pasta(self.links("XHOSTILX")[0]):
+                pass
+        self.assertEqual(contexto.exception.args, (arquivos.CAMINHO_COM_LINK,))
 
 
 def png(tamanho: tuple[int, int]) -> bytes:

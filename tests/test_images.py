@@ -7,7 +7,7 @@ from unittest import mock
 
 from PIL import Image
 
-from ops_report import generator, images
+from ops_report import arquivos, generator, images
 from tests.apoio import limite_de_tempo, umask
 
 
@@ -168,6 +168,41 @@ class TesteProcessarImagens(BaseComPastas):
     def processar(self, nomes):
         return images.processar_imagens(self.origem, nomes, self.saida)
 
+    def test_pastas_de_saida_e_ancestrais_saem_em_0750_mesmo_com_umask_zero(self):
+        saida = self.raiz / "a" / "b" / "saida"
+        with umask(0):
+            images.processar_imagens(self.origem, [], saida)
+        for pasta in (
+            self.raiz / "a",
+            self.raiz / "a" / "b",
+            saida,
+            saida / "miniaturas",
+        ):
+            with self.subTest(pasta=pasta.name):
+                self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o750)
+
+    def test_metadados_da_foto_de_entrada_nao_passam_para_a_saida(self):
+        exif = Image.Exif()
+        exif[0x010E] = "EXIF-HOSTIL"
+        Image.new("RGB", (50, 50), "red").save(
+            self.origem / "a.jpg",
+            "JPEG",
+            comment="<script>COMENTARIO-HOSTIL</script>\u202e".encode(),
+            exif=exif,
+            icc_profile=b"ICC-HOSTIL" * 10,
+        )
+        resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.rejeicoes, [])
+        for caminho in (self.saida / "a.jpg", self.saida / "miniaturas" / "a.jpg"):
+            with self.subTest(saida=caminho.parent.name):
+                conteudo = caminho.read_bytes()
+                for marca in (b"HOSTIL", b"\xe2\x80\xae", b"Exif"):
+                    self.assertNotIn(marca, conteudo)
+                with Image.open(caminho) as gravada:
+                    self.assertNotIn("comment", gravada.info)
+                    self.assertNotIn("exif", gravada.info)
+                    self.assertNotIn("icc_profile", gravada.info)
+
     def test_grava_jpeg_reduzido_e_miniatura_mantendo_a_proporcao(self):
         salvar(self.origem / "larga.png", "PNG", tamanho=(3200, 1600), modo="RGBA")
         resultado = self.processar(["larga.png"])
@@ -244,7 +279,62 @@ class TesteProcessarImagens(BaseComPastas):
         self.assertEqual([p.nome for p in resultado.processadas], ["b.jpg"])
         self.assertEqual(
             resultado.rejeicoes,
-            [images.RejeicaoImagem("a.jpg", "erro inesperado: RuntimeError")],
+            [images.RejeicaoImagem("a.jpg", images.MOTIVO_ERRO_INESPERADO)],
+        )
+
+    def test_erro_inesperado_registra_so_o_tipo_sem_a_mensagem(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        mensagem = "/home/fulano/segredo.txt \u202e\nERROR falso"
+        with (
+            mock.patch.object(
+                images, "abrir_imagem", side_effect=RuntimeError(mensagem)
+            ),
+            self.assertLogs("ops_report.images", "DEBUG") as logs,
+        ):
+            resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.rejeicoes[0].motivo, "erro inesperado")
+        texto = "\n".join(logs.output)
+        self.assertIn("RuntimeError", texto)
+        for trecho in ("fulano", "segredo", "\u202e", "ERROR falso", "\\u202e"):
+            self.assertNotIn(trecho, texto)
+        self.assertTrue(all(r.exc_info is None for r in logs.records))
+
+    def test_rejeicoes_acima_do_teto_de_log_viram_uma_linha_de_resumo(self):
+        nomes = [f"sumida{i}.jpg" for i in range(5)]
+        with (
+            mock.patch.object(images, "MAX_LINHAS_LOG", 2),
+            self.assertLogs("ops_report.images", "DEBUG") as logs,
+        ):
+            resultado = self.processar(nomes)
+        self.assertEqual(len(resultado.rejeicoes), 5)
+        self.assertEqual(len(logs.records), 3)
+        self.assertIn("3 foto(s) rejeitada(s) sem linha própria", logs.output[-1])
+        self.assertIn("teto de 2", logs.output[-1])
+
+    def test_teto_padrao_de_linhas_de_log(self):
+        self.assertEqual(images.MAX_LINHAS_LOG, 100)
+
+    def test_origem_trocada_por_link_entre_conferencia_e_leitura_e_recusada(self):
+        salvar(self.origem / "a.jpg", "JPEG")
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        salvar(fora / "a.jpg", "JPEG", tamanho=(31, 17))
+        ler_real = images.ler_arquivo_comum
+
+        def trocar_e_ler(caminho, maximo):
+            os.rename(self.origem, self.raiz / "movida")
+            os.symlink(fora, self.origem)
+            return ler_real(caminho, maximo)
+
+        with (
+            mock.patch.object(images, "ler_arquivo_comum", trocar_e_ler),
+            self.assertLogs("ops_report.images", "WARNING"),
+        ):
+            resultado = self.processar(["a.jpg"])
+        self.assertEqual(resultado.processadas, [])
+        self.assertEqual(
+            resultado.rejeicoes,
+            [images.RejeicaoImagem("a.jpg", arquivos.CAMINHO_COM_LINK)],
         )
 
     def test_fotos_acima_do_teto_sao_rejeitadas_sem_tocar_no_disco(self):
@@ -310,6 +400,49 @@ class TesteGravacaoDasSaidas(BaseComPastas):
     def modo(self, caminho: Path) -> int:
         return stat.S_IMODE(caminho.lstat().st_mode)
 
+    def processar_trocando(self, chamada: int, pasta: Path, erro=None):
+        """Na chamada-ésima gravação, troca pasta por um link para outra_fora."""
+        outra_fora = self.raiz / "outra_fora"
+        outra_fora.mkdir()
+        (outra_fora / "a.jpg").write_bytes(b"de fora")
+        movida = self.raiz / "movida"
+        real = images._gravar
+        chamadas = []
+
+        def trocar_e_gravar(*args, **kwargs):
+            chamadas.append(True)
+            if len(chamadas) == chamada:
+                os.rename(pasta, movida)
+                os.symlink(outra_fora, pasta)
+                if erro:
+                    raise erro
+            return real(*args, **kwargs)
+
+        with mock.patch.object(images, "_gravar", trocar_e_gravar):
+            resultado = self.processar()
+        self.assertEqual([p.name for p in outra_fora.iterdir()], ["a.jpg"])
+        self.assertEqual((outra_fora / "a.jpg").read_bytes(), b"de fora")
+        return resultado, movida
+
+    def test_saida_trocada_por_link_depois_de_aberta_nao_desvia_a_gravacao(self):
+        resultado, movida = self.processar_trocando(1, self.saida)
+        self.assertEqual(len(resultado.processadas), 2)
+        for nome in ("a.jpg", "b.jpg", "miniaturas/a.jpg", "miniaturas/b.jpg"):
+            with self.subTest(nome=nome):
+                self.assertTrue((movida / nome).is_file())
+
+    def test_miniaturas_trocada_por_link_depois_de_aberta_nao_desvia(self):
+        resultado, movida = self.processar_trocando(2, self.saida / "miniaturas")
+        self.assertEqual(len(resultado.processadas), 2)
+        self.assertEqual(sorted(p.name for p in movida.iterdir()), ["a.jpg", "b.jpg"])
+
+    def test_falha_na_miniatura_depois_da_troca_nao_apaga_arquivo_fora(self):
+        resultado, movida = self.processar_trocando(
+            2, self.saida, erro=images.ImagemInvalida("falhou")
+        )
+        self.assertEqual([r.nome for r in resultado.rejeicoes], ["a.jpg"])
+        self.assertFalse((movida / "a.jpg").exists())
+
     def test_jpeg_e_miniatura_saem_com_0600_e_pastas_novas_com_0750(self):
         with umask(0):
             [processada] = self.processar(["a.jpg"]).processadas
@@ -359,10 +492,10 @@ class TesteGravacaoDasSaidas(BaseComPastas):
         gravar = images._gravar
         falhas = [erro]
 
-        def gravar_ou_falhar(imagem, lado, destino):
-            if lado == images.LADO_MINIATURA and destino.name == "a.jpg" and falhas:
+        def gravar_ou_falhar(imagem, lado, pasta, nome):
+            if lado == images.LADO_MINIATURA and nome == "a.jpg" and falhas:
                 raise falhas.pop()
-            gravar(imagem, lado, destino)
+            gravar(imagem, lado, pasta, nome)
 
         return mock.patch.object(images, "_gravar", side_effect=gravar_ou_falhar)
 

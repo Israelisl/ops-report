@@ -1,5 +1,9 @@
+import contextlib
 import csv
+import fcntl
 import hashlib
+import io
+import os
 import random
 import re
 import stat
@@ -10,10 +14,11 @@ from collections import Counter
 from dataclasses import fields
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
-from ops_report import generator
+from ops_report import arquivos, generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 from tests.apoio import umask
 
@@ -29,6 +34,11 @@ def hashes(pasta: Path) -> dict[str, str]:
         for arquivo in pasta.rglob("*")
         if arquivo.is_file()
     }
+
+
+def entradas(dados: Path) -> list[str]:
+    """O que há em data/, fora o arquivo de trava do gerador."""
+    return sorted(p.name for p in dados.iterdir() if p.name != generator.ARQUIVO_TRAVA)
 
 
 def ler_csv(pasta: Path) -> list[dict[str, str]]:
@@ -163,12 +173,32 @@ class TesteGerar(unittest.TestCase):
         pasta = self.gerar("a")
         self.assertEqual(hashes(pasta), hashes(self.gerar("b")))
 
-    def test_gerar_de_novo_preserva_arquivos_que_nao_sao_do_gerador(self):
+    def test_gerar_de_novo_substitui_a_pasta_inteira_sem_arquivos_alheios(self):
         pasta = self.gerar("a")
         alheio = pasta / "imagens" / "minha_foto.jpg"
         alheio.write_bytes(b"x")
         self.gerar("a")
-        self.assertTrue(alheio.exists())
+        self.assertFalse(alheio.exists())
+        self.assertEqual(hashes(pasta), hashes(self.gerar("b")))
+        self.assertEqual(entradas(self.raiz), ["a", "b"])
+
+    def test_erro_no_meio_deixa_o_conjunto_anterior_intacto(self):
+        pasta = self.gerar("a", seed=1)
+        antes = hashes(pasta)
+        real = generator._gravar_jpeg
+        chamadas = []
+
+        def disco_cheio(*args):
+            chamadas.append(1)
+            if len(chamadas) == 5:
+                raise OSError(28, "No space left on device")
+            return real(*args)
+
+        with mock.patch.object(generator, "_gravar_jpeg", disco_cheio):
+            with self.assertRaises(OSError):
+                self.gerar("a", seed=2)
+        self.assertEqual(hashes(pasta), antes)
+        self.assertEqual(entradas(self.raiz), ["a"])
 
 
 class TesteMaliciosos(unittest.TestCase):
@@ -244,12 +274,17 @@ class TesteGravacaoSegura(unittest.TestCase):
     def modo(self, caminho: Path) -> int:
         return stat.S_IMODE(caminho.lstat().st_mode)
 
-    def test_com_umask_zero_arquivos_saem_0600_e_pastas_0750(self):
+    def test_com_umask_zero_arquivos_0600_data_0700_e_subpastas_0750(self):
         with umask(0):
             generator.gerar(self.pasta, maliciosos=True)
-        for pasta in (self.raiz / "data", self.pasta, self.pasta / "imagens"):
+        esperados = {
+            self.raiz / "data": 0o700,
+            self.pasta: 0o750,
+            self.pasta / "imagens": 0o750,
+        }
+        for pasta, esperado in esperados.items():
             with self.subTest(pasta=str(pasta.relative_to(self.raiz))):
-                self.assertEqual(self.modo(pasta), 0o750)
+                self.assertEqual(self.modo(pasta), esperado)
         arquivos = [p for p in self.pasta.rglob("*") if p.is_file()]
         self.assertEqual(len(arquivos), 3 + generator.QTD_IMAGENS)
         for arquivo in arquivos:
@@ -269,14 +304,289 @@ class TesteGravacaoSegura(unittest.TestCase):
                 self.assertEqual(alvo.read_bytes(), b"original")
                 self.assertFalse(link.is_symlink())
 
-    def test_pasta_de_imagens_que_e_link_e_recusada(self):
+    def test_imagens_antiga_que_e_link_sai_com_a_pasta_sem_tocar_no_alvo(self):
         fora = self.raiz / "fora"
         fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
         self.pasta.mkdir(parents=True)
         (self.pasta / "imagens").symlink_to(fora)
-        with self.assertRaisesRegex(ValueError, "imagens"):
+        generator.gerar(self.pasta)
+        self.assertFalse((self.pasta / "imagens").is_symlink())
+        self.assertEqual(list(fora.iterdir()), [fora / "f.txt"])
+
+    def test_pasta_de_destino_que_e_link_e_recusada_sem_escrever(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        self.pasta.parent.mkdir(parents=True, exist_ok=True)
+        self.pasta.symlink_to(fora)
+        with self.assertRaisesRegex(ValueError, "pasta de destino"):
             generator.gerar(self.pasta)
         self.assertEqual(list(fora.iterdir()), [])
+
+    def test_pasta_de_destino_que_e_arquivo_e_recusada(self):
+        self.pasta.parent.mkdir(parents=True, exist_ok=True)
+        self.pasta.write_bytes(b"original")
+        with self.assertRaisesRegex(ValueError, "pasta de destino"):
+            generator.gerar(self.pasta)
+        self.assertEqual(self.pasta.read_bytes(), b"original")
+
+    def gerar_trocando(self, funcao: str, subpasta: str | None) -> tuple[Path, Path]:
+        """Na primeira chamada de funcao, troca a pasta nova (ou a subpasta dela) por um link."""
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        movida = self.raiz / "movida"
+        real = getattr(generator, funcao)
+        trocada = []
+
+        def trocar_e_gravar(*args, **kwargs):
+            if not trocada:
+                (nova,) = self.pasta.parent.glob(".input.nova-*")
+                alvo = nova / subpasta if subpasta else nova
+                trocada.append(alvo)
+                os.rename(alvo, movida)
+                os.symlink(fora, alvo)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(generator, funcao, trocar_e_gravar):
+            generator.gerar(self.pasta, maliciosos=True)
+        return movida, trocada[0]
+
+    def test_pasta_nova_trocada_por_link_nao_desvia_a_gravacao_nem_entra(self):
+        with self.assertRaisesRegex(ValueError, "pasta nova"):
+            self.gerar_trocando("gravar_csv", None)
+        movida, fora = self.raiz / "movida", self.raiz / "fora"
+        for saida in self.SAIDAS:
+            with self.subTest(saida=saida):
+                self.assertTrue((movida / saida).is_file())
+        self.assertEqual(list(fora.iterdir()), [])
+        self.assertFalse(self.pasta.exists())
+
+    def test_imagens_trocada_por_link_depois_de_aberta_nao_desvia_a_gravacao(self):
+        movida, _ = self.gerar_trocando("_gravar_jpeg", "imagens")
+        self.assertTrue((movida / "comprovante_001.jpg").is_file())
+        self.assertTrue((movida / generator.FOTO_GIGANTE).is_file())
+        self.assertEqual(list((self.raiz / "fora").iterdir()), [])
+
+
+class TesteTravaDeGeracao(unittest.TestCase):
+    """Duas gerações ao mesmo tempo: a segunda sai com 1 sem tocar em nada."""
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        atual = os.getcwd()
+        self.addCleanup(os.chdir, atual)
+        os.chdir(self.raiz)
+        self.dados = self.raiz / "data"
+        self.trava = self.dados / generator.ARQUIVO_TRAVA
+
+    def main(self) -> tuple[int, str]:
+        erro = io.StringIO()
+        with (
+            contextlib.redirect_stderr(erro),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            codigo = generator.main([])
+        return codigo, erro.getvalue()
+
+    def ocupar_trava(self) -> int:
+        descritor = os.open(self.trava, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, descritor)
+        fcntl.flock(descritor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return descritor
+
+    def test_trava_ocupada_sai_com_1_sem_tocar_em_nada(self):
+        self.assertEqual(self.main()[0], 0)
+        antes = hashes(self.dados / "input")
+        nova = self.dados / ".input.nova-0123abcd"
+        nova.mkdir()
+        (nova / "x.txt").write_bytes(b"outra geracao")
+        self.ocupar_trava()
+        codigo, erro = self.main()
+        self.assertEqual(codigo, 1)
+        self.assertEqual(erro, "dados não gerados: outra geração está em andamento\n")
+        self.assertEqual((nova / "x.txt").read_bytes(), b"outra geracao")
+        self.assertEqual(hashes(self.dados / "input"), antes)
+
+    def test_trava_solta_a_geracao_funciona(self):
+        self.dados.mkdir(mode=0o700)
+        descritor = self.ocupar_trava()
+        self.assertEqual(self.main()[0], 1)
+        fcntl.flock(descritor, fcntl.LOCK_UN)
+        self.assertEqual(self.main()[0], 0)
+        self.assertTrue((self.dados / "input" / "entregas.csv").is_file())
+        self.assertEqual(stat.S_IMODE(self.trava.lstat().st_mode), 0o600)
+
+    def test_trava_que_e_link_ou_pasta_e_recusada_sem_tocar_no_alvo(self):
+        alvo = self.raiz / "alvo.txt"
+        self.dados.mkdir(mode=0o700)
+        for tipo in ("link", "pasta"):
+            with self.subTest(tipo=tipo):
+                alvo.write_bytes(b"original")
+                if tipo == "link":
+                    self.trava.symlink_to(alvo)
+                else:
+                    self.trava.mkdir()
+                codigo, erro = self.main()
+                self.assertEqual(codigo, 1)
+                self.assertEqual(
+                    erro,
+                    "dados não gerados: o arquivo de trava não é um arquivo comum\n",
+                )
+                self.assertEqual(alvo.read_bytes(), b"original")
+                self.assertFalse((self.dados / "input").exists())
+                if tipo == "link":
+                    self.trava.unlink()
+                else:
+                    self.trava.rmdir()
+
+
+class TesteMensagemDeUso(unittest.TestCase):
+    def test_ajuda_avisa_que_data_input_e_substituida_por_inteiro(self):
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(generator.main(["--help"]), 0)
+        texto = " ".join(saida.getvalue().split())
+        self.assertIn("data/input é substituída por inteiro", texto)
+        self.assertIn("arquivos de fora do gerador são apagados", texto)
+
+
+class TesteMontarPasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.dados = Path(temporaria.name)
+        self.fd = os.open(self.dados, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+        rng = random.Random(generator.SEED)
+        self.argumentos = (rng, generator.criar_entregas(rng, 5), ["linha"])
+
+    def montar(self, maliciosos=False) -> str:
+        return generator.montar_pasta(self.fd, "input", *self.argumentos, maliciosos)
+
+    def test_monta_tudo_numa_pasta_nova_fechada(self):
+        with umask(0):
+            nome = self.montar(maliciosos=True)
+        self.assertRegex(nome, r"\.input\.nova-[0-9a-f]{8}")
+        pasta = self.dados / nome
+        self.assertEqual(stat.S_IMODE(pasta.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((pasta / "imagens").stat().st_mode), 0o750)
+        arquivos_ = sorted(str(p.relative_to(pasta)) for p in pasta.rglob("*.*"))
+        self.assertEqual(len(arquivos_), 3 + generator.QTD_IMAGENS)
+        self.assertIn(f"imagens/{generator.FOTO_GIGANTE}", arquivos_)
+        self.assertEqual(sorted(p.name for p in self.dados.iterdir()), [nome])
+
+    def test_erro_no_meio_apaga_a_pasta_nova_e_repassa_o_erro(self):
+        real = generator._gravar_jpeg
+        chamadas = []
+
+        def disco_cheio(*args):
+            chamadas.append(1)
+            if len(chamadas) == 5:
+                raise OSError(28, "No space left on device")
+            return real(*args)
+
+        with mock.patch.object(generator, "_gravar_jpeg", disco_cheio):
+            with self.assertRaises(OSError):
+                self.montar()
+        self.assertEqual(len(chamadas), 5)
+        self.assertEqual(list(self.dados.iterdir()), [])
+
+
+class TesteLimparSobras(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.raiz = Path(temporaria.name)
+        self.dados = self.raiz / "data"
+        self.dados.mkdir()
+        self.fd = os.open(self.dados, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+
+    def sobra(self, nome: str) -> Path:
+        pasta = self.dados / nome
+        (pasta / "imagens").mkdir(parents=True)
+        (pasta / "entregas.csv").write_bytes(b"velho")
+        return pasta
+
+    def test_remove_so_as_sobras_da_pasta_pedida(self):
+        removidas = [
+            self.sobra(".input.antiga-0123abcd"),
+            self.sobra(".input.antiga-ffffffff"),
+        ]
+        mantidas = [
+            self.sobra(nome)
+            for nome in (
+                "input",
+                ".input.antiga-0123ABCD",
+                ".input.antiga-0123abc",
+                ".input.antiga-0123abcde",
+                ".input.antiga-0123abcd\n",
+                "input.antiga-0123abcd",
+                ".output.antiga-0123abcd",
+                ".input.antigaX0123abcd",
+            )
+        ]
+        generator.limpar_sobras(self.fd, "input")
+        for pasta in removidas:
+            with self.subTest(removida=pasta.name):
+                self.assertFalse(pasta.exists())
+        for pasta in mantidas:
+            with self.subTest(mantida=pasta.name):
+                self.assertTrue(pasta.is_dir())
+
+    def test_remove_a_pasta_de_montagem_e_apaga_links_sem_seguir(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        nova = self.sobra(".input.nova-0123abcd")
+        (nova / "imagens" / "link").symlink_to(fora)
+        (nova / "link_arquivo").symlink_to(fora / "f.txt")
+        parecidos = [
+            self.sobra(nome)
+            for nome in (
+                ".input.nova-0123abc",
+                ".input.nova-0123abcde",
+                ".input.nova-0123ABCD",
+                ".input.novas-0123abcd",
+                ".input2.nova-0123abcd",
+            )
+        ]
+        generator.limpar_sobras(self.fd, "input")
+        self.assertFalse(nova.exists())
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+        for pasta in parecidos:
+            with self.subTest(mantida=pasta.name):
+                self.assertTrue(pasta.is_dir())
+
+    def test_sobra_que_e_link_e_recusada_sem_tocar_no_alvo(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        (self.dados / ".input.antiga-0123abcd").symlink_to(fora)
+        with self.assertRaises(arquivos.ArquivoRecusado):
+            generator.limpar_sobras(self.fd, "input")
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+
+    def test_gerar_remove_a_sobra_criada_a_mao(self):
+        sobra = self.sobra(".input.antiga-0123abcd")
+        generator.gerar(self.dados / "input")
+        self.assertFalse(sobra.exists())
+        self.assertTrue((self.dados / "input" / "entregas.csv").is_file())
+
+    def test_gerar_com_sobra_que_e_link_falha_sem_tocar_no_alvo(self):
+        fora = self.raiz / "fora"
+        fora.mkdir()
+        (fora / "f.txt").write_bytes(b"fora")
+        (self.dados / ".input.antiga-0123abcd").symlink_to(fora)
+        with self.assertRaisesRegex(ValueError, "sobra"):
+            generator.gerar(self.dados / "input")
+        self.assertEqual((fora / "f.txt").read_bytes(), b"fora")
+
+    def test_sem_sobras_nao_faz_nada(self):
+        generator.limpar_sobras(self.fd, "input")
+        self.assertEqual(list(self.dados.iterdir()), [])
 
 
 if __name__ == "__main__":

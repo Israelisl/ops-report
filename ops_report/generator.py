@@ -1,8 +1,13 @@
 import argparse
+import contextlib
 import csv
 import io
+import os
 import random
+import re
+import secrets
 import struct
+import sys
 import zlib
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime, time, timedelta
@@ -13,7 +18,15 @@ from string import ascii_uppercase, digits
 
 from PIL import Image, ImageDraw
 
-from ops_report.arquivos import gravacao_atomica
+from ops_report.arquivos import (
+    MODO_DATA,
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+    remover_pasta,
+    travar,
+    trocar_pasta,
+)
 from ops_report.models import STATUS_PERMITIDOS, Entrega
 
 SEED = 42
@@ -25,9 +38,9 @@ QTD_LINHAS_LOG = 300
 QTD_IMAGENS = 20
 PROPORCAO_ERROS = 0.1
 
-MODO_PASTA = 0o750
 LADO_GIGANTE = 20_000
 FOTO_GIGANTE = "comprovante_gigante.png"
+ARQUIVO_TRAVA = ".gerador.trava"
 
 MOTORISTAS = (
     "Ana Souza",
@@ -213,8 +226,8 @@ def criar_png_gigante(lado: int = LADO_GIGANTE) -> bytes:
     )
 
 
-def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
-    with gravacao_atomica(caminho) as binario:
+def gravar_csv(pasta: int, nome: str, entregas: list[Entrega]) -> None:
+    with gravacao_atomica(pasta, nome) as binario:
         arquivo = io.TextIOWrapper(binario, encoding="utf-8", newline="")
         colunas = [campo.name for campo in fields(Entrega)]
         escritor = csv.DictWriter(arquivo, colunas, lineterminator="\n")
@@ -224,23 +237,80 @@ def gravar_csv(caminho: Path, entregas: list[Entrega]) -> None:
         arquivo.detach()
 
 
-def _gravar_bytes(caminho: Path, conteudo: bytes) -> None:
-    with gravacao_atomica(caminho) as arquivo:
+def _gravar_bytes(pasta: int, nome: str, conteudo: bytes) -> None:
+    with gravacao_atomica(pasta, nome) as arquivo:
         arquivo.write(conteudo)
 
 
-def _gravar_jpeg(caminho: Path, imagem: Image.Image) -> None:
-    with gravacao_atomica(caminho) as arquivo:
+def _gravar_jpeg(pasta: int, nome: str, imagem: Image.Image) -> None:
+    with gravacao_atomica(pasta, nome) as arquivo:
         imagem.save(arquivo, "JPEG", quality=80)
 
 
-def _criar_pastas(pasta: Path) -> None:
-    """Cria em 0750 a pasta e as ancestrais que faltam; recusa link no lugar."""
-    for parte in reversed([pasta, *pasta.parents]):
-        if not parte.exists():
-            parte.mkdir(mode=MODO_PASTA, exist_ok=True)
-    if pasta.is_symlink() or not pasta.is_dir():
-        raise ValueError("a pasta de imagens não pode ser link nem arquivo")
+def montar_pasta(
+    dados: int,
+    nome: str,
+    rng: random.Random,
+    entregas: list[Entrega],
+    log: list[str],
+    maliciosos: bool,
+) -> str:
+    """Grava o conjunto numa subpasta nova de dados, em 0700, e devolve o nome.
+
+    Em qualquer erro a subpasta nova é apagada e o erro segue: nada do conjunto
+    pela metade fica para trás.
+    """
+    nova = f".{nome}.nova-{secrets.token_hex(4)}"
+    os.mkdir(nova, mode=MODO_DATA, dir_fd=dados)
+    try:
+        with (
+            abrir_pasta(Path(nova), dentro=dados) as destino,
+            abrir_pasta(Path("imagens"), criar=True, dentro=destino) as imagens,
+        ):
+            gravar_csv(destino, "entregas.csv", entregas)
+            _gravar_bytes(destino, "operacoes.log", ("\n".join(log) + "\n").encode())
+            for numero in range(1, QTD_IMAGENS + 1):
+                _gravar_jpeg(
+                    imagens, _nome_foto(numero), criar_comprovante(rng, numero)
+                )
+            if maliciosos:
+                _gravar_bytes(imagens, FOTO_GIGANTE, criar_png_gigante())
+    except BaseException:
+        with contextlib.suppress(OSError, ArquivoRecusado):
+            remover_pasta(dados, nova)
+        raise
+    return nova
+
+
+def limpar_sobras(dados: int, nome: str) -> None:
+    """Apaga, pelo descritor de dados, as pastas antiga e nova de uma geração interrompida."""
+    sobra = re.compile(rf"\.{re.escape(nome)}\.(antiga|nova)-[0-9a-f]{{8}}")
+    for entrada in os.listdir(dados):
+        if sobra.fullmatch(entrada):
+            remover_pasta(dados, entrada)
+
+
+def _conferir_destino(dados: int, nome: str) -> None:
+    """O destino atual, se existe, precisa ser pasta: link ou arquivo é recusado."""
+    try:
+        with abrir_pasta(Path(nome), dentro=dados):
+            pass
+    except FileNotFoundError:
+        pass
+    except ArquivoRecusado:
+        raise ValueError("a pasta de destino não pode ser link nem arquivo") from None
+
+
+def _abrir(pilha: contextlib.ExitStack, pasta: Path, nome: str, **opcoes) -> int:
+    """Abre (criando se faltar) a pasta uma única vez; link ou arquivo é recusado."""
+    try:
+        return pilha.enter_context(abrir_pasta(pasta, criar=True, **opcoes))
+    except ArquivoRecusado:
+        raise ValueError(f"a pasta {nome} não pode ser link nem arquivo") from None
+    except OSError as erro:
+        raise ValueError(
+            f"a pasta {nome} não pôde ser aberta: {type(erro).__name__}"
+        ) from None
 
 
 def gerar(
@@ -249,30 +319,76 @@ def gerar(
     proporcao_erros: float = PROPORCAO_ERROS,
     maliciosos: bool = False,
 ) -> None:
+    """Substitui pasta inteira pelos dados sintéticos, tudo ou nada.
+
+    O conjunto é montado numa subpasta nova de data/ e só no fim entra no lugar
+    de pasta; a anterior é apagada. Um erro antes da troca deixa o conjunto
+    anterior intacto. data/ é criada em 0700; pasta e imagens/ ficam em 0750.
+    """
     rng = random.Random(seed)  # nosec B311
     entregas = inserir_erros(rng, criar_entregas(rng, QTD_ENTREGAS), proporcao_erros)
     log = criar_log(rng, QTD_LINHAS_LOG)
     if maliciosos:
         entregas += criar_maliciosas(primeiro_id=QTD_ENTREGAS + 1)
 
-    pasta_imagens = pasta / "imagens"
-    _criar_pastas(pasta_imagens)
-    gravar_csv(pasta / "entregas.csv", entregas)
-    _gravar_bytes(pasta / "operacoes.log", ("\n".join(log) + "\n").encode("utf-8"))
-    for numero in range(1, QTD_IMAGENS + 1):
-        _gravar_jpeg(pasta_imagens / _nome_foto(numero), criar_comprovante(rng, numero))
-    if maliciosos:
-        _gravar_bytes(pasta_imagens / FOTO_GIGANTE, criar_png_gigante())
-    else:
-        (pasta_imagens / FOTO_GIGANTE).unlink(missing_ok=True)
+    with contextlib.ExitStack() as pilha:
+        dados = _abrir(pilha, pasta.parent, "de dados", modo=MODO_DATA)
+        try:
+            pilha.enter_context(travar(dados, ARQUIVO_TRAVA))
+        except BlockingIOError:
+            raise ValueError("outra geração está em andamento") from None
+        except ArquivoRecusado:
+            raise ValueError("o arquivo de trava não é um arquivo comum") from None
+        try:
+            limpar_sobras(dados, pasta.name)
+        except ArquivoRecusado:
+            raise ValueError(
+                "a sobra de uma troca anterior não pode ser link"
+            ) from None
+        _conferir_destino(dados, pasta.name)
+        nova = montar_pasta(dados, pasta.name, rng, entregas, log, maliciosos)
+        antiga = f".{pasta.name}.antiga-{secrets.token_hex(4)}"
+        try:
+            havia = trocar_pasta(dados, nova, pasta.name, antiga)
+        except BaseException as erro:
+            with contextlib.suppress(OSError, ArquivoRecusado):
+                remover_pasta(dados, nova)
+            if isinstance(erro, ArquivoRecusado):
+                raise ValueError("a pasta nova foi trocada por link") from None
+            raise
+        if havia:
+            # Se falhar, a próxima execução apaga a sobra.
+            with contextlib.suppress(OSError, ArquivoRecusado):
+                remover_pasta(dados, antiga)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Gera os dados sintéticos de entrada")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Gera os dados sintéticos de entrada",
+        epilog=(
+            "Atenção: data/input é substituída por inteiro a cada execução; "
+            "arquivos de fora do gerador são apagados."
+        ),
+    )
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
     parser.add_argument("--maliciosos", action="store_true")
-    opcoes = parser.parse_args()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as saida:
+        return 0 if saida.code == 0 else 1
     destino = Path("data/input")
-    gerar(destino, opcoes.seed, opcoes.proporcao_erros, opcoes.maliciosos)
+    try:
+        gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
+    except ValueError as erro:
+        print(f"dados não gerados: {erro}", file=sys.stderr)
+        return 1
+    except OSError as erro:
+        print(f"dados não gerados: {type(erro).__name__}", file=sys.stderr)
+        return 1
     print(f"Dados gerados em {destino}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

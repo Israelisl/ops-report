@@ -146,10 +146,61 @@ class TesteLoteMisto(ComArquivo):
             resultado = validar_csv(self.gravar(conteudo), HOJE)
         self.assertEqual([e.id for e in resultado.validas], [1, 3])
         self.assertEqual(
-            resultado.falhas, [FalhaTecnica(3, "erro inesperado: RuntimeError")]
+            resultado.falhas, [FalhaTecnica(3, validation.MOTIVO_ERRO_INESPERADO)]
         )
+        self.assertEqual(validation.MOTIVO_ERRO_INESPERADO, "erro inesperado")
         self.assertIn("linha 3", log.output[0])
+        self.assertIn("RuntimeError", log.output[0])
         self.assertNotIn("Traceback", log.output[0])
+
+    def test_excecao_inesperada_registra_so_o_tipo_sem_a_mensagem(self):
+        mensagem = "/home/fulano/segredo.txt \u202e\nERROR falso"
+        conteudo = "\n".join([CABECALHO, linha(id="1", nf="100000001")])
+        with (
+            mock.patch.object(
+                validation, "validar_semantica", side_effect=RuntimeError(mensagem)
+            ),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            validar_csv(self.gravar(conteudo), HOJE)
+        texto = "\n".join(log.output)
+        self.assertIn("RuntimeError", texto)
+        for trecho in ("fulano", "segredo", "\u202e", "ERROR falso", "\\u202e"):
+            self.assertNotIn(trecho, texto)
+        self.assertTrue(all(r.exc_info is None for r in log.records))
+
+
+class TesteTetoDeLinhasDeLog(ComArquivo):
+    def test_acima_do_teto_vira_uma_linha_de_resumo_e_o_resultado_fica_completo(self):
+        invalidas = [linha(id="abc", nf=f"20000000{i}") for i in range(4)]
+        conteudo = "\n".join([CABECALHO, *invalidas]).encode() + b"\n"
+        conteudo += b"\n".join(
+            linha(id=str(i), nf=f"30000000{i}").encode().replace(b"Ana", b"\xffAna")
+            for i in (8, 9)
+        )
+        with (
+            mock.patch.object(validation, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            resultado = validar_csv(self.gravar(conteudo), HOJE)
+        self.assertEqual(len(resultado.rejeicoes), 4)
+        self.assertEqual(len(resultado.falhas), 2)
+        self.assertEqual(len(log.records), 4)
+        self.assertIn("3 ocorrência(s)", log.output[-1])
+        self.assertIn("teto de 3", log.output[-1])
+
+    def test_no_teto_nao_ha_linha_de_resumo(self):
+        invalidas = [linha(id="abc", nf=f"20000000{i}") for i in range(3)]
+        with (
+            mock.patch.object(validation, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.validation", "DEBUG") as log,
+        ):
+            validar_csv(self.gravar("\n".join([CABECALHO, *invalidas])), HOJE)
+        self.assertEqual(len(log.records), 3)
+        self.assertNotIn("teto", "\n".join(log.output))
+
+    def test_teto_padrao(self):
+        self.assertEqual(validation.MAX_LINHAS_LOG, 100)
 
 
 class TesteArquivo(ComArquivo):
@@ -162,10 +213,15 @@ class TesteArquivo(ComArquivo):
         caminho = self.pasta / "grande.csv"
         with caminho.open("wb") as arquivo:
             arquivo.truncate(validation.MAX_BYTES_CSV + 1)
+        abrir_real = os.open
+
+        def so_pastas(nome, flags, *args, **kwargs):
+            if not flags & os.O_DIRECTORY:
+                raise AssertionError("aberto")
+            return abrir_real(nome, flags, *args, **kwargs)
+
         with (
-            mock.patch.object(
-                arquivos.os, "open", side_effect=AssertionError("aberto")
-            ),
+            mock.patch.object(arquivos.os, "open", so_pastas),
             self.assertRaisesRegex(ArquivoInvalido, "bytes"),
         ):
             validar_csv(caminho, HOJE)

@@ -198,6 +198,21 @@ class TestCarregarSmtp(BaseEnv):
         texto = VALIDO_REMOTO.replace(f"SMTP_SENHA={SENHA}\n", "")
         self.assertIn("SMTP_SENHA", self.falha(texto))
 
+    def test_usuario_e_senha_fora_do_ascii_sao_recusados_sem_repetir_o_valor(self):
+        # O smtplib codifica a credencial em ASCII: sem esta recusa, o envio
+        # levantaria UnicodeEncodeError com o caractere da senha na mensagem.
+        for nome, valor in (
+            ("SMTP_SENHA", "senh\u00e1-secreta"),
+            ("SMTP_SENHA", "senha\u00a0secreta"),
+            ("SMTP_USUARIO", "op\u00e9@exemplo.test"),
+        ):
+            with self.subTest(nome=nome, valor=ascii(valor)):
+                atual = SENHA if nome == "SMTP_SENHA" else "ops@exemplo.test"
+                texto = VALIDO_REMOTO.replace(f"{nome}={atual}", f"{nome}={valor}")
+                mensagem = self.falha(texto)
+                self.assertIn(nome, mensagem)
+                self.assertNotIn(valor, mensagem)
+
     def test_credencial_sem_tls_e_recusada(self):
         texto = VALIDO_REMOTO.replace("smtp.exemplo.test", "localhost")
         mensagem = self.falha(texto)

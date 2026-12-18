@@ -152,6 +152,25 @@ class TestePrepararDados(unittest.TestCase):
         self.assertEqual(len(registro.records), 3)
         self.assertIn("'fora.jpg'", registro.output[0])
 
+    def test_miniaturas_fora_acima_do_teto_de_log_viram_uma_linha_de_resumo(self):
+        imagens = ResultadoImagens(
+            processadas=[processada(f"f{i}.jpg", Path("/etc/passwd")) for i in range(5)]
+        )
+        with (
+            mock.patch.object(report_pdf, "MAX_LINHAS_LOG", 3),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as registro,
+        ):
+            dados = preparar(imagens=imagens)
+        self.assertEqual(dados.miniaturas, [])
+        self.assertEqual(len(registro.records), 4)
+        self.assertIn("'f2.jpg'", registro.output[2])
+        self.assertIn(
+            "2 miniatura(s) ignorada(s) sem linha própria", registro.output[3]
+        )
+
+    def test_teto_padrao_de_linhas_de_log(self):
+        self.assertEqual(report_pdf.MAX_LINHAS_LOG, 100)
+
     def test_link_simbolico_na_saida_apontando_para_fora_e_descartado(self):
         temporaria = tempfile.TemporaryDirectory()
         self.addCleanup(temporaria.cleanup)
@@ -479,6 +498,37 @@ class TesteLeituraDasMiniaturas(unittest.TestCase):
         self.assertIn("ArquivoRecusado", avisos[0])
 
 
+class TesteMiniaturaTrocadaDepoisDaConferencia(unittest.TestCase):
+    def test_saida_trocada_por_link_antes_da_leitura_e_ignorada(self):
+        raiz = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saida, fora = raiz / "saida", raiz / "fora"
+        for pasta in (saida, fora):
+            (pasta / "miniaturas").mkdir(parents=True)
+            Image.new("RGB", (20, 10)).save(pasta / "miniaturas" / "a.jpg", "JPEG")
+        ler_real = report_pdf.ler_arquivo_comum
+        lidos = []
+
+        def trocar_e_ler(caminho, maximo):
+            os.rename(saida, raiz / "movida")
+            os.symlink(fora, saida)
+            lidos.append(ler_real(caminho, maximo))
+            return lidos[-1]
+
+        with (
+            mock.patch.object(report_pdf, "ler_arquivo_comum", trocar_e_ler),
+            self.assertLogs("ops_report.report_pdf", "WARNING") as logs,
+        ):
+            [(nome, caminho)] = report_pdf._miniaturas_da_saida(
+                ResultadoImagens(
+                    processadas=[processada("a.jpg", saida / "miniaturas" / "a.jpg")]
+                ),
+                saida,
+            )
+            self.assertIsNone(report_pdf._miniatura(nome, caminho))
+        self.assertEqual(lidos, [])
+        self.assertIn("ArquivoRecusado", "\n".join(logs.output))
+
+
 class TesteDestinoDoPdf(unittest.TestCase):
     """O PDF só é gravado dentro da pasta de relatórios, nunca através de link."""
 
@@ -510,21 +560,34 @@ class TesteDestinoDoPdf(unittest.TestCase):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertFalse(alvo.exists())
 
-    def test_temporario_que_ja_e_link_simbolico_e_recusado(self):
-        alvo = self.fora / "alvo.pdf"
-        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
-        with self.assertRaisesRegex(ValueError, "link simbólico"):
-            report_pdf.gerar_pdf(preparar(), self.pasta)
-        self.assertFalse(alvo.exists())
-        self.assertFalse((self.pasta / self.nome).exists())
+    def test_link_antigo_com_nome_fixo_nao_impede_o_pdf_nem_e_tocado(self):
+        for alvo in (self.fora / "alvo.pdf", self.pasta / "outro.pdf"):
+            with self.subTest(alvo=alvo.parent.name):
+                alvo.write_bytes(b"original")
+                link = self.pasta / f"{self.nome}.tmp"
+                link.symlink_to(alvo)
+                try:
+                    caminho = report_pdf.gerar_pdf(preparar(), self.pasta)
+                    self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(alvo.read_bytes(), b"original")
+                finally:
+                    link.unlink()
+                    (self.pasta / self.nome).unlink(missing_ok=True)
 
-    def test_temporario_que_ja_e_link_para_dentro_da_pasta_tambem_e_recusado(self):
-        alvo = self.pasta / "outro.pdf"
+    def test_link_com_o_nome_sorteado_e_recusado_sem_escrever_no_alvo(self):
+        alvo = self.fora / "alvo.pdf"
         alvo.write_bytes(b"original")
-        (self.pasta / f"{self.nome}.tmp").symlink_to(alvo)
-        with self.assertRaisesRegex(ValueError, "link simbólico"):
+        (self.pasta / f"{self.nome}.0badcafe.tmp").symlink_to(alvo)
+        with (
+            mock.patch(
+                "ops_report.arquivos.secrets.token_hex", return_value="0badcafe"
+            ),
+            self.assertRaisesRegex(ValueError, "já existe"),
+        ):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
+        self.assertFalse((self.pasta / self.nome).exists())
 
     def test_temporario_existente_nao_e_sobrescrito(self):
         # Um hardlink com o nome do .tmp apontaria para um arquivo de fora.
@@ -539,6 +602,21 @@ class TesteDestinoDoPdf(unittest.TestCase):
         ):
             report_pdf.gerar_pdf(preparar(), self.pasta)
         self.assertEqual(alvo.read_bytes(), b"original")
+
+    def test_pasta_trocada_por_link_depois_da_conferencia_e_recusada(self):
+        abrir_real = report_pdf.abrir_pasta
+
+        def trocar_e_abrir(pasta, **kwargs):
+            os.rename(self.pasta, self.raiz / "movida")
+            os.symlink(self.fora, self.pasta)
+            return abrir_real(pasta, **kwargs)
+
+        with (
+            mock.patch.object(report_pdf, "abrir_pasta", trocar_e_abrir),
+            self.assertRaisesRegex(ValueError, "pasta de relatórios"),
+        ):
+            report_pdf.gerar_pdf(preparar(), self.pasta)
+        self.assertEqual(list(self.fora.iterdir()), [])
 
     def test_pdf_sai_com_modo_0600_mesmo_com_umask_zero(self):
         with umask(0):

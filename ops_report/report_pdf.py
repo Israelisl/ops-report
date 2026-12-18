@@ -1,3 +1,4 @@
+import contextlib
 import io
 import logging
 from dataclasses import dataclass
@@ -22,7 +23,12 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ops_report.arquivos import gravacao_atomica, ler_arquivo_comum
+from ops_report.arquivos import (
+    ArquivoRecusado,
+    abrir_pasta,
+    gravacao_atomica,
+    ler_arquivo_comum,
+)
 from ops_report.images import ResultadoImagens
 from ops_report.models import RUN_ID, Rejeicao, texto_visivel
 from ops_report.validation import ResultadoValidacao
@@ -32,6 +38,7 @@ logger = logging.getLogger(__name__)
 # Limites para o PDF continuar legível e pequeno mesmo com o CSV no máximo.
 MAX_REJEICOES_PDF = 500
 MAX_MINIATURAS = 40
+MAX_LINHAS_LOG = 100
 # A miniatura gravada tem 200 px de lado e poucos KB; o teto é folgado.
 MAX_BYTES_MINIATURA = 1024 * 1024
 # O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
@@ -119,14 +126,23 @@ def _miniaturas_da_saida(
     """
     base = saida_imagens.resolve()
     aceitas = []
+    ignoradas = 0
     for processada in imagens.processadas:
         caminho = processada.miniatura.resolve()
         if not caminho.is_relative_to(base):
-            logger.warning(
-                "miniatura %r ignorada: fora da pasta de saída", processada.nome
-            )
+            if ignoradas < MAX_LINHAS_LOG:
+                logger.warning(
+                    "miniatura %r ignorada: fora da pasta de saída", processada.nome
+                )
+            ignoradas += 1
             continue
         aceitas.append((processada.nome, caminho))
+    if (excedente := ignoradas - MAX_LINHAS_LOG) > 0:
+        logger.warning(
+            "%d miniatura(s) ignorada(s) sem linha própria no log: teto de %d",
+            excedente,
+            MAX_LINHAS_LOG,
+        )
     return aceitas
 
 
@@ -228,7 +244,7 @@ def _secao_miniaturas(dados: DadosRelatorio) -> list:
     story: list = [_p("Comprovantes", "Heading2")]
     celulas = [
         celula
-        for nome, caminho in dados.miniaturas
+        for nome, caminho in dados.miniaturas[:MAX_MINIATURAS]
         if (celula := _miniatura(nome, caminho)) is not None
     ]
     if celulas:
@@ -260,22 +276,18 @@ def montar_story(dados: DadosRelatorio) -> list:
     ]
 
 
-def destino_pdf(pasta: Path, nome: str) -> tuple[Path, Path]:
-    """Devolve o caminho final e o temporário do PDF, ambos dentro da pasta.
+def destino_pdf(pasta: Path, nome: str) -> Path:
+    """Devolve o caminho final do PDF, dentro da pasta.
 
     O resolve() segue links simbólicos: um link com o nome do PDF que aponte
-    para fora da pasta é recusado. O temporário não pode já ser link nenhum,
-    nem para dentro da pasta, porque o ReportLab gravaria através dele.
+    para fora da pasta é recusado. O temporário é sorteado e criado com
+    O_EXCL por gravacao_atomica, que recusa qualquer coisa já no lugar.
     """
     base = pasta.resolve()
     caminho = base / nome
-    temporario = caminho.with_name(caminho.name + ".tmp")
-    if temporario.is_symlink():
-        raise ValueError("arquivo temporário do PDF já é um link simbólico")
-    for alvo in (caminho, temporario):
-        if not alvo.resolve().is_relative_to(base):
-            raise ValueError("destino do PDF fora da pasta de relatórios")
-    return caminho, temporario
+    if not caminho.resolve().is_relative_to(base):
+        raise ValueError("destino do PDF fora da pasta de relatórios")
+    return caminho
 
 
 def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
@@ -286,7 +298,7 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     com O_CREAT | O_EXCL: se algo já existe com esse nome, mesmo um link
     criado depois da conferência ou um hardlink, nada é sobrescrito.
     """
-    caminho, _ = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
+    caminho = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
 
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
@@ -294,8 +306,22 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
         )
 
+    with contextlib.ExitStack() as pilha:
+        try:
+            descritor = pilha.enter_context(abrir_pasta(caminho.parent))
+        except ArquivoRecusado:
+            raise ValueError("pasta de relatórios com link no caminho") from None
+        except OSError as erro:
+            raise ValueError(
+                f"pasta de relatórios não pôde ser aberta: {type(erro).__name__}"
+            ) from None
+        _gravar_pdf(descritor, caminho.name, dados, rodape)
+    return caminho
+
+
+def _gravar_pdf(pasta: int, nome: str, dados: DadosRelatorio, rodape) -> None:
     try:
-        with gravacao_atomica(caminho) as arquivo:
+        with gravacao_atomica(pasta, nome) as arquivo:
             documento = SimpleDocTemplate(
                 arquivo,
                 pagesize=A4,
@@ -311,4 +337,3 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             )
     except FileExistsError:
         raise ValueError("arquivo temporário do PDF já existe") from None
-    return caminho

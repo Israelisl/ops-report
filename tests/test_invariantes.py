@@ -1,4 +1,5 @@
 import ast
+import re
 import subprocess  # nosec B404
 import tempfile
 import unicodedata
@@ -8,6 +9,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 PACOTE = RAIZ / "ops_report"
 UNICO_COM_ARQUIVO = "arquivos.py"
+UNICO_COM_RANDOM = "generator.py"
 
 # (arquivo, chamada) -> justificativa. Fica vazio sempre que der.
 EXCECOES_ARQUIVO = {
@@ -17,12 +19,54 @@ EXCECOES_ARQUIVO = {
     ),
 }
 
-CHAMADAS_DE_ARQUIVO = {"open", "os.open", "os.fdopen"}
-METODOS_DE_ARQUIVO = {"open", "read_text", "read_bytes", "write_text", "write_bytes"}
+CHAMADAS_DE_ARQUIVO = {
+    "open",
+    "io.open",
+    "codecs.open",
+    "os.open",
+    "os.fdopen",
+    "os.stat",
+    "os.lstat",
+    "os.replace",
+    "os.rename",
+    "os.chmod",
+}
+METODOS_DE_ARQUIVO = {
+    "open",
+    "read_text",
+    "read_bytes",
+    "write_text",
+    "write_bytes",
+    "touch",
+}
 MODULOS_DE_ARQUIVO = {"tempfile", "shutil"}
 PROIBIDAS = {"os.system", "eval", "exec", "yaml.load"}
+IDENTIDADE_DA_MAQUINA = {
+    "gethostname",
+    "getfqdn",
+    "gethostbyaddr",
+    "platform.node",
+    "platform.uname",
+    "os.uname",
+    "uname",
+}
+SMTP = {"SMTP", "SMTP_SSL", "LMTP"}
+SUBPROCESSO = {"run", "call", "check_call", "check_output"}
+HTTP = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 CATEGORIAS_PROIBIDAS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn"}
 CONTROLES_PERMITIDOS = {"\n", "\r", "\t"}
+NIVEIS_DE_LOG = {"debug", "info", "warning", "error", "critical", "exception", "log"}
+TETOS_DE_LOG = {"MAX_LINHAS_LOG"}
+# Formas aceitas de citar a exceção no log: o tipo, o motivo constante
+# (ArquivoRecusado, MensagemInvalida, ImagemInvalida) e o tipo com o código SMTP.
+DESCRITORES_DE_ERRO = {"_descrever"}
+# Classe -> posição do motivo no construtor.
+MOTIVOS = {"Rejeicao": 3, "RejeicaoImagem": 1, "FalhaTecnica": 1, "ImagemInvalida": 0}
+NOME_DE_SEGREDO = re.compile(
+    r"senha|password|passwd|token|segredo|secret|chave|api_?key|credencia", re.I
+)
+COMPREENSOES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+DEFINICOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def _nome(no: ast.AST) -> str:
@@ -37,6 +81,311 @@ def _palavra_chave(chamada: ast.Call, nome: str) -> ast.keyword | None:
     return next((k for k in chamada.keywords if k.arg == nome), None)
 
 
+def _eh_log(no: ast.AST) -> bool:
+    return (
+        isinstance(no, ast.Call)
+        and isinstance(no.func, ast.Attribute)
+        and no.func.attr in NIVEIS_DE_LOG
+        and _nome(no.func.value) in ("logger", "logging")
+    )
+
+
+def _constante(no: ast.AST) -> bool:
+    """Literal, NOME_EM_MAIUSCULAS ou conta só com eles."""
+    if isinstance(no, ast.Constant):
+        return True
+    if isinstance(no, ast.Name):
+        return no.id.isupper()
+    if isinstance(no, ast.BinOp):
+        return _constante(no.left) and _constante(no.right)
+    if isinstance(no, ast.UnaryOp):
+        return _constante(no.operand)
+    return False
+
+
+def _iteravel_com_teto(no: ast.AST) -> bool:
+    """range(...) de constantes ou fatia [:CONSTANTE]."""
+    if isinstance(no, ast.Call) and _nome(no.func) == "range":
+        return all(_constante(a) for a in no.args)
+    if isinstance(no, ast.Subscript) and isinstance(no.slice, ast.Slice):
+        fatia = no.slice
+        return (
+            fatia.upper is not None
+            and _constante(fatia.upper)
+            and (fatia.lower is None or _constante(fatia.lower))
+            and fatia.step is None
+        )
+    return False
+
+
+def _cita_teto(no: ast.AST) -> bool:
+    return any(isinstance(n, ast.Name) and n.id in TETOS_DE_LOG for n in ast.walk(no))
+
+
+def _logs_em_contexto(raiz: ast.AST):
+    """Gera (chamada, em_laco_sem_teto) para cada chamada, sem entrar em def."""
+
+    def visitar(no: ast.AST, em_laco: bool):
+        if isinstance(no, ast.Call):
+            yield no, em_laco
+        if isinstance(no, (ast.For, ast.AsyncFor)):
+            yield from visitar(no.target, em_laco)
+            yield from visitar(no.iter, em_laco)
+            dentro = em_laco or not _iteravel_com_teto(no.iter)
+            for filho in no.body + no.orelse:
+                yield from visitar(filho, dentro)
+            return
+        if isinstance(no, ast.While):
+            yield from visitar(no.test, em_laco)
+            for filho in no.body + no.orelse:
+                yield from visitar(filho, True)
+            return
+        if isinstance(no, COMPREENSOES):
+            dentro = em_laco or not all(
+                _iteravel_com_teto(g.iter) for g in no.generators
+            )
+            for gerador in no.generators:
+                yield from visitar(gerador.iter, em_laco)
+                for condicao in gerador.ifs:
+                    yield from visitar(condicao, dentro)
+            for nome in ("elt", "key", "value"):
+                if hasattr(no, nome):
+                    yield from visitar(getattr(no, nome), dentro)
+            return
+        if isinstance(no, ast.If) and _cita_teto(no.test):
+            yield from visitar(no.test, em_laco)
+            for filho in no.body:
+                yield from visitar(filho, False)
+            for filho in no.orelse:
+                yield from visitar(filho, em_laco)
+            return
+        for filho in ast.iter_child_nodes(no):
+            if not isinstance(filho, DEFINICOES):
+                yield from visitar(filho, em_laco)
+
+    for no in raiz.body if isinstance(raiz, DEFINICOES) else [raiz]:
+        yield from visitar(no, False)
+
+
+def _funcoes_que_registram(arvore: ast.AST) -> set[str]:
+    """Funções que chamam o logger (ou outra destas) fora de um if com teto."""
+    funcoes = [
+        no
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    registram: set[str] = set()
+    mudou = True
+    while mudou:
+        mudou = False
+        for funcao in funcoes:
+            if funcao.name in registram:
+                continue
+            for chamada in _logs_sem_teto(funcao):
+                if _eh_log(chamada) or _nome(chamada.func) in registram:
+                    registram.add(funcao.name)
+                    mudou = True
+                    break
+    return registram
+
+
+def _logs_sem_teto(raiz: ast.AST):
+    """Chamadas da função que não estão sob um if com teto."""
+
+    def visitar(no: ast.AST):
+        if isinstance(no, ast.Call):
+            yield no
+        if isinstance(no, ast.If) and _cita_teto(no.test):
+            yield from visitar(no.test)
+            for filho in no.orelse:
+                yield from visitar(filho)
+            return
+        for filho in ast.iter_child_nodes(no):
+            if not isinstance(filho, DEFINICOES):
+                yield from visitar(filho)
+
+    for no in raiz.body:
+        yield from visitar(no)
+
+
+def violacoes_log_em_laco(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    registram = _funcoes_que_registram(arvore)
+    escopos = [arvore] + [
+        no
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    achados = []
+    for escopo in escopos:
+        for chamada, em_laco in _logs_em_contexto(escopo):
+            nome = _nome(chamada.func)
+            if em_laco and (_eh_log(chamada) or nome in registram):
+                achados.append((chamada, "log em laço sem teto", nome))
+    return achados
+
+
+def _uso_aceito_do_erro(no: ast.Name, pais: dict) -> bool:
+    pai = pais.get(no)
+    if isinstance(pai, ast.Attribute) and pai.attr == "motivo":
+        return True
+    if isinstance(pai, ast.Call) and no in pai.args:
+        if _nome(pai.func) in DESCRITORES_DE_ERRO:
+            return True
+        avo = pais.get(pai)
+        return (
+            _nome(pai.func) == "type"
+            and isinstance(avo, ast.Attribute)
+            and avo.attr == "__name__"
+        )
+    return False
+
+
+def violacoes_erro_no_log(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    pais = {
+        filho: pai for pai in ast.walk(arvore) for filho in ast.iter_child_nodes(pai)
+    }
+    achados = []
+    for no in ast.walk(arvore):
+        if not _eh_log(no):
+            continue
+        if no.func.attr == "exception":
+            achados.append((no, "exceção no log", _nome(no.func)))
+        for chave in no.keywords:
+            if chave.arg in ("exc_info", "stack_info") and not (
+                isinstance(chave.value, ast.Constant) and not chave.value.value
+            ):
+                achados.append((no, "exceção no log", chave.arg))
+        manipuladores = []
+        ancestral = pais.get(no)
+        while ancestral is not None and not isinstance(ancestral, DEFINICOES):
+            if isinstance(ancestral, ast.ExceptHandler) and ancestral.name:
+                manipuladores.append(ancestral.name)
+            ancestral = pais.get(ancestral)
+        argumentos = no.args + [k.value for k in no.keywords]
+        for argumento in argumentos:
+            for nome in ast.walk(argumento):
+                if (
+                    isinstance(nome, ast.Name)
+                    and nome.id in manipuladores
+                    and not _uso_aceito_do_erro(nome, pais)
+                ):
+                    achados.append((no, "exceção no log", nome.id))
+    return achados
+
+
+def _motivo_montado(no: ast.AST) -> bool:
+    if isinstance(no, (ast.JoinedStr, ast.BinOp)):
+        return True
+    if isinstance(no, ast.Call):
+        metodo = no.func.attr if isinstance(no.func, ast.Attribute) else None
+        return _nome(no.func) in ("str", "repr", "format") or metodo in (
+            "format",
+            "join",
+        )
+    return False
+
+
+def _argumento(chamada: ast.Call, posicao: int, nome: str) -> ast.AST | None:
+    if posicao < len(chamada.args):
+        return chamada.args[posicao]
+    chave = _palavra_chave(chamada, nome)
+    return chave.value if chave else None
+
+
+def violacoes_motivo(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """Motivo montado em tempo de execução, direto ou por função que o repassa."""
+    posicoes = {classe: (i, "motivo") for classe, i in MOTIVOS.items()}
+    funcoes = [n for n in ast.walk(arvore) if isinstance(n, ast.FunctionDef)]
+    mudou = True
+    while mudou:
+        mudou = False
+        for funcao in funcoes:
+            if funcao.name in posicoes:
+                continue
+            parametros = [a.arg for a in funcao.args.args]
+            for chamada in ast.walk(funcao):
+                if not isinstance(chamada, ast.Call):
+                    continue
+                alvo = posicoes.get(_nome(chamada.func).rpartition(".")[2])
+                valor = alvo and _argumento(chamada, *alvo)
+                if isinstance(valor, ast.Name) and valor.id in parametros:
+                    posicoes[funcao.name] = (parametros.index(valor.id), valor.id)
+                    mudou = True
+                    break
+    achados = []
+    for chamada in ast.walk(arvore):
+        if not isinstance(chamada, ast.Call):
+            continue
+        nome = _nome(chamada.func).rpartition(".")[2]
+        if nome in posicoes:
+            valor = _argumento(chamada, *posicoes[nome])
+            if valor is not None and _motivo_montado(valor):
+                achados.append((chamada, "motivo não constante", nome))
+    return achados
+
+
+def _eh_dois(no: ast.AST | None) -> bool:
+    return isinstance(no, ast.Constant) and no.value == 2 and type(no.value) is int
+
+
+def violacoes_codigo_dois(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    """O código 2 ("concluído com rejeições") só sai da função executar."""
+    pais = {
+        filho: pai for pai in ast.walk(arvore) for filho in ast.iter_child_nodes(pai)
+    }
+    achados = []
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Return) and _eh_dois(no.value):
+            forma = "return 2"
+        elif isinstance(no, ast.Call) and _nome(no.func) in (
+            "sys.exit",
+            "exit",
+            "SystemExit",
+            "os._exit",
+        ):
+            if not (no.args and _eh_dois(no.args[0])):
+                continue
+            forma = f"{_nome(no.func)}(2)"
+        else:
+            continue
+        funcao = pais.get(no)
+        while funcao is not None and not isinstance(funcao, DEFINICOES):
+            funcao = pais.get(funcao)
+        if getattr(funcao, "name", None) != "executar":
+            achados.append((no, "código 2 fora do executar", forma))
+    return achados
+
+
+def violacoes_segredo_no_repr(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
+    achados = []
+    for classe in ast.walk(arvore):
+        if not isinstance(classe, ast.ClassDef) or not any(
+            _nome(d.func if isinstance(d, ast.Call) else d).endswith("dataclass")
+            for d in classe.decorator_list
+        ):
+            continue
+        for campo in classe.body:
+            if not (
+                isinstance(campo, ast.AnnAssign)
+                and isinstance(campo.target, ast.Name)
+                and NOME_DE_SEGREDO.search(campo.target.id)
+            ):
+                continue
+            valor = campo.value
+            repr_ = (
+                _palavra_chave(valor, "repr")
+                if isinstance(valor, ast.Call) and _nome(valor.func).endswith("field")
+                else None
+            )
+            if not (
+                repr_
+                and isinstance(repr_.value, ast.Constant)
+                and repr_.value.value is False
+            ):
+                achados.append((campo, "segredo sem repr=False", campo.target.id))
+    return achados
+
+
 def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     """Lista "arquivo:linha: regra (chamada)" de cada violação no código-fonte."""
     achados = []
@@ -44,11 +393,36 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
     def acusar(no: ast.AST, regra: str, chamada: str) -> None:
         achados.append(f"{arquivo}:{no.lineno}: {regra} ({chamada})")
 
-    for no in ast.walk(ast.parse(fonte)):
+    arvore = ast.parse(fonte)
+    gravacoes = {
+        item.optional_vars.id
+        for no in ast.walk(arvore)
+        if isinstance(no, (ast.With, ast.AsyncWith))
+        for item in no.items
+        if isinstance(item.context_expr, ast.Call)
+        and _nome(item.context_expr.func).rpartition(".")[2] == "gravacao_atomica"
+        and isinstance(item.optional_vars, ast.Name)
+    }
+    for no, regra, chamada in (
+        violacoes_log_em_laco(arvore)
+        + violacoes_erro_no_log(arvore)
+        + violacoes_motivo(arvore)
+        + violacoes_codigo_dois(arvore)
+        + violacoes_segredo_no_repr(arvore)
+    ):
+        acusar(no, regra, chamada)
+    for no in ast.walk(arvore):
         if isinstance(no, (ast.Import, ast.ImportFrom)):
             modulos = [a.name for a in no.names] + [getattr(no, "module", "") or ""]
             if any(m.split(".")[0] == "pickle" for m in modulos):
                 acusar(no, "pickle", "import")
+            if arquivo != UNICO_COM_RANDOM and any(
+                m.split(".")[0] == "random" for m in modulos
+            ):
+                acusar(no, "random fora do gerador", "import")
+            continue
+        if isinstance(no, ast.Assert):
+            acusar(no, "assert no pacote", "assert")
             continue
         if not isinstance(no, ast.Call):
             continue
@@ -63,6 +437,27 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
                 acusar(no, "arquivo fora de arquivos.py", nome)
         if metodo == "mkdir" and _palavra_chave(no, "mode") is None:
             acusar(no, "mkdir sem mode", nome)
+        pais_criadas = _palavra_chave(no, "parents")
+        if (
+            arquivo != UNICO_COM_ARQUIVO
+            and metodo == "mkdir"
+            and pais_criadas is not None
+            and not (
+                isinstance(pais_criadas.value, ast.Constant)
+                and not pais_criadas.value.value
+            )
+        ):
+            acusar(no, "mkdir(parents=True) fora de arquivos.py", nome)
+        if (
+            arquivo != UNICO_COM_ARQUIVO
+            and metodo == "save"
+            and not (
+                no.args
+                and isinstance(no.args[0], ast.Name)
+                and no.args[0].id in gravacoes
+            )
+        ):
+            acusar(no, "save fora de gravacao_atomica", nome)
         shell = _palavra_chave(no, "shell")
         if shell is not None and not (
             isinstance(shell.value, ast.Constant) and shell.value.value is False
@@ -70,9 +465,23 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
             acusar(no, "shell=True", nome)
         if nome in PROIBIDAS or nome.split(".")[0] == "pickle":
             acusar(no, "chamada proibida", nome)
-        if nome.endswith("smtplib.SMTP") or nome in ("SMTP", "SMTP_SSL"):
+        ultimo = nome.rpartition(".")[2]
+        if ultimo in SMTP:
             if _palavra_chave(no, "local_hostname") is None:
                 acusar(no, "SMTP sem local_hostname", nome)
+        if nome in IDENTIDADE_DA_MAQUINA or nome.endswith(
+            (".gethostname", ".getfqdn", ".gethostbyaddr")
+        ):
+            acusar(no, "identidade da máquina", nome)
+        if ultimo == "make_msgid" and _palavra_chave(no, "domain") is None:
+            acusar(no, "identidade da máquina", nome)
+        if _palavra_chave(no, "timeout") is None and (
+            ultimo in SMTP
+            or ultimo == "urlopen"
+            or (nome.startswith("subprocess.") and ultimo in SUBPROCESSO)
+            or (nome.startswith(("requests.", "httpx.")) and ultimo in HTTP)
+        ):
+            acusar(no, "sem timeout", nome)
     return achados
 
 
@@ -144,14 +553,53 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             "p.write_bytes(b'a')",
             "tempfile.mkstemp()",
             "shutil.copy('a', 'b')",
+            "io.open('x')",
+            "codecs.open('x')",
+            "os.stat('x')",
+            "os.lstat('x')",
+            "os.replace('a', 'b')",
+            "os.rename('a', 'b')",
+            "os.chmod('x', 0o600)",
+            "Path('x').touch()",
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "arquivo fora de arquivos.py")
         self.nao_acusa("open('x')", arquivo=UNICO_COM_ARQUIVO)
+        self.nao_acusa("os.replace('a', 'b')", arquivo=UNICO_COM_ARQUIVO)
+
+    def test_a2_save_e_mkdir_com_pais_fora_de_arquivos(self):
+        for fonte in (
+            "imagem.save('saida.jpg', 'JPEG')",
+            "imagem.save(caminho)",
+            "imagem.save(destino / 'x.jpg')",
+            "with open_x(p) as arquivo:\n    imagem.save(arquivo)",
+            "imagem.save()",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "save fora de gravacao_atomica")
+        self.nao_acusa(
+            "with gravacao_atomica(pasta, nome) as arquivo:\n"
+            "    imagem.save(arquivo, 'JPEG')"
+        )
+        self.nao_acusa(
+            "with arquivos.gravacao_atomica(pasta, nome) as saida:\n    img.save(saida)"
+        )
+        for fonte in (
+            "Path('x').mkdir(mode=0o750, parents=True)",
+            "pasta.mkdir(mode=0o750, exist_ok=True, parents=1)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "mkdir(parents=True) fora de arquivos.py")
+        self.nao_acusa("Path('x').mkdir(mode=0o750, parents=False)")
+        self.nao_acusa(
+            "Path('x').mkdir(mode=0o750, parents=True)", arquivo=UNICO_COM_ARQUIVO
+        )
 
     def test_b_mkdir_sem_mode(self):
         self.acusa("Path('x').mkdir(parents=True)", "mkdir sem mode")
-        self.nao_acusa("Path('x').mkdir(mode=0o750, parents=True)")
+        self.nao_acusa(
+            "Path('x').mkdir(mode=0o750, parents=True)", arquivo=UNICO_COM_ARQUIVO
+        )
 
     def test_c_chamadas_perigosas(self):
         for fonte in (
@@ -165,11 +613,53 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         ):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, "")
-        self.nao_acusa("subprocess.run(['ls'], shell=False)")
+        self.nao_acusa("subprocess.run(['ls'], shell=False, timeout=5)")
 
     def test_d_smtp_sem_local_hostname(self):
-        self.acusa("smtplib.SMTP('h', 25)", "SMTP sem local_hostname")
-        self.nao_acusa("smtplib.SMTP('h', 25, local_hostname='exemplo.com')")
+        self.acusa("smtplib.SMTP('h', 25, timeout=5)", "SMTP sem local_hostname")
+        self.acusa("SMTP_SSL('h', timeout=5)", "SMTP sem local_hostname")
+        self.nao_acusa("smtplib.SMTP('h', 25, local_hostname='exemplo.com', timeout=5)")
+
+    def test_d2_identidade_da_maquina(self):
+        regra = "identidade da máquina"
+        for fonte in (
+            "socket.gethostname()",
+            "socket.getfqdn()",
+            "gethostname()",
+            "socket.gethostbyaddr('127.0.0.1')",
+            "platform.node()",
+            "platform.uname()",
+            "os.uname()",
+            "make_msgid()",
+            "email.utils.make_msgid(idstring='x')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        self.nao_acusa("make_msgid(domain='exemplo.com')")
+
+    def test_d3_chamada_externa_sem_timeout(self):
+        for fonte in (
+            "smtplib.SMTP('h', 25, local_hostname='d')",
+            "SMTP_SSL('h', local_hostname='d')",
+            "urllib.request.urlopen(url)",
+            "urlopen(url)",
+            "requests.get(url)",
+            "requests.post(url, json=d)",
+            "httpx.request('GET', url)",
+            "subprocess.run(['ls'])",
+            "subprocess.check_output(['ls'])",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "sem timeout")
+        for fonte in (
+            "smtplib.SMTP('h', 25, local_hostname='d', timeout=10)",
+            "urlopen(url, timeout=5)",
+            "requests.get(url, timeout=5)",
+            "subprocess.run(['ls'], timeout=5)",
+            "dados.get('chave')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
 
     def test_e_caractere_invisivel_em_texto(self):
         exemplos = [
@@ -189,6 +679,151 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
                     achados = violacoes_texto("exemplo.md", caminho.read_text("utf-8"))
                 self.assertEqual(achados, [f"exemplo.md:1: U+{ord(caractere):04X}"])
         self.assertEqual(violacoes_texto("ok.md", "a\tb\r\nc\n"), [])
+
+    def test_f_log_em_laco_sem_teto(self):
+        regra = "log em laço sem teto"
+        for fonte in (
+            "for x in itens:\n    logger.warning('%r', x)",
+            "while ler():\n    logger.info('a')",
+            "[logger.info('%r', x) for x in itens]",
+            "for x in itens:\n    if x:\n        logging.error('a')",
+            "def avisar(x):\n    logger.warning('%r', x)\n"
+            "for x in itens:\n    avisar(x)",
+            "def avisar(x):\n    logger.warning('%r', x)\n"
+            "def repassar(x):\n    avisar(x)\n"
+            "def f(itens):\n    return [repassar(x) for x in itens]",
+            "for x in itens[:n]:\n    logger.info('a')",
+            "for i in range(len(itens)):\n    logger.info('a')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "for x in itens:\n    if n < MAX_LINHAS_LOG:\n        logger.info('a')",
+            "def avisar(r, x):\n    if len(r) < MAX_LINHAS_LOG:\n"
+            "        logger.warning('%r', x)\n"
+            "for x in itens:\n    avisar(r, x)",
+            "for t in range(1, TENTATIVAS + 1):\n    logger.warning('a')",
+            "for x in itens[:MAX_ITENS]:\n    logger.info('a')",
+            "for x in itens:\n    contar(x)\nlogger.info('fim')",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_g_excecao_no_log(self):
+        regra = "exceção no log"
+
+        def em_except(chamada: str) -> str:
+            return f"try:\n    f()\nexcept Exception as erro:\n    {chamada}"
+
+        for chamada in (
+            "logger.warning('%s', erro)",
+            "logger.warning('%r', erro)",
+            "logger.error('%s', str(erro))",
+            "logger.error('%s', repr(erro))",
+            "logger.error(f'falhou: {erro}')",
+            "logger.error('falhou: ' + str(erro))",
+            "logger.info('%s', erro.args[0])",
+            "logger.info('%s', outro(erro))",
+            "logger.exception('falhou')",
+            "logger.error('falhou', exc_info=True)",
+            "logger.error('falhou', exc_info=erro)",
+        ):
+            with self.subTest(chamada=chamada):
+                self.acusa(em_except(chamada), regra)
+        for chamada in (
+            "logger.warning('%s', type(erro).__name__)",
+            "logger.warning('%s', erro.motivo)",
+            "logger.warning('%s', _descrever(erro))",
+            "logger.warning('falhou', exc_info=False)",
+        ):
+            with self.subTest(chamada=chamada):
+                self.nao_acusa(em_except(chamada))
+
+    def test_h_motivo_nao_constante(self):
+        regra = "motivo não constante"
+        for fonte in (
+            "Rejeicao(1, 'placa', v, f'acima de {n}')",
+            "Rejeicao(1, 'placa', v, motivo='acima de ' + str(n))",
+            "RejeicaoImagem(nome, str(erro))",
+            "RejeicaoImagem(nome, 'falha: %s' % tipo)",
+            "FalhaTecnica(3, repr(erro))",
+            "FalhaTecnica(3, '{}'.format(tipo))",
+            "raise ImagemInvalida(f'{nome} inválido')",
+            "raise ImagemInvalida(', '.join(partes))",
+            "def rejeitar(r, nome, motivo):\n    r.append(RejeicaoImagem(nome, motivo))\n"
+            "rejeitar(r, nome, f'erro: {tipo}')",
+            "def falhar(r, linha, motivo):\n    r.append(FalhaTecnica(linha, motivo))\n"
+            "def repassar(r, motivo):\n    falhar(r, 1, motivo)\n"
+            "repassar(r, str(erro))",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "Rejeicao(1, 'placa', f'{v}', 'formato inválido')",
+            "RejeicaoImagem(nome, MOTIVO_LIMITE_FOTOS)",
+            "raise ImagemInvalida(erro.motivo)",
+            "def rejeitar(r, nome, motivo):\n    r.append(RejeicaoImagem(nome, motivo))\n"
+            "rejeitar(r, f'{nome}', MOTIVO_INESPERADO)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_i_codigo_dois_fora_do_executar(self):
+        regra = "código 2 fora do executar"
+        for fonte in (
+            "def main():\n    return 2",
+            "def main():\n    sys.exit(2)",
+            "raise SystemExit(2)",
+            "def executar():\n    def interna():\n        return 2",
+            "def main():\n    os._exit(2)",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, regra)
+        for fonte in (
+            "def executar():\n    return 2",
+            "def executar():\n    sys.exit(2)",
+            "def main():\n    return 1",
+            "def main():\n    sys.exit(main())",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_j_segredo_sem_repr_false(self):
+        regra = "segredo sem repr=False"
+        cabecalho = "@dataclass(frozen=True)\nclass C:\n"
+        for campo in (
+            "    senha: str",
+            "    senha: str | None = None",
+            "    token_api: str = field(default='')",
+            "    smtp_password: str = field(repr=True)",
+            "    chave_secreta: bytes = b''",
+            "    API_KEY: str = ''",
+            "    credencial: str = field(default='', repr=None)",
+        ):
+            with self.subTest(campo=campo):
+                self.acusa(cabecalho + campo, regra)
+        self.acusa("@dataclasses.dataclass\nclass C:\n    segredo: str", regra)
+        for fonte in (
+            cabecalho + "    senha: str | None = field(default=None, repr=False)",
+            cabecalho + "    usuario: str",
+            "class C:\n    senha: str",
+        ):
+            with self.subTest(fonte=fonte):
+                self.nao_acusa(fonte)
+
+    def test_k_assert_e_random(self):
+        self.acusa("assert x > 0", "assert no pacote")
+        self.acusa("def f(x):\n    assert x, 'msg'", "assert no pacote")
+        for fonte in (
+            "import random",
+            "from random import choice",
+            "import random as r",
+            "from random import SystemRandom",
+        ):
+            with self.subTest(fonte=fonte):
+                self.acusa(fonte, "random fora do gerador")
+        self.nao_acusa("import random", arquivo=UNICO_COM_RANDOM)
+        self.nao_acusa("import secrets\nsecrets.token_hex(8)")
 
 
 if __name__ == "__main__":
