@@ -2009,9 +2009,10 @@ class TestServidorReal(unittest.TestCase):
         with socket.socket() as livre:
             livre.bind(("127.0.0.1", 0))
             self.porta = livre.getsockname()[1]
+        self.banco = pasta / "data" / "ops.db"
         config = ConfigAPI(
             token=TOKEN,
-            banco=pasta / "data" / "ops.db",
+            banco=self.banco,
             senha_painel=SENHA_PAINEL,
             porta=self.porta,
         )
@@ -2035,6 +2036,41 @@ class TestServidorReal(unittest.TestCase):
     def test_usuario_do_programa_entra_com_a_senha(self):
         self.assertEqual(self.pedir("/painel/", CERTA), 200)
         self.assertEqual(self.pedir("/painel/", {}), 401)
+
+    def test_downloads_simultaneos_nao_ocupam_as_threads(self):
+        """Um PDF preso segura uma thread; os outros saem na hora com 503."""
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        dentro, soltar = threading.Event(), threading.Event()
+        self.addCleanup(soltar.set)
+
+        def preso(_dados):
+            dentro.set()
+            soltar.wait(10)
+            return b"%PDF-"
+
+        codigos = []
+
+        def baixar():
+            codigos.append(self.pedir(f"{DETALHE}/pdf", CERTA))
+
+        with mock.patch.object(painel, "pdf_do_historico", preso):
+            primeiro = threading.Thread(target=baixar)
+            primeiro.start()
+            self.assertTrue(dentro.wait(5))
+            # O dobro das threads do servidor, todos ao mesmo tempo.
+            outros = [
+                threading.Thread(target=baixar) for _ in range(2 * AJUSTES["threads"])
+            ]
+            for pedido in outros:
+                pedido.start()
+            for pedido in outros:
+                pedido.join(5)
+            self.assertEqual(codigos, [503] * len(outros))
+            self.assertEqual(self.pedir("/painel/", CERTA), 200)
+            soltar.set()
+            primeiro.join(5)
+        self.assertEqual(codigos[-1], 200)
 
     def test_outro_usuario_recebe_403_mesmo_com_a_senha(self):
         with mock.patch.object(dono, "uid_da_conexao", return_value=os.getuid() + 1):
