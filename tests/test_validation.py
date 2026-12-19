@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from ops_report import validation
+from ops_report import models, validation
 from ops_report.models import Entrega, Rejeicao
 from ops_report.validation import checar_campo
 
@@ -61,21 +61,21 @@ class TesteRegex(unittest.TestCase):
 
     def test_placa_antiga(self):
         self.confere(
-            validation.PLACA_ANTIGA,
+            models.PLACA_ANTIGA,
             ("ABC1234", "XYZ0000"),
             ("ABC1D23", "abc1234", "ABC-1234", "ABC123", "ABC12345", "ÁBC1234"),
         )
 
     def test_placa_mercosul(self):
         self.confere(
-            validation.PLACA_MERCOSUL,
+            models.PLACA_MERCOSUL,
             ("ABC1D23", "XYZ9Z99"),
             ("ABC1234", "ABC1d23", "ABCD123", "ABC1DD3", "ABC1D2"),
         )
 
     def test_nf_com_nove_digitos(self):
         self.confere(
-            validation.NF,
+            models.NF,
             ("123456789", "000000001"),
             (
                 "12345678",
@@ -88,19 +88,17 @@ class TesteRegex(unittest.TestCase):
 
     def test_data_no_formato_iso(self):
         self.confere(
-            validation.DATA,
+            models.DATA,
             ("2026-12-01",),
             ("01/12/2026", "2026-1-01", "2026-12-1", "20261201", "2026-12-01T00:00"),
         )
 
     def test_id_inteiro_positivo(self):
-        self.confere(
-            validation.ID, ("1", "205", "999999999"), ("0", "01", "-1", "1.0", "")
-        )
+        self.confere(models.ID, ("1", "205", "999999999"), ("0", "01", "-1", "1.0", ""))
 
     def test_numero_com_duas_casas(self):
         self.confere(
-            validation.NUMERO,
+            models.NUMERO,
             ("1000.00", "0.50", "-12.34"),
             ("1000", "1000.0", "1,000.00", "1.000", "+1.00", "1e3", ".50"),
         )
