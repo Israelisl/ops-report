@@ -5,6 +5,7 @@ import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
+from urllib.parse import urlencode
 
 RAIZ = Path(__file__).resolve().parent.parent
 PACOTE = RAIZ / "ops_report"
@@ -1686,8 +1687,8 @@ class TestePainelRenderizado(unittest.TestCase):
             "/painel/?status=%3Cscript%3E",
             detalhe,
             f"{detalhe}?pagina=1",
-            f"{detalhe}?campo=placa",
-            f"{detalhe}?campo=%3Cscript%3E",
+            f"{detalhe}?{urlencode({'campo': 'placa', 'motivo': HOSTIS[0]})}",
+            f"{detalhe}?campo=%3Cscript%3E&motivo=%3Cscript%3E",
             "/painel/nada",
         )
 

@@ -39,9 +39,9 @@
 <div>
 <h3 id="titulo-grupos">Por campo e motivo</h3>
 <ul class="grupos" aria-labelledby="titulo-grupos">
-<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id, _anchor='tabela-rejeicoes') }}"{% if not campo %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not campo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
+<li><a class="grupo" href="{{ link(e.run_id, none, none) }}"{% if not campo %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not campo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
 {% for g in grupos %}
-{% if g.filtravel %}<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=g.campo, _anchor='tabela-rejeicoes') }}"{% if g.campo == campo %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g.campo == campo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
+{% if g.filtravel %}<li><a class="grupo" href="{{ link(e.run_id, g.campo, g.motivo) }}"{% if g.campo == campo and g.motivo == motivo %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g.campo == campo and g.motivo == motivo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
 {% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
 {% endif %}
 {% endfor %}
@@ -52,7 +52,7 @@
 {% if e.rejeicoes %}
 <div id="tabela-rejeicoes">
 <table class="tabela tabela-rejeicoes">
-<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if campo %} no campo {{ campo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
+<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if campo %} no campo {{ campo|visivel }}, motivo {{ motivo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
 <thead>
 <tr>
 <th scope="col" class="numero">Linha</th>
@@ -73,8 +73,8 @@
 </tbody>
 </table>
 <nav class="paginacao" aria-label="Páginas de rejeições">
-{% if pagina > 1 %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=pagina - 1, _anchor='tabela-rejeicoes') }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=proxima, _anchor='tabela-rejeicoes') }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ link(e.run_id, campo, motivo, pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ link(e.run_id, campo, motivo, proxima) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 </div>
 {% else %}

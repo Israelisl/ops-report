@@ -12,8 +12,9 @@ import logging
 from datetime import datetime
 import re
 import sqlite3
+from urllib.parse import urlencode
 
-from flask import Blueprint, Response, abort, g, render_template, request
+from flask import Blueprint, Response, abort, g, render_template, request, url_for
 
 from ops_report.config import ConfigAPI
 from ops_report.models import (
@@ -26,7 +27,7 @@ from ops_report.models import (
     texto_visivel,
 )
 from ops_report.web import db
-from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
+from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 
 logger = logging.getLogger(__name__)
 
@@ -219,18 +220,38 @@ def larguras_da_execucao(contagens: dict) -> dict:
     )
 
 
-def campo_filtravel(campo: object) -> bool:
-    """Campo vira link e filtro só se couber no limite que a API aceita."""
-    return isinstance(campo, str) and 0 < len(campo) <= MAX_CAMPO
+def grupo_filtravel(campo: object, motivo: object) -> bool:
+    """Grupo vira link e filtro só se couber nos limites que a API aceita."""
+    return (
+        isinstance(campo, str)
+        and isinstance(motivo, str)
+        and 0 < len(campo) <= MAX_CAMPO
+        and 0 < len(motivo) <= MAX_TEXTO
+    )
 
 
-def campo_do_filtro(grupos: list[dict]) -> str | None:
-    """?campo= só vale se for campo filtrável da própria execução."""
-    valor = request.args.get("campo")
-    if not campo_filtravel(valor):
-        return None
-    campos = {g["campo"] for g in grupos if campo_filtravel(g["campo"])}
-    return valor if valor in campos else None
+def grupo_do_filtro(grupos: list[dict]) -> tuple[str, str] | tuple[None, None]:
+    """?campo=&motivo= só valem juntos e se forem um grupo da própria execução."""
+    campo, motivo = request.args.get("campo"), request.args.get("motivo")
+    if grupo_filtravel(campo, motivo) and any(
+        (g["campo"], g["motivo"]) == (campo, motivo) for g in grupos
+    ):
+        return campo, motivo
+    return None, None
+
+
+def link_rejeicoes(
+    run_id: str, campo: str | None, motivo: str | None, pagina: int | None = None
+) -> str:
+    """Link da tabela de rejeições, com o filtro atual e a página.
+
+    O urlencode codifica tudo fora de letras, números e "_.-~"; o url_for
+    deixaria ":" e parênteses do motivo, que vem do banco, como estão.
+    """
+    query = {"campo": campo, "motivo": motivo, "pagina": pagina}
+    query = urlencode({k: v for k, v in query.items() if v is not None})
+    caminho = url_for("painel.detalhe", run_id=run_id)
+    return f"{caminho}{'?' if query else ''}{query}#tabela-rejeicoes"
 
 
 def status_do_filtro() -> str | None:
@@ -386,19 +407,21 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             abort(404)
         pagina = numero_da_pagina()
         agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
-        campo = campo_do_filtro(agrupado["grupos"])
+        campo, motivo = grupo_do_filtro(agrupado["grupos"])
         execucao = db.buscar_execucao(
             conexao(),
             run_id,
             REJEICOES_POR_PAGINA,
             (pagina - 1) * REJEICOES_POR_PAGINA,
             campo,
+            motivo,
         )
         if execucao is None:
             abort(404)
         total = execucao["rejeicoes_registradas"]
         return render_template(
             "detalhe.html",
+            link=link_rejeicoes,
             e=execucao,
             pagina=pagina,
             proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
@@ -406,8 +429,9 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,
             campo=campo,
+            motivo=motivo,
             grupos=[
-                dict(g, filtravel=campo_filtravel(g["campo"]))
+                dict(g, filtravel=grupo_filtravel(g["campo"], g["motivo"]))
                 for g in agrupado["grupos"]
             ],
             total_rejeicoes=agrupado["total_rejeicoes"],

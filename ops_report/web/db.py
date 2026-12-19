@@ -120,6 +120,17 @@ WHERE runs.run_id = ?
 ORDER BY rejections.linha, rejections.id
 LIMIT ? OFFSET ?
 """
+# O mesmo, para um grupo só: o par (campo, motivo) de SQL_GRUPOS.
+SQL_DETALHE_POR_GRUPO = """
+SELECT runs.*, COUNT(rejections.id) OVER () AS rejeicoes_registradas,
+    rejections.linha, rejections.campo, rejections.valor, rejections.motivo
+FROM runs LEFT JOIN rejections
+    ON rejections.run_id = runs.run_id
+    AND rejections.campo = ? AND rejections.motivo = ?
+WHERE runs.run_id = ?
+ORDER BY rejections.linha, rejections.id
+LIMIT ? OFFSET ?
+"""
 # As janelas rodam depois do GROUP BY e antes do LIMIT: contam todos os grupos.
 SQL_GRUPOS = """
 SELECT campo, motivo, COUNT(*) AS total,
@@ -372,19 +383,25 @@ def buscar_execucao(
     limite: int,
     deslocamento: int,
     campo: str | None = None,
+    motivo: str | None = None,
 ) -> dict | None:
     """Execução com uma página de rejeições, por linha do CSV; None se não há.
 
-    Com campo, só as rejeições dele; quem chama valida o valor. Página além
-    do fim também dá None: quem chama responde 404 nos dois casos.
+    Com campo, só as rejeições dele; com campo e motivo, só as do par. Quem
+    chama valida os valores. Página além do fim também dá None: quem chama
+    responde 404 nos dois casos.
     """
     limite = max(1, min(limite, MAX_LIMITE))
     deslocamento = max(0, deslocamento)
     if campo is None:
         linhas = conexao.execute(SQL_DETALHE, (run_id, limite, deslocamento))
-    else:
+    elif motivo is None:
         linhas = conexao.execute(
             SQL_DETALHE_POR_CAMPO, (campo, run_id, limite, deslocamento)
+        )
+    else:
+        linhas = conexao.execute(
+            SQL_DETALHE_POR_GRUPO, (campo, motivo, run_id, limite, deslocamento)
         )
     linhas = linhas.fetchall()
     if not linhas:
