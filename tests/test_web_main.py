@@ -9,6 +9,7 @@ from unittest import mock
 from ops_report.config import BANCO_PADRAO, ConfigAPI
 from ops_report.web import __main__ as principal
 from ops_report.web.app import MAX_CORPO, create_app
+from ops_report.web.envio import MAX_CORPO_ENVIO, MAX_CSV
 from tests.test_config import TOKEN
 from tests.test_web_app import ClienteLocal
 
@@ -51,7 +52,10 @@ class TestMain(unittest.TestCase):
         self.assertLessEqual(ajustes["channel_timeout"], 30)
         self.assertLessEqual(ajustes["connection_limit"], 20)
         self.assertLessEqual(ajustes["max_request_header_size"], 16 * 1024)
-        self.assertEqual(ajustes["max_request_body_size"], MAX_CORPO)
+        self.assertEqual(ajustes["max_request_body_size"], MAX_CORPO_ENVIO)
+        self.assertEqual((MAX_CSV, MAX_CORPO_ENVIO), (1048576, 1048576 + 65536))
+        # O teto maior do servidor não afrouxa o da API, que é do Flask.
+        self.assertEqual(MAX_CORPO, 1048576)
         self.assertEqual(ajustes["ident"], "ops-report")
         self.assertIs(ajustes["expose_tracebacks"], False)
 

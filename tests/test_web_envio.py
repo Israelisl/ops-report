@@ -1,0 +1,136 @@
+import io
+import unittest
+from unittest import mock
+
+from ops_report.web import envio
+from ops_report.web.envio import (
+    FORMULARIO_INVALIDO,
+    GRANDE_DEMAIS,
+    MAX_CAMPO_FORMULARIO,
+    MAX_CORPO_ENVIO,
+    MAX_CSV,
+    EnvioRecusado,
+    ler_formulario,
+)
+
+SEPARADOR = "----separador"
+TIPO = f"multipart/form-data; boundary={SEPARADOR}"
+
+
+def parte(
+    nome: str, conteudo: bytes, arquivo: str | None = None, extra: str = ""
+) -> bytes:
+    cabecalho = f'Content-Disposition: form-data; name="{nome}"'
+    if arquivo is not None:
+        cabecalho += f'; filename="{arquivo}"\r\nContent-Type: text/csv'
+    return f"--{SEPARADOR}\r\n{cabecalho}{extra}\r\n\r\n".encode() + conteudo + b"\r\n"
+
+
+def corpo(*partes: bytes) -> bytes:
+    return b"".join(partes) + f"--{SEPARADOR}--\r\n".encode()
+
+
+def formulario(conteudo: bytes, token: str = "t", nome: str = "entregas.csv") -> bytes:
+    return corpo(parte("token", token.encode()), parte("arquivo", conteudo, nome))
+
+
+def environ(dados: bytes, tipo: str = TIPO) -> dict:
+    return {
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": tipo,
+        "CONTENT_LENGTH": str(len(dados)),
+        "wsgi.input": io.BytesIO(dados),
+    }
+
+
+class TestLerFormulario(unittest.TestCase):
+    def assertRecusado(self, dados: bytes, codigo: int, tipo: str = TIPO) -> None:
+        with self.assertRaises(EnvioRecusado) as contexto:
+            ler_formulario(environ(dados, tipo))
+        self.assertEqual(contexto.exception.codigo, codigo)
+        mensagem = FORMULARIO_INVALIDO if codigo == 400 else GRANDE_DEMAIS
+        self.assertEqual(contexto.exception.mensagem, mensagem)
+
+    def test_token_e_arquivo_chegam_como_enviados(self):
+        lido = ler_formulario(environ(formulario(b"a\r\nb\n\xff", "abc")))
+        self.assertEqual(
+            (lido.token, lido.nome, lido.conteudo),
+            ("abc", "entregas.csv", b"a\r\nb\n\xff"),
+        )
+
+    def test_csv_no_teto_passa_e_um_byte_a_mais_da_413(self):
+        self.assertEqual(
+            len(ler_formulario(environ(formulario(b"x" * MAX_CSV))).conteudo), MAX_CSV
+        )
+        self.assertRecusado(formulario(b"x" * (MAX_CSV + 1)), 413)
+
+    def test_corpo_acima_do_teto_da_413_sem_ser_lido(self):
+        dados = environ(b"")
+        dados["CONTENT_LENGTH"] = str(MAX_CORPO_ENVIO + 1)
+        dados["wsgi.input"] = mock.Mock(read=mock.Mock(side_effect=AssertionError))
+        with self.assertRaises(EnvioRecusado) as contexto:
+            ler_formulario(dados)
+        self.assertEqual(contexto.exception.codigo, 413)
+
+    def test_partes_demais_sao_recusadas(self):
+        token, arquivo = parte("token", b"t"), parte("arquivo", b"x", "a.csv")
+        for nome, dados in {
+            "arquivo extra": corpo(token, arquivo, parte("outro", b"x", "b.csv")),
+            "campo extra": corpo(token, arquivo, parte("outro", b"x")),
+            "mil partes": corpo(*[parte("token", b"t")] * 1000),
+        }.items():
+            with self.subTest(nome):
+                self.assertRecusado(dados, 413)
+
+    def test_campo_ou_cabecalho_enorme_e_recusado(self):
+        enorme = b"t" * (MAX_CAMPO_FORMULARIO + 1)
+        arquivo = parte("arquivo", b"x", "a.csv")
+        for nome, dados in {
+            "campo": corpo(parte("token", enorme), arquivo),
+            "nome do arquivo": corpo(
+                parte("token", b"t"), parte("arquivo", b"x", enorme.decode())
+            ),
+            "cabeçalho": corpo(
+                parte("token", b"t", extra="\r\nX-A: " + enorme.decode()), arquivo
+            ),
+        }.items():
+            with self.subTest(nome):
+                self.assertRecusado(dados, 413)
+
+    def test_formulario_fora_do_formato_e_recusado(self):
+        token, arquivo = parte("token", b"t"), parte("arquivo", b"x", "a.csv")
+        for nome, dados in {
+            "sem token": corpo(arquivo),
+            "sem arquivo": corpo(token),
+            "dois arquivos": corpo(arquivo, arquivo),
+            "dois tokens": corpo(token, token),
+            "arquivo como campo": corpo(token, parte("arquivo", b"x")),
+            "token como arquivo": corpo(parte("token", b"t", "t"), arquivo),
+            "outro nome": corpo(token, parte("outro", b"x", "a.csv")),
+            "cortado": formulario(b"x" * 100)[:-60],
+            "vazio": b"",
+            "sem content-disposition": f"--{SEPARADOR}\r\nX: 1\r\n\r\nx\r\n".encode(),
+            "cabeçalho fora de utf-8": formulario(b"x").replace(b"entregas", b"\xff"),
+        }.items():
+            with self.subTest(nome):
+                self.assertRecusado(dados, 400)
+
+    def test_outro_tipo_de_corpo_ou_separador_invalido_e_recusado(self):
+        for tipo in (
+            "",
+            "application/x-www-form-urlencoded",
+            "text/csv",
+            "multipart/form-data",
+            "multipart/form-data; boundary=\u00e9",
+        ):
+            with self.subTest(tipo=tipo):
+                self.assertRecusado(formulario(b"x"), 400, tipo)
+
+    def test_arquivo_grande_nao_vai_para_o_disco(self):
+        with mock.patch("tempfile.SpooledTemporaryFile", side_effect=AssertionError):
+            ler_formulario(environ(formulario(b"x" * MAX_CSV)))
+        self.assertIsInstance(envio._na_memoria(filename="a"), io.BytesIO)
+
+
+if __name__ == "__main__":
+    unittest.main()

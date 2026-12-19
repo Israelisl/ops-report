@@ -1,0 +1,80 @@
+"""Envio de um CSV pelo painel: a única rota do navegador que grava.
+
+O corpo é dado não confiável. O formulário é lido na memória, com teto de
+bytes, de partes e de tamanho de cada campo, e nenhum arquivo temporário.
+"""
+
+import io
+from dataclasses import dataclass, field
+
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.formparser import MultiPartParser
+from werkzeug.http import parse_options_header
+from werkzeug.wsgi import get_content_length, get_input_stream
+
+MAX_CSV = 1024 * 1024
+# O corpo traz o CSV dentro de um envelope multipart (separadores, cabeçalhos
+# das partes e token): a folga deixa passar um CSV de exatamente MAX_CSV.
+MAX_CORPO_ENVIO = MAX_CSV + 64 * 1024
+# Nomes dos campos do formulário: um de texto e um de arquivo; nada mais.
+CAMPOS_DE_TEXTO = ["token"]
+CAMPOS_DE_ARQUIVO = ["arquivo"]
+MAX_PARTES = 2
+# Teto do campo de texto e do cabeçalho de cada parte. O Werkzeug aplica o
+# mesmo teto ao que tem em mãos, então o bloco de leitura precisa ser menor.
+MAX_CAMPO_FORMULARIO = 16 * 1024
+BLOCO_LEITURA = 8 * 1024
+
+GRANDE_DEMAIS = "O arquivo passa de 1 MiB, ou o formulário tem partes demais."
+FORMULARIO_INVALIDO = "Formulário inválido. Escolha um único arquivo CSV."
+
+
+class EnvioRecusado(Exception):
+    """Recusa com código HTTP e mensagem fixa, sem nada do que foi enviado."""
+
+    def __init__(self, codigo: int, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.codigo = codigo
+        self.mensagem = mensagem
+
+
+@dataclass(frozen=True)
+class Formulario:
+    token: str = field(repr=False)
+    nome: str = field(repr=False)
+    conteudo: bytes = field(repr=False)
+
+
+def _na_memoria(**_dados_da_parte) -> io.BytesIO:
+    """O padrão do Werkzeug grava em disco acima de 500 kB."""
+    return io.BytesIO()
+
+
+def ler_formulario(environ: dict) -> Formulario:
+    """Lê o token e o arquivo do corpo multipart, dentro dos tetos."""
+    tipo, opcoes = parse_options_header(environ.get("CONTENT_TYPE"))
+    if tipo != "multipart/form-data":
+        raise EnvioRecusado(400, FORMULARIO_INVALIDO)
+    leitor = MultiPartParser(
+        stream_factory=_na_memoria,
+        max_form_memory_size=MAX_CAMPO_FORMULARIO,
+        buffer_size=BLOCO_LEITURA,
+        max_form_parts=MAX_PARTES,
+    )
+    try:
+        separador = opcoes.get("boundary", "").encode("ascii")
+        if not separador:
+            raise EnvioRecusado(400, FORMULARIO_INVALIDO)
+        corpo = get_input_stream(environ, max_content_length=MAX_CORPO_ENVIO)
+        campos, arquivos = leitor.parse(corpo, separador, get_content_length(environ))
+    except RequestEntityTooLarge:
+        raise EnvioRecusado(413, GRANDE_DEMAIS) from None
+    except ValueError:
+        raise EnvioRecusado(400, FORMULARIO_INVALIDO) from None
+    if list(campos) != CAMPOS_DE_TEXTO or list(arquivos) != CAMPOS_DE_ARQUIVO:
+        raise EnvioRecusado(400, FORMULARIO_INVALIDO)
+    arquivo = arquivos["arquivo"]
+    conteudo = arquivo.stream.read(MAX_CSV + 1)
+    if len(conteudo) > MAX_CSV:
+        raise EnvioRecusado(413, GRANDE_DEMAIS)
+    return Formulario(campos["token"], arquivo.filename or "", conteudo)

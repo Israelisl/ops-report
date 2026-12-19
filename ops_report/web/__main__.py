@@ -16,8 +16,9 @@ from flask import Flask, Response, request
 
 from ops_report.arquivos import ArquivoRecusado
 from ops_report.config import BANCO_PADRAO, CAMINHO_ENV, ConfigInvalida, carregar_api
-from ops_report.web.app import MAX_CORPO, create_app
+from ops_report.web.app import create_app
 from ops_report.web.db import BancoInvalido
+from ops_report.web.envio import MAX_CORPO_ENVIO
 
 logger = logging.getLogger("ops_report.web.servidor")
 
@@ -28,7 +29,8 @@ AJUSTES = {
     "channel_timeout": 30,
     "connection_limit": 20,
     "max_request_header_size": 16 * 1024,
-    "max_request_body_size": MAX_CORPO,
+    # O maior corpo aceito, o do envio de CSV; a API corta o dela em MAX_CORPO.
+    "max_request_body_size": MAX_CORPO_ENVIO,
     # Cabeçalho Server sem nome nem versão do servidor.
     "ident": "ops-report",
     "expose_tracebacks": False,
