@@ -1138,6 +1138,61 @@ h3 {
   color: var(--cor-texto-secundario);
 }
 
+.consultas {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.consultas > li {
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--tabela-borda);
+}
+
+.consultas h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+/* A chamada tem run_id e nome de campo: quebra em vez de rolar. */
+.consultas .chamada {
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.consultas ul {
+  margin: 0;
+  padding: 0;
+  font-size: 0.9375rem;
+  list-style: none;
+}
+
+.consultas ul li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
+  padding: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.consultas .pares li {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+
+.consultas ul a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.consultas ul li > * {
+  min-width: 0;
+}
+
 @media (max-width: 64rem) {
   .secao {
     grid-template-columns: minmax(0, 1fr);
