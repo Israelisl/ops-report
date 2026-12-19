@@ -207,20 +207,21 @@ class TestLista(BasePainel):
         for rotulo in ("Concluído com avisos", "Com rejeições", "Falha técnica"):
             self.assertIn(rotulo, html)
 
-    def test_selo_de_cada_status_com_classe_e_texto(self):
+    def test_status_com_ponto_e_texto_e_selo_so_na_falha(self):
         for numero, status in enumerate(
             ("concluido", "concluido_com_avisos", "concluido_com_rejeicoes", "falha")
         ):
             self.gravar(relatorio(run_id(numero), status=status))
         html = self.get().get_data(as_text=True)
         for classe, rotulo in (
-            ("sucesso", "Concluído"),
-            ("neutro", "Concluído com avisos"),
-            ("alerta", "Com rejeições"),
-            ("erro", "Falha técnica"),
+            ("ponto ponto-sucesso", "Concluído"),
+            ("ponto ponto-neutro", "Concluído com avisos"),
+            ("ponto ponto-alerta", "Com rejeições"),
+            ("selo selo-erro", "Falha técnica"),
         ):
             with self.subTest(classe=classe):
-                self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
+                self.assertIn(f'<span class="{classe}">{rotulo}</span>', html)
+        self.assertEqual(html.count('class="selo'), 1)
 
     def test_rodape_com_dados_sinteticos_em_toda_pagina(self):
         for caminho in ("/painel/", "/painel/nada"):
@@ -1671,21 +1672,33 @@ class TestLinhaDaLista(BasePainel):
         self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
         self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
 
-    def test_nome_do_arquivo_e_o_unico_link_da_linha(self):
+    def test_links_da_linha_sao_o_detalhe_e_o_pdf(self):
         for linha in self.corpo.split("</tr>")[:-1]:
-            self.assertEqual(linha.count("<a "), 1, linha)
+            self.assertEqual(linha.count("<a "), 2, linha)
         self.assertIn(
             f'<a href="/painel/execucoes/{RUN}"'
-            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>'
-            '<span class="abrir" aria-hidden="true">Abrir →</span>',
+            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>',
             self.corpo,
         )
+        self.assertIn(
+            f'<a class="baixar" href="/painel/execucoes/{RUN}/pdf"'
+            ' aria-label="Baixar PDF de entregas.csv, 18/12 10:00 UTC" download>'
+            "Baixar PDF</a>",
+            self.corpo,
+        )
+        # Sem ficar por cima, o link do detalhe, que cobre a linha, o taparia.
+        self.assertRegex(
+            self.css,
+            r"\.tabela-execucoes \.baixar \{\s*position: relative;\s*z-index: 1;",
+        )
 
-    def test_status_da_linha_e_o_selo_sem_faixa_lateral(self):
+    def test_status_da_linha_sem_faixa_lateral(self):
         self.assertIn("<tr>", self.corpo)
         self.assertNotIn("faixa", self.css)
         self.assertNotIn("box-shadow: inset 4px", self.css)
-        self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
+        self.assertIn(
+            '<span class="ponto ponto-alerta">Com rejeições</span>', self.corpo
+        )
 
     def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
         self.assertIn(

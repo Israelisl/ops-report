@@ -447,8 +447,9 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-/* Lista: a linha inteira abre o detalhe, mas o único link continua sendo o
-   nome do arquivo (teclado e leitor de tela); o ::after dele cobre a linha. */
+/* Lista: a linha inteira abre o detalhe, mas o link é só o nome do arquivo
+   (teclado e leitor de tela); o ::after dele cobre a linha, e o link do PDF
+   fica por cima. */
 .tabela-execucoes tbody tr {
   position: relative;
 }
@@ -478,20 +479,42 @@ h2 {
   background: var(--cor-linha-hover);
 }
 
-.abrir {
-  position: absolute;
-  right: 0.75rem;
-  bottom: 0.625rem;
-  color: var(--cor-texto);
-  font-family: var(--fonte-texto);
-  font-size: 0.875rem;
-  font-weight: 500;
-  opacity: 0;
+/* A altura da linha já vem do alvo de 44 px, então a célula não soma folga. */
+.tabela-execucoes td.relatorio {
+  padding-block: 0;
 }
 
-.tabela-execucoes tbody tr:hover .abrir,
-.tabela-execucoes tbody tr:focus-within .abrir {
-  opacity: 1;
+.tabela-execucoes .relatorio {
+  text-align: right;
+}
+
+.tabela-execucoes .baixar {
+  position: relative;
+  z-index: 1;
+}
+
+/* Status sem urgência: ponto e texto. Só a falha técnica usa selo. */
+.ponto {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ponto::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cor-neutro-texto);
+}
+
+.ponto-sucesso::before {
+  background: var(--barra-validas);
+}
+
+.ponto-alerta::before {
+  background: var(--barra-rejeitadas);
 }
 
 /* Textos só da lista compacta. */
@@ -508,12 +531,8 @@ h2 {
   white-space: nowrap;
 }
 
-.tabela-execucoes td.resultado {
-  width: 36%;
-}
-
 /* Barra de proporção: SVG com larguras inteiras vindas do servidor, esticado
-   até ocupar a coluna. */
+   até 140 x 8 px. */
 .resultado-conteudo {
   display: grid;
   gap: 0.375rem;
@@ -521,8 +540,8 @@ h2 {
 
 .barra {
   display: block;
-  width: 100%;
-  height: 0.375rem;
+  width: 140px;
+  height: 8px;
 }
 
 .barra-fundo {
@@ -543,7 +562,9 @@ h2 {
 
 .resultado-texto {
   white-space: nowrap;
-  font-size: 0.9375rem;
+  font-family: var(--fonte-mono);
+  font-size: 0.875rem;
+  letter-spacing: -0.03em;
 }
 
 .resumo {
@@ -1317,8 +1338,8 @@ h3 {
 }
 
 /* Lista compacta (até 64rem, onde a tabela não cabe): cada execução em duas
-   linhas, run_id e selo, depois data, entregas e contagens. A terceira linha só
-   existe com falha técnica. A barra fica na base e separa as linhas. */
+   linhas, arquivo e status, depois data, entregas e contagens, e o link do PDF
+   embaixo. As falhas técnicas só ganham linha quando existem. A barra fica na base e separa as linhas. */
 @media (max-width: 64rem) {
   .tabela-execucoes,
   .tabela-execucoes caption,
@@ -1418,10 +1439,12 @@ h3 {
     right: 0;
     bottom: 0;
     left: 0;
+    width: 100%;
     height: 3px;
   }
 
-  .abrir {
-    display: none;
+  .tabela-execucoes td.relatorio {
+    grid-column: 1 / -1;
+    text-align: left;
   }
 }
