@@ -30,7 +30,7 @@ from ops_report.arquivos import (
     ler_arquivo_comum,
 )
 from ops_report.images import ResultadoImagens
-from ops_report.models import RUN_ID, Rejeicao, texto_visivel
+from ops_report.models import RUN_ID, Rejeicao, exibir_valor, texto_visivel
 from ops_report.validation import ResultadoValidacao
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,8 @@ def _secao_rejeicoes(dados: DadosRelatorio) -> list:
         return story + [_p("Nenhuma rejeição.")]
     linhas = [[_p("Linha"), _p("Campo"), _p("Valor"), _p("Motivo")]]
     linhas += [
-        [_p(r.linha), _p(r.campo), _p(r.valor), _p(r.motivo)] for r in dados.rejeicoes
+        [_p(r.linha), _p(r.campo), _p(exibir_valor(r.campo, r.valor)), _p(r.motivo)]
+        for r in dados.rejeicoes
     ]
     story.append(_tabela(linhas, [1.6 * cm, 3.6 * cm, 6.6 * cm, 5.2 * cm]))
     if dados.rejeicoes_omitidas:
