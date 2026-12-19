@@ -342,9 +342,9 @@ class TestConexaoDaRota(BaseReports):
         for nome in ("conectar", "conectar_leitura", "conectar_gravacao"):
             original = getattr(db, nome)
 
-            def rastrear(caminho, nome=nome, original=original):
+            def rastrear(caminho, *args, nome=nome, original=original):
                 abertas.append(nome)
-                return original(caminho)
+                return original(caminho, *args)
 
             self.enterContext(mock.patch.object(db, nome, rastrear))
         self.assertEqual(self.enviar(relatorio()).status_code, 201)
