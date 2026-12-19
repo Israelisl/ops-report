@@ -3,8 +3,8 @@ import socket
 import unittest
 from unittest import mock
 
+from ops_report import dono
 from ops_report.arquivos import ArquivoRecusado
-from ops_report.web import dono
 
 CABECALHO = (
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "

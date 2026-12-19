@@ -10,8 +10,8 @@ from unittest import mock
 from flask import abort
 from flask.testing import FlaskClient
 
+from ops_report import dono
 from ops_report.config import ConfigAPI
-from ops_report.web import dono
 from ops_report.web.app import MENSAGENS, create_app
 from tests.test_config import TOKEN
 from tests.test_web_db import PAYLOAD_SQL, relatorio

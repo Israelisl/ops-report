@@ -18,9 +18,10 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.exceptions import HTTPException
 
+from ops_report import dono
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
-from ops_report.web import db, dono
+from ops_report.web import db
 from ops_report.web.painel import conta_no_limite_de_401, criar_painel, pagina_de_erro
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
