@@ -901,7 +901,8 @@ h3 {
   width: 15rem;
 }
 
-@media (max-width: 64rem) {
+/* Abaixo disso, ao lado dos filtros sobraria pouco para a coluna Motivo. */
+@media (max-width: 75rem) {
   .rejeicoes {
     grid-template-columns: minmax(0, 1fr);
   }
