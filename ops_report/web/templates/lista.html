@@ -2,10 +2,17 @@
 {% set atual = "lista" %}
 {% block titulo %}Execuções{% if status %}, {{ status|rotulo_status }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
 {% block conteudo %}
+<div class="cabecalho-lista">
+<div>
 <h1>Execuções</h1>
-<p class="apresentacao">Todo dia, o ops-report valida as entregas, gera o relatório em PDF, envia por e-mail e registra o resultado aqui.</p>
+{% if resumo.total %}<p class="ultima secundario">Última execução em <time class="mono" datetime="{{ resumo.ultima }}">{{ resumo.ultima|curta }}</time>, {{ resumo.total|milhar }} no histórico.</p>{% endif %}
+</div>
+<div class="cabecalho-acoes">
+{% if resumo.total %}<p class="atualizado secundario">Atualizado às <time datetime="{{ atualizado.isoformat(timespec='seconds') }}">{{ atualizado.strftime("%H:%M") }}</time> · <a href="{{ url_for('painel.lista', status=status, pagina=pagina if pagina > 1 else none) }}">Recarregar</a></p>{% endif %}
+<a class="botao" href="{{ url_for('painel.enviar') }}">Enviar CSV</a>
+</div>
+</div>
 {% if resumo.total %}
-<p class="atualizado secundario">Atualizado às <time datetime="{{ atualizado.isoformat(timespec='seconds') }}">{{ atualizado.strftime("%H:%M") }}</time> · <a href="{{ url_for('painel.lista', status=status, pagina=pagina if pagina > 1 else none) }}">Recarregar</a></p>
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">{% if metricas.n == 1 %}Última execução{% else %}Últimas {{ metricas.n }} execuções{% endif %}</h2>
 <dl class="resumo resumo-geral">

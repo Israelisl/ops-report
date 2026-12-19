@@ -1382,16 +1382,21 @@ class TestAtualizado(BasePainel):
 
 
 class TestApresentacao(BasePainel):
-    def test_lista_diz_o_que_a_automacao_faz_com_e_sem_historico(self):
-        frase = (
-            "Todo dia, o ops-report valida as entregas, gera o relatório em PDF, "
-            "envia por e-mail e registra o resultado aqui."
-        )
-        vazio = self.get().get_data(as_text=True)
+    def test_cabecalho_com_a_ultima_execucao_e_o_total(self):
+        self.assertNotIn("Última execução em", self.get().get_data(as_text=True))
         self.gravar(relatorio())
-        for html in (vazio, self.get().get_data(as_text=True)):
-            self.assertEqual(html.count(frase), 1)
-            self.assertLess(html.index("<h1>"), html.index(frase))
+        html = self.get().get_data(as_text=True)
+        self.assertIn(
+            'Última execução em <time class="mono" datetime="2026-12-18T10:00:00Z">'
+            "18/12 10:00 UTC</time>, 1 no histórico.",
+            html,
+        )
+
+    def test_enviar_csv_e_o_botao_primario_com_e_sem_historico(self):
+        botao = '<a class="botao" href="/painel/enviar">Enviar CSV</a>'
+        self.assertIn(botao, self.get().get_data(as_text=True))
+        self.gravar(relatorio())
+        self.assertIn(botao, self.get().get_data(as_text=True))
 
 
 class TestResumoEFiltro(BasePainel):
@@ -1681,14 +1686,14 @@ class TestLinhaDaLista(BasePainel):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
 
-    def test_acento_so_no_foco_e_no_marcador_da_pagina_atual(self):
+    def test_acento_so_no_foco_no_marcador_da_pagina_e_no_botao_primario(self):
         regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
         usos = [
             seletor.split("*/")[-1].strip()
             for seletor, corpo in regras
             if "var(--cor-acento)" in corpo and ":root" not in seletor
         ]
-        self.assertEqual(usos, ['.topo nav a[aria-current="page"]'])
+        self.assertEqual(usos, ['.topo nav a[aria-current="page"]', ".botao"])
         # O marcador não depende da cor: também tem peso e régua.
         atual = self.css.split('.topo nav a[aria-current="page"] {', 1)[1]
         atual = atual.split("}")[0]

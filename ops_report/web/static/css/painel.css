@@ -294,7 +294,7 @@ h1::after {
   font-size: 0.875rem;
 }
 
-/* Frase de abertura, logo abaixo do título. */
+/* Frase de abertura do envio, logo abaixo do título. */
 .apresentacao {
   max-width: 44rem;
   margin: 0 0 2rem;
@@ -302,8 +302,36 @@ h1::after {
   text-wrap: pretty;
 }
 
+/* Lista: título e última execução à esquerda, ações à direita; sem espaço, as
+   ações descem. O título é menor que o das outras telas e não tem régua. */
+.cabecalho-lista {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-bottom: 2rem;
+}
+
+.cabecalho-lista h1 {
+  margin: 0 0 0.5rem;
+  font-size: 3rem;
+}
+
+.cabecalho-lista h1::after {
+  content: none;
+}
+
+.cabecalho-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+}
+
+.ultima,
 .atualizado {
-  margin: 0 0 1rem;
+  margin: 0;
   font-size: 0.875rem;
 }
 
@@ -925,16 +953,25 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* Botão primário: o mesmo no link da lista e no formulário de envio. */
 .botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   padding: 0 1.25rem;
-  border: 1px solid var(--cor-texto);
+  border: 1px solid var(--cor-acento);
   border-radius: 0;
-  background: var(--cor-texto);
+  background: var(--cor-acento);
   color: var(--cor-fundo);
   font: inherit;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.botao:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .botao:disabled {
