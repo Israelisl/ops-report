@@ -400,8 +400,7 @@ h2 {
   letter-spacing: -0.03em;
 }
 
-.tabela-execucoes .data,
-.resumo-geral .data {
+.tabela-execucoes .data {
   white-space: nowrap;
 }
 
@@ -792,60 +791,89 @@ h3 {
   font-weight: 500;
 }
 
-/* Métricas da lista: valor grande, variação e base (n) em texto, sem depender
-   de cor. */
+/* Métricas da lista, sob uma régua da cor do texto: a principal à esquerda e
+   duas menores à direita, separadas por um fio. */
 .resumo-geral {
-  grid-template-columns: repeat(3, 1fr);
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  align-items: end;
+  gap: 1.5rem 0;
+  margin: 0;
+  padding-top: 1rem;
+  border-top: 2px solid var(--cor-texto);
 }
 
-.resumo-geral dd.numero,
-.resumo-geral dd.data {
-  font-size: 2.125rem;
-  letter-spacing: -0.04em;
-  line-height: 1.3;
+.resumo-geral div + div {
+  align-self: stretch;
+  padding-inline: 1.5rem;
 }
 
-.resumo-geral dd.variacao,
-.resumo-geral dd.base {
-  font-size: 0.875rem;
-  /* Na DM Sans, os números tabulares alargam também o espaço. */
-  font-variant-numeric: normal;
+.resumo-geral div:last-child {
+  border-left: 1px solid var(--tabela-borda);
 }
 
+.resumo-geral dt,
 .resumo-geral dd.base {
   color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
 }
 
+.resumo-geral dd {
+  margin: 0;
+}
+
+.resumo-geral dd.numero {
+  font-size: 2.75rem;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.resumo-geral .principal dd.numero {
+  font-size: 6.5rem;
+  letter-spacing: -0.06em;
+  line-height: 1.1;
+}
+
+.resumo-geral dd.variacao {
+  color: var(--cor-alerta-texto);
+  font-size: 0.9375rem;
+}
+
+/* Sem largura para as três: a principal ocupa a linha de cima. */
 @media (max-width: 64rem) {
-  .resumo-geral dd.numero,
-  .resumo-geral dd.data {
-    font-size: 1.5rem;
+  .resumo-geral {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .resumo-geral .principal {
+    grid-column: 1 / -1;
+  }
+
+  .resumo-geral div:nth-child(2) {
+    padding-left: 0;
   }
 }
 
-/* No celular, uma métrica por linha: rótulo à esquerda, valor à direita e, embaixo,
-   a variação e a base. */
-@media (max-width: 40rem) {
+/* Celular: uma métrica por linha, com o fio na horizontal. */
+@media (max-width: 37.5rem) {
   .resumo-geral {
     grid-template-columns: 1fr;
+    gap: 1rem;
   }
 
-  .resumo-geral div {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0 1rem;
-    padding: 0.5rem 0.75rem;
+  .resumo-geral div + div {
+    padding-inline: 0;
   }
 
-  .resumo-geral dd.numero,
-  .resumo-geral dd.data {
-    font-size: 1.25rem;
+  .resumo-geral div:last-child {
+    padding-top: 1rem;
+    border-top: 1px solid var(--tabela-borda);
+    border-left: 0;
   }
 
-  .resumo-geral dd.variacao {
-    flex-basis: 100%;
+  .resumo-geral .principal dd.numero {
+    font-size: 4rem;
   }
 }
 

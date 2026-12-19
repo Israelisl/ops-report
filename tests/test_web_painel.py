@@ -1424,9 +1424,9 @@ class TestResumoEFiltro(BasePainel):
     def resumo(self, caminho: str = "/painel/") -> str:
         html = self.get(caminho).get_data(as_text=True)
         self.assertLess(html.index("resumo-geral"), html.index('class="filtros"'))
-        return html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+        return html.split('<dl class="resumo-geral">', 1)[1].split("</dl>")[0]
 
-    def test_metricas_da_janela_com_variacao_em_pontos_e_n(self):
+    def test_metricas_da_janela_com_variacao_em_pontos_e_base(self):
         # 40 execuções antigas; só as 30 logo antes da janela entram na conta.
         self.lote(0, 10, rejeitadas=9)
         self.lote(10, JANELA, rejeitadas=1, falhas=3)
@@ -1434,24 +1434,23 @@ class TestResumoEFiltro(BasePainel):
         resumo = self.resumo()
         for trecho in (
             '<dd class="numero">30,0%</dd>'
-            '<dd class="variacao">+20,0 p.p. em relação às anteriores</dd>'
-            '<dd class="base">n = 300 entregas</dd>',
-            '<dd class="numero">0,0%</dd>'
-            '<dd class="variacao">\u221210,0 p.p. em relação às anteriores</dd>'
-            '<dd class="base">n = 30 execuções</dd>',
-            f"{10 + 2 * JANELA} no histórico",
+            '<dd class="variacao mono">+20,0 p.p. em relação às anteriores</dd>',
+            '<dd class="numero">0,0%</dd><dd class="base">0 de 30</dd>',
+            '<dt>Entregas lidas</dt><dd class="numero">300</dd>',
         ):
             with self.subTest(trecho=trecho):
                 self.assertIn(trecho, resumo)
 
     def test_metricas_sem_periodo_anterior_dizem_que_nao_ha_comparacao(self):
         self.lote(0, JANELA, rejeitadas=1)
-        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 2)
+        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 1)
 
     def test_metricas_ignoram_o_filtro(self):
         self.gravar_status("falha", "concluido")
         self.assertEqual(self.resumo(), self.resumo("/painel/?status=falha"))
-        self.assertIn('<dd class="numero">50,0%</dd>', self.resumo())
+        self.assertIn(
+            '<dd class="numero">50,0%</dd><dd class="base">1 de 2</dd>', self.resumo()
+        )
 
     def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
         self.gravar_status("falha", "falha", "concluido")

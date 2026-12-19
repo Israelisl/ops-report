@@ -15,10 +15,10 @@
 {% if resumo.total %}
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">{% if metricas.n == 1 %}Última execução{% else %}Últimas {{ metricas.n }} execuções{% endif %}</h2>
-<dl class="resumo resumo-geral">
-<div><dt>Linhas com problema</dt><dd class="numero">{{ metricas.problemas }}</dd><dd class="variacao">{{ metricas.variacao_problemas }}</dd><dd class="base">n = {{ metricas.n_entregas|milhar }} {% if metricas.n_entregas == 1 %}entrega{% else %}entregas{% endif %}</dd></div>
-<div><dt>Execuções com falha técnica</dt><dd class="numero">{{ metricas.falhas }}</dd><dd class="variacao">{{ metricas.variacao_falhas }}</dd><dd class="base">n = {{ metricas.n }} {% if metricas.n == 1 %}execução{% else %}execuções{% endif %}</dd></div>
-<div><dt>Última execução</dt><dd class="data"><time datetime="{{ resumo.ultima }}">{{ resumo.ultima|curta }}</time></dd><dd class="base">{{ resumo.total|milhar }} no histórico</dd></div>
+<dl class="resumo-geral">
+<div class="principal"><dt>Linhas com problema</dt><dd class="numero">{{ metricas.problemas }}</dd><dd class="variacao mono">{{ metricas.variacao_problemas }}</dd></div>
+<div><dt>Execuções com falha técnica</dt><dd class="numero">{{ metricas.falhas }}</dd><dd class="base">{{ metricas.n_falhas }} de {{ metricas.n }}</dd></div>
+<div><dt>{% if metricas.n_entregas == 1 %}Entrega lida{% else %}Entregas lidas{% endif %}</dt><dd class="numero">{{ metricas.n_entregas|milhar }}</dd></div>
 </dl>
 </section>
 <section aria-labelledby="titulo-grafico">

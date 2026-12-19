@@ -230,14 +230,14 @@ def metricas(recentes: list[dict]) -> dict:
 
     atuais, anteriores = recentes[-JANELA:], recentes[:-JANELA]
     problemas, falhas = somar(atuais)
-    problemas_antes, falhas_antes = somar(anteriores)
+    problemas_antes, _ = somar(anteriores)
     return {
         "n": len(atuais),
         "problemas": percentual(*problemas),
         "n_entregas": problemas[1],
         "variacao_problemas": variacao(problemas, problemas_antes),
         "falhas": percentual(*falhas),
-        "variacao_falhas": variacao(falhas, falhas_antes),
+        "n_falhas": falhas[0],
     }
 
 
