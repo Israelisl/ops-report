@@ -1697,6 +1697,7 @@ class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
             {
                 "/painel/",
                 "/painel/sair",
+                "/painel/enviar",
                 "/painel/execucoes/<run_id>",
                 "/painel/execucoes/<run_id>/pdf",
                 "/painel/static/<path:filename>",

@@ -9,13 +9,18 @@ import hashlib
 import hmac
 import io
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from flask import Blueprint, Response, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.formparser import MultiPartParser
 from werkzeug.http import parse_options_header
 from werkzeug.wsgi import get_content_length, get_input_stream
+
+from ops_report.config import ConfigAPI
+from ops_report.validation import COLUNAS, MAX_REGISTROS
 
 MAX_CSV = 1024 * 1024
 # O corpo traz o CSV dentro de um envelope multipart (separadores, cabeçalhos
@@ -134,3 +139,32 @@ def hash_do_conteudo(conteudo: bytes) -> str:
     conteudo = conteudo.removeprefix(codecs.BOM_UTF8)
     conteudo = conteudo.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     return hashlib.sha256(conteudo.rstrip(b"\n")).hexdigest()
+
+
+def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
+    """Põe /enviar no painel, atrás da senha e dos limites que ele já tem."""
+
+    def pagina() -> Response:
+        """Página do formulário, com um token novo.
+
+        g.formulario_de_envio faz o app liberar o envio do formulário nesta
+        resposta, e só nela.
+        """
+        g.formulario_de_envio = True
+        return Response(
+            render_template(
+                "enviar.html",
+                token=gerar_token(config.segredo_painel, time.time()),
+                colunas=COLUNAS,
+                max_registros=MAX_REGISTROS,
+            ),
+            mimetype="text/html",
+        )
+
+    @painel.get("/enviar")
+    def enviar():
+        # O envio só aceita a origem da configuração: quem abriu por
+        # localhost vai para o endereço de onde o formulário funciona.
+        if f"http://{request.host}" != config.origem:
+            return redirect(config.origem + url_for("painel.enviar"))
+        return pagina()

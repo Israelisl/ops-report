@@ -885,6 +885,60 @@ h3 {
   font-size: 1.125rem;
 }
 
+.envio-erro {
+  max-width: 42rem;
+}
+
+.envio-erro a {
+  color: inherit;
+}
+
+.envio {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  max-width: 42rem;
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  border: 1px solid var(--cor-borda);
+}
+
+.envio label {
+  font-weight: 500;
+}
+
+.envio input[type="file"] {
+  max-width: 100%;
+  min-height: 44px;
+  color: var(--cor-texto);
+  font: inherit;
+}
+
+.envio-cabecalho {
+  max-width: 42rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.botao {
+  min-height: 44px;
+  padding: 0 1.25rem;
+  border: 1px solid var(--cor-texto);
+  border-radius: 0;
+  background: var(--cor-texto);
+  color: var(--cor-fundo);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.botao:disabled {
+  border-color: var(--cor-borda);
+  background: var(--cor-fundo);
+  color: var(--cor-texto-secundario);
+  cursor: not-allowed;
+}
+
 .vazio code {
   font-family: inherit;
 }

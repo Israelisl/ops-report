@@ -18,6 +18,7 @@
 <p class="marca">ops-report</p>
 <nav aria-label="Principal">
 <a href="{{ url_for('painel.lista') }}"{% if atual == "lista" %} aria-current="page"{% endif %}>Execuções</a>
+<a href="{{ url_for('painel.enviar') }}"{% if atual == "enviar" %} aria-current="page"{% endif %}>Enviar CSV</a>
 <a href="{{ url_for('painel.sair') }}"{% if atual == "sair" %} aria-current="page"{% endif %}>Sair</a>
 </nav>
 <button type="button" class="tema" id="tema" aria-label="Mudar para tema escuro" title="Mudar para tema escuro" hidden>

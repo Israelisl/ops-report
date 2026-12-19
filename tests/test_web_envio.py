@@ -1,5 +1,7 @@
 import hashlib
 import io
+import re
+import time
 import unittest
 from unittest import mock
 
@@ -18,7 +20,9 @@ from ops_report.web.envio import (
     ler_formulario,
     token_valido,
 )
-from tests.test_config import SEGREDO_PAINEL
+from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL
+from tests.test_web_app import CABECALHOS
+from tests.test_web_painel import CERTA, BasePainel
 
 SEPARADOR = "----separador"
 TIPO = f"multipart/form-data; boundary={SEPARADOR}"
@@ -232,6 +236,63 @@ class TestHashDoConteudo(unittest.TestCase):
             b"\xef\xbb\xbf" * 2 + self.BASE,
         }
         self.assertEqual(len({hash_do_conteudo(v) for v in variantes}), 9)
+
+
+ENVIAR = "/painel/enviar"
+ORIGEM = "http://127.0.0.1:5000"
+CSP = "Content-Security-Policy"
+# Escrita por extenso: mudar a política exige mudar este teste.
+CSP_DO_ENVIO = (
+    "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+    "script-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+
+
+class BaseEnvio(BasePainel):
+    def abrir(self, **kwargs):
+        kwargs = {"headers": CERTA, "base_url": ORIGEM} | kwargs
+        return self.cliente.get(ENVIAR, **kwargs)
+
+
+class TestPaginaDeEnvio(BaseEnvio):
+    def test_pagina_traz_o_formulario_com_token_valido(self):
+        resposta = self.abrir()
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn('method="post" action="/painel/enviar"', html)
+        self.assertIn('enctype="multipart/form-data"', html)
+        token = re.search(r'name="token" value="([^"]+)"', html)[1]
+        self.assertTrue(token_valido(token, SEGREDO_PAINEL, time.time()))
+        self.assertNotIn(SEGREDO_PAINEL, html)
+        self.assertNotIn(SENHA_PAINEL, html)
+
+    def test_so_esta_resposta_libera_o_envio_e_mantem_o_resto(self):
+        resposta = self.abrir()
+        self.assertEqual(resposta.headers["Content-Security-Policy"], CSP_DO_ENVIO)
+        self.assertEqual(resposta.headers["Referrer-Policy"], "same-origin")
+        for nome in ("X-Frame-Options", "Cache-Control", "X-Content-Type-Options"):
+            self.assertEqual(resposta.headers[nome], CABECALHOS[nome])
+        # Logo depois, no mesmo app, as outras páginas seguem fechadas.
+        for caminho in ("/painel/", "/painel/sair", "/painel/nada"):
+            with self.subTest(caminho=caminho):
+                outra = self.get(caminho)
+                self.assertIn("form-action 'none'", outra.headers[CSP])
+                self.assertEqual(outra.headers["Referrer-Policy"], "no-referrer")
+
+    def test_exige_a_senha_e_o_host_do_painel(self):
+        sem_senha = self.abrir(headers={})
+        self.assertPaginaGenerica(sem_senha, 401)
+        self.assertIn("form-action 'none'", sem_senha.headers[CSP])
+        self.assertEqual(self.abrir(base_url="http://site.test").status_code, 400)
+
+    def test_por_localhost_vai_para_a_origem_da_configuracao(self):
+        resposta = self.abrir(base_url="http://localhost:5000")
+        self.assertEqual(resposta.status_code, 302)
+        self.assertEqual(resposta.headers["Location"], ORIGEM + ENVIAR)
+
+    def test_todas_as_paginas_tem_o_link(self):
+        self.assertIn(f'href="{ENVIAR}"', self.get().get_data(as_text=True))
 
 
 if __name__ == "__main__":
