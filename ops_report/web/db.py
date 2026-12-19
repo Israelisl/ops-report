@@ -104,6 +104,12 @@ SELECT COUNT(*) AS total,
     (SELECT inicio FROM runs ORDER BY id DESC LIMIT 1) AS ultima
 FROM runs
 """
+# As últimas execuções, da mais antiga para a mais recente, só com o que o
+# gráfico e a variação usam.
+SQL_RECENTES = """
+SELECT run_id, arquivo, inicio, status, entregas, rejeitadas, falhas_tecnicas
+FROM (SELECT * FROM runs ORDER BY id DESC LIMIT ?) ORDER BY id
+"""
 SQL_POR_STATUS = "SELECT status, COUNT(*) AS total FROM runs GROUP BY status"
 # Uma consulta só: a execução vem repetida em cada linha de rejeição, e o
 # total sai da janela, contado antes do LIMIT. Sem rejeição, o LEFT JOIN
@@ -398,6 +404,23 @@ def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
         "rejeicoes": inteiro_lido(linha["rejeicoes"]),
         "ultima": linha["ultima"],
     }
+
+
+def execucoes_recentes(conexao: sqlite3.Connection, limite: int) -> list[dict]:
+    """As últimas execuções em ordem cronológica, com as contagens já conferidas."""
+    limite = max(0, min(limite, MAX_LIMITE))
+    return [
+        {
+            "run_id": linha["run_id"],
+            "arquivo": exibir_arquivo(linha["arquivo"]),
+            "inicio": linha["inicio"],
+            "status": linha["status"],
+            "entregas": inteiro_lido(linha["entregas"]),
+            "problemas": inteiro_lido(linha["rejeitadas"])
+            + inteiro_lido(linha["falhas_tecnicas"]),
+        }
+        for linha in conexao.execute(SQL_RECENTES, (limite,))
+    ]
 
 
 def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:

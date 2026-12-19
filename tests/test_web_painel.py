@@ -30,6 +30,7 @@ from ops_report.web.__main__ import AJUSTES, registrar_pedidos
 from ops_report.web.app import create_app
 from ops_report.web.painel import (
     COMANDO_EXECUTAR,
+    JANELA,
     MAX_EXIBIDO,
     POR_PAGINA,
     REJEICOES_POR_PAGINA,
@@ -44,6 +45,7 @@ from ops_report.web.painel import (
     resultado_curto,
     rotulo_barra,
     texto_resultado,
+    variacao,
 )
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 from tests.test_config import SENHA_PAINEL, TOKEN
@@ -1284,31 +1286,55 @@ class TestResumoEFiltro(BasePainel):
     def gravar_status(self, *status: str) -> None:
         self.gravar(*(relatorio(run_id(n), status=s) for n, s in enumerate(status)))
 
-    def test_resumo_no_topo_com_os_quatro_numeros(self):
+    def lote(self, inicio: int, quantidade: int, rejeitadas: int, falhas: int = 0):
+        """Execuções de 10 entregas; as primeiras `falhas` terminam em falha."""
+        contagens = relatorio()["contagens"] | {
+            "entregas": 10,
+            "validas": 10 - rejeitadas,
+            "rejeitadas": rejeitadas,
+        }
         self.gravar(
-            relatorio(run_id(0), status="falha", inicio="2026-12-17T08:00:00Z"),
-            relatorio(run_id(1)),
-            relatorio(run_id(2), inicio="2026-12-18T09:30:00Z"),
-        )
-        html = self.get().get_data(as_text=True)
-        resumo = html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
-        self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
-        self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn("18/12 09:30 UTC", resumo)
-        self.assertLess(html.index("resumo-geral"), html.index("<table"))
-
-    def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
-        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA + 5)))
-        html = self.get().get_data(as_text=True)
-        self.assertIn(
-            f'<dt>Execuções</dt><dd class="numero">{POR_PAGINA + 5}</dd>', html
+            *(
+                relatorio(
+                    run_id(inicio + n),
+                    contagens=contagens,
+                    status="falha" if n < falhas else "concluido",
+                )
+                for n in range(quantidade)
+            )
         )
 
-    def test_resumo_ignora_o_filtro(self):
+    def resumo(self, caminho: str = "/painel/") -> str:
+        html = self.get(caminho).get_data(as_text=True)
+        self.assertLess(html.index("resumo-geral"), html.index('class="filtros"'))
+        return html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+
+    def test_metricas_da_janela_com_variacao_em_pontos_e_n(self):
+        # 40 execuções antigas; só as 30 logo antes da janela entram na conta.
+        self.lote(0, 10, rejeitadas=9)
+        self.lote(10, JANELA, rejeitadas=1, falhas=3)
+        self.lote(10 + JANELA, JANELA, rejeitadas=3)
+        resumo = self.resumo()
+        for trecho in (
+            '<dd class="numero">30,0%</dd>'
+            '<dd class="variacao">+20,0 p.p. em relação às anteriores</dd>'
+            '<dd class="base">n = 300 entregas</dd>',
+            '<dd class="numero">0,0%</dd>'
+            '<dd class="variacao">\u221210,0 p.p. em relação às anteriores</dd>'
+            '<dd class="base">n = 30 execuções</dd>',
+            f"{10 + 2 * JANELA} no histórico",
+        ):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, resumo)
+
+    def test_metricas_sem_periodo_anterior_dizem_que_nao_ha_comparacao(self):
+        self.lote(0, JANELA, rejeitadas=1)
+        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 2)
+
+    def test_metricas_ignoram_o_filtro(self):
         self.gravar_status("falha", "concluido")
-        html = self.get("/painel/?status=falha").get_data(as_text=True)
-        self.assertIn('<dt>Execuções</dt><dd class="numero">2</dd>', html)
+        self.assertEqual(self.resumo(), self.resumo("/painel/?status=falha"))
+        self.assertIn('<dd class="numero">50,0%</dd>', self.resumo())
 
     def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
         self.gravar_status("falha", "falha", "concluido")
@@ -1401,7 +1427,7 @@ class TestResumoEFiltro(BasePainel):
         self.assertNotIn("resumo-geral", html)
         self.assertNotIn('class="chip"', html)
 
-    def test_lista_faz_no_maximo_3_consultas(self):
+    def test_lista_faz_no_maximo_4_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
         original = db.conectar_leitura
@@ -1416,7 +1442,7 @@ class TestResumoEFiltro(BasePainel):
                 self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
             )
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
-        self.assertLessEqual(len(selects), 3, selects)
+        self.assertLessEqual(len(selects), 4, selects)
 
 
 class TestLinhaDaLista(BasePainel):
@@ -1552,6 +1578,17 @@ class TestFormatos(unittest.TestCase):
         self.assertEqual(percentual(0, 7), "0,0%")
         self.assertEqual(percentual(5, 5), "100,0%")
         self.assertEqual(percentual(0, 0), "0,0%")
+
+    def test_variacao_em_pontos_percentuais(self):
+        for agora, antes, texto in (
+            ((1, 4), (1, 5), "+5,0 p.p. em relação às anteriores"),
+            ((1, 5), (1, 4), "\u22125,0 p.p. em relação às anteriores"),
+            ((1, 4), (2, 8), "igual ao período anterior"),
+            ((0, 0), (1, 4), "sem período anterior para comparar"),
+            ((1, 4), (0, 0), "sem período anterior para comparar"),
+        ):
+            with self.subTest(agora=agora, antes=antes):
+                self.assertEqual(variacao(agora, antes), texto)
 
     def test_milhar_com_ponto(self):
         self.assertEqual(milhar(0), "0")

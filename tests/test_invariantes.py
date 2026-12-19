@@ -917,6 +917,7 @@ LEITURA_DO_BANCO = frozenset(
         "buscar_execucao",
         "conectar_leitura",
         "contar_por_status",
+        "execucoes_recentes",
         "inteiro_lido",
         "listar_execucoes",
         "resumir_execucoes",

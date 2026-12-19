@@ -73,6 +73,8 @@ CLASSES_STATUS = {
     STATUS_FALHA: "erro",
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
+# Execuções no gráfico e em cada lado da comparação.
+JANELA = 30
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
 # Barra de proporção da lista: largura em px, inteira, calculada aqui (a CSP
 # não deixa usar style=""; o SVG recebe width como atributo).
@@ -177,6 +179,44 @@ def percentual(parte: int, total: int) -> str:
     """Uma casa decimal com vírgula: 1 de 3 vira 33,3%; total zero vira 0,0%."""
     valor = parte * 100 / total if total else 0.0
     return f"{valor:.1f}%".replace(".", ",")
+
+
+def variacao(agora: tuple[int, int], antes: tuple[int, int]) -> str:
+    """Diferença entre duas proporções (parte, total), em pontos percentuais.
+
+    Sem base num dos lados não há o que comparar, e o texto diz isso.
+    """
+    if not agora[1] or not antes[1]:
+        return "sem período anterior para comparar"
+    pontos = round(agora[0] * 100 / agora[1] - antes[0] * 100 / antes[1], 1)
+    if not pontos:
+        return "igual ao período anterior"
+    sinal = "+" if pontos > 0 else "\u2212"
+    return f"{sinal}{abs(pontos):.1f} p.p. em relação às anteriores".replace(
+        ".", ",", 1
+    )
+
+
+def metricas(recentes: list[dict]) -> dict:
+    """Últimas JANELA execuções comparadas com as JANELA de antes delas."""
+
+    def somar(execucoes: list[dict]) -> tuple[tuple[int, int], tuple[int, int]]:
+        falhas = sum(e["status"] == STATUS_FALHA for e in execucoes)
+        problemas = sum(e["problemas"] for e in execucoes)
+        entregas = sum(e["entregas"] for e in execucoes)
+        return (problemas, entregas), (falhas, len(execucoes))
+
+    atuais, anteriores = recentes[-JANELA:], recentes[:-JANELA]
+    problemas, falhas = somar(atuais)
+    problemas_antes, falhas_antes = somar(anteriores)
+    return {
+        "n": len(atuais),
+        "problemas": percentual(*problemas),
+        "n_entregas": problemas[1],
+        "variacao_problemas": variacao(problemas, problemas_antes),
+        "falhas": percentual(*falhas),
+        "variacao_falhas": variacao(falhas, falhas_antes),
+    }
 
 
 def milhar(numero: int) -> str:
@@ -423,6 +463,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         if pagina > 1 and not execucoes:
             abort(404)
         resumo = db.resumir_execucoes(conexao())
+        recentes = db.execucoes_recentes(conexao(), 2 * JANELA)
         por_status = db.contar_por_status(conexao())
         # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
         chips = [(None, "Todas", resumo["total"])] + [
@@ -438,7 +479,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             comando=COMANDO_EXECUTAR,
             status=status,
             resumo=resumo,
-            falhas=percentual(resumo["falhas"], resumo["total"]),
+            metricas=metricas(recentes),
             chips=chips,
         )
 
