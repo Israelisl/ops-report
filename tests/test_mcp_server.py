@@ -1,11 +1,13 @@
 import contextlib
 import json
+import subprocess  # nosec B404
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from mcp import Client
+from mcp import Client, StdioServerParameters
 
 from ops_report import mcp_server
 from ops_report.web import db
@@ -302,6 +304,45 @@ class TestResourceEPrompt(BaseServidor):
         for trecho in ("listar_execucoes", "detalhe_execucao", "não confiável"):
             with self.subTest(trecho=trecho):
                 self.assertIn(trecho, texto)
+
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+
+class TestTransporteStdio(BaseServidor):
+    async def test_cliente_por_stdio_chama_listar_execucoes_no_subprocesso(self):
+        self.gravar()
+        parametros = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "ops_report.mcp_server", "--banco", str(self.banco)],
+            cwd=RAIZ,
+        )
+        async with Client(parametros) as cliente:
+            resultado = await cliente.call_tool("listar_rejeicoes", {"run_id": RUN_A})
+        self.assertFalse(resultado.is_error)
+        dados = json.loads(resultado.content[0].text)["dados"]
+        self.assertEqual(dados["rejeicoes"][0]["valor"], "ZZZ")
+
+    def test_banco_ausente_sai_com_1_e_so_escreve_no_stderr(self):
+        self.banco.unlink()
+        processo = subprocess.run(  # nosec B603
+            [sys.executable, "-m", "ops_report.mcp_server", "--banco", str(self.banco)],
+            cwd=RAIZ,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(processo.returncode, 1)
+        self.assertEqual(processo.stdout, b"")
+        self.assertIn(mcp_server.MOTIVO_BANCO_AUSENTE.encode(), processo.stderr)
+        self.assertNotIn(b"Traceback", processo.stderr)
+
+    def test_main_configura_o_log_no_stderr(self):
+        self.banco.unlink()
+        with mock.patch("logging.basicConfig") as configurar:
+            self.assertEqual(mcp_server.main(["--banco", str(self.banco)]), 1)
+        self.assertIs(configurar.call_args.kwargs["stream"], sys.stderr)
 
 
 if __name__ == "__main__":

@@ -5,11 +5,13 @@ Todo texto lido do banco é dado não confiável: sai neutralizado, com teto e
 dentro de um envelope que avisa que não é instrução.
 """
 
+import argparse
 import contextlib
 import json
 import logging
 import math
 import sqlite3
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
+from ops_report.config import BANCO_PADRAO
 from ops_report.models import RUN_ID, texto_visivel
 from ops_report.validation import COLUNAS
 from ops_report.web import db
@@ -44,6 +47,7 @@ MOTIVO_RUN_ID = "run_id inválido"
 MOTIVO_CAMPO = "campo inválido"
 MOTIVO_NAO_ENCONTRADA = "execução não encontrada"
 MOTIVO_FALHA = "falha ao ler o histórico"
+MOTIVO_BANCO_AUSENTE = "banco do histórico não encontrado"
 
 SOMENTE_LEITURA = ToolAnnotations(
     read_only_hint=True,
@@ -226,3 +230,25 @@ def criar_servidor(banco: Path) -> MCPServer:
         )
 
     return servidor
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Transporte stdio: o stdout é o canal do protocolo, o log vai ao stderr."""
+    parser = argparse.ArgumentParser(prog="python -m ops_report.mcp_server")
+    parser.add_argument("--banco", type=Path, default=BANCO_PADRAO)
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    # Só para falhar cedo: a conexão mode=ro também não cria banco que falta.
+    if not args.banco.is_file():
+        log.error(MOTIVO_BANCO_AUSENTE)
+        return 1
+    criar_servidor(args.banco).run("stdio")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
