@@ -2,13 +2,17 @@ import io
 import json
 import os
 import secrets
+import socket
+import threading
+import time
 import unittest
 from datetime import UTC, datetime
 from unittest import mock
 
 import requests
+from urllib3.connection import HTTPSConnection
 
-from ops_report import api_client
+from ops_report import api_client, dono
 from ops_report.api_client import (
     ESPERAS,
     MAX_BYTES_CORPO,
@@ -231,6 +235,162 @@ class TestEnviarRelatorio(BaseCliente):
                 ok, falso, _ = self.enviar(503, 503, 503)
         self.assertFalse(ok)
         self.assertEqual(len(falso.pedidos), 1)
+
+
+class ServidorLocal:
+    """Servidor TCP de verdade em 127.0.0.1; `atender` recebe cada conexão."""
+
+    def __init__(self, caso: unittest.TestCase, atender, antes_de_aceitar=None):
+        self.recebido = b""
+        self.clientes = []
+        self.atendidas = threading.Semaphore(0)
+        self._atender = atender
+        self._antes = antes_de_aceitar
+        self._ouvinte = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self._ouvinte.getsockname()[1]}"
+        linha = threading.Thread(target=self._rodar, daemon=True)
+        linha.start()
+        caso.addCleanup(linha.join, 5)
+        caso.addCleanup(self._ouvinte.close)
+        caso.addCleanup(self._ouvinte.shutdown, socket.SHUT_RDWR)
+
+    def _rodar(self):
+        if self._antes:
+            self._antes()
+        while True:
+            try:
+                conexao, cliente = self._ouvinte.accept()
+            except OSError:
+                return
+            self.clientes.append(cliente)
+            with conexao:
+                conexao.settimeout(5)
+                try:
+                    self._atender(self, conexao)
+                except OSError:
+                    pass
+            self.atendidas.release()
+
+    def recebido_ate_o_fim(self, conexoes: int = 1) -> bytes:
+        """O que chegou depois de o servidor terminar com as conexões."""
+        for _ in range(conexoes):
+            if not self.atendidas.acquire(timeout=5):
+                raise AssertionError("o servidor não terminou a conexão")
+        return self.recebido
+
+    def ler_pedido(self, conexao):
+        while b'"rejeicoes": []}' not in self.recebido:
+            pedaco = conexao.recv(65536)
+            if not pedaco:
+                return
+            self.recebido += pedaco
+
+
+def responder_201(servidor, conexao):
+    servidor.ler_pedido(conexao)
+    conexao.sendall(b"HTTP/1.1 201 CREATED\r\nContent-Length: 0\r\n\r\n")
+
+
+class BaseServidorLocal(unittest.TestCase):
+    def enviar(self, url):
+        inicio = time.monotonic()
+        ok = enviar_relatorio(
+            ConfigClienteAPI(url=url, token=TOKEN),
+            montar_relatorio(resumo(), []),
+            esperar=lambda _: None,
+        )
+        return ok, time.monotonic() - inicio
+
+
+class TestDonoDoServidor(BaseServidorLocal):
+    def test_servidor_do_proprio_usuario_recebe_o_token(self):
+        servidor = ServidorLocal(self, responder_201)
+        ok, _ = self.enviar(servidor.url)
+        self.assertTrue(ok)
+        self.assertIn(f"Bearer {TOKEN}".encode(), servidor.recebido)
+
+    def test_servidor_de_outro_usuario_nao_recebe_nenhum_byte(self):
+        for uid in (os.getuid() + 1, 0 if os.getuid() else 1):
+            with self.subTest(uid=uid):
+                servidor = ServidorLocal(self, ServidorLocal.ler_pedido)
+                with (
+                    mock.patch.object(dono, "uid_do_servidor", return_value=uid),
+                    self.assertLogs("ops_report.api_client", "WARNING") as logs,
+                ):
+                    ok, _ = self.enviar(servidor.url)
+                self.assertFalse(ok)
+                self.assertEqual(servidor.recebido_ate_o_fim(), b"")
+                self.assertEqual(len(servidor.clientes), 1)
+                self.assertIn("relatório não registrado", logs.output[0])
+                self.assertNotIn(TOKEN, logs.output[0])
+
+    def test_dono_ilegivel_nao_envia(self):
+        servidor = ServidorLocal(self, ServidorLocal.ler_pedido)
+        with (
+            mock.patch.object(dono, "uid_do_servidor", return_value=None),
+            mock.patch.object(api_client, "ESPERA_DONO", 0.2),
+            self.assertLogs("ops_report.api_client", "WARNING"),
+        ):
+            ok, duracao = self.enviar(servidor.url)
+        self.assertFalse(ok)
+        self.assertEqual(servidor.recebido_ate_o_fim(), b"")
+        self.assertLess(duracao, 2)
+
+    def test_confere_a_propria_conexao_do_envio(self):
+        conferidos = []
+
+        def conferir(conexao):
+            conferidos.append(conexao.getsockname())
+            return os.getuid()
+
+        servidor = ServidorLocal(self, responder_201)
+        with mock.patch.object(dono, "uid_do_servidor", side_effect=conferir):
+            ok, _ = self.enviar(servidor.url)
+        self.assertTrue(ok)
+        self.assertEqual(conferidos, servidor.clientes)
+
+    def test_espera_o_servidor_aceitar_a_conexao(self):
+        servidor = ServidorLocal(
+            self, responder_201, antes_de_aceitar=lambda: time.sleep(0.3)
+        )
+        ok, _ = self.enviar(servidor.url)
+        self.assertTrue(ok)
+
+    def test_toda_tentativa_e_conferida(self):
+        """O impostor pode tomar a porta entre uma tentativa e outra."""
+
+        def responder_503(servidor, conexao):
+            servidor.ler_pedido(conexao)
+            conexao.sendall(b"HTTP/1.1 503 X\r\nContent-Length: 0\r\n\r\n")
+
+        servidor = ServidorLocal(self, responder_503)
+        donos = [os.getuid(), os.getuid() + 1]
+        with (
+            mock.patch.object(dono, "uid_do_servidor", side_effect=donos),
+            self.assertLogs("ops_report.api_client", "WARNING"),
+        ):
+            ok, _ = self.enviar(servidor.url)
+        self.assertFalse(ok)
+        self.assertEqual(servidor.recebido_ate_o_fim(2).count(TOKEN.encode()), 1)
+        self.assertEqual(len(servidor.clientes), 2)
+
+    def test_https_no_loopback_confere_e_fora_dele_nao(self):
+        for host, conferencias in (
+            ("127.0.0.1", 1),
+            ("localhost", 1),
+            ("::1", 1),
+            ("api.exemplo.test", 0),
+        ):
+            with (
+                self.subTest(host=host),
+                mock.patch.object(HTTPSConnection, "connect") as conectar,
+                mock.patch.object(
+                    dono, "uid_do_servidor", return_value=os.getuid()
+                ) as conferir,
+            ):
+                api_client._ConexaoHTTPS(host, port=443).connect()
+                conectar.assert_called_once_with()
+                self.assertEqual(conferir.call_count, conferencias)
 
 
 if __name__ == "__main__":

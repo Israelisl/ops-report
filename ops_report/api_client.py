@@ -2,17 +2,26 @@
 
 Nenhuma falha daqui derruba a execução: enviar_relatorio devolve False e
 quem chama transforma isso em aviso. O corpo da resposta nunca é lido.
+
+No loopback não há certificado que identifique o servidor, e com a API parada
+qualquer usuário da máquina pode ouvir na porta dela. Por isso cada conexão é
+conferida depois de aberta e antes do primeiro byte do pedido: se o socket do
+outro lado não for do usuário do programa, nada é enviado.
 """
 
 import dataclasses
 import json
 import logging
+import os
+import socket
 import time
 from collections.abc import Callable, Sequence
 
 import requests
+from urllib3.connection import HTTPConnection, HTTPSConnection
 
-from ops_report.config import ConfigClienteAPI
+from ops_report import dono
+from ops_report.config import ConfigClienteAPI, e_loopback
 from ops_report.models import Rejeicao, ResumoExecucao
 
 logger = logging.getLogger(__name__)
@@ -30,6 +39,52 @@ PRAZO_TOTAL = 30.0
 # para o endereço da API_URL.
 SEM_PROXY = {"http": None, "https": None, "all": None}
 REGISTRADO = (201, 409)
+# O servidor só tem dono depois do accept, que pode vir logo após a conexão.
+ESPERA_DONO = 2.0
+INTERVALO_DONO = 0.02
+
+
+class ServidorDeOutroDono(Exception):
+    """O servidor no loopback não é do usuário do programa, ou não se sabe.
+
+    Não herda de OSError: o urllib3 a trocaria por um erro de rede genérico.
+    """
+
+
+def _conferir_dono(conexao: socket.socket) -> None:
+    limite = time.monotonic() + ESPERA_DONO
+    uid = dono.uid_do_servidor(conexao)
+    while uid is None and time.monotonic() < limite:
+        time.sleep(INTERVALO_DONO)
+        uid = dono.uid_do_servidor(conexao)
+    if uid != os.getuid():
+        raise ServidorDeOutroDono
+
+
+class _ConexaoHTTP(HTTPConnection):
+    """Confere no connect, então vale para o socket que leva o pedido."""
+
+    def connect(self) -> None:
+        super().connect()
+        # http só existe no loopback (config._url_api): confere sempre.
+        _conferir_dono(self.sock)
+
+
+class _ConexaoHTTPS(HTTPSConnection):
+    def connect(self) -> None:
+        super().connect()
+        # Fora do loopback quem identifica o servidor é o certificado.
+        if e_loopback(self.host):
+            _conferir_dono(self.sock)
+
+
+class _Adaptador(requests.adapters.HTTPAdapter):
+    """Faz o requests abrir as conexões com as classes acima."""
+
+    def get_connection_with_tls_context(self, *args, **kwargs):
+        pool = super().get_connection_with_tls_context(*args, **kwargs)
+        pool.ConnectionCls = _ConexaoHTTPS if pool.scheme == "https" else _ConexaoHTTP
+        return pool
 
 
 class _Bearer(requests.auth.AuthBase):
@@ -68,23 +123,26 @@ def codificar(relatorio: dict) -> bytes:
 
 
 def _tentar(config: ConfigClienteAPI, corpo: bytes) -> int | str:
-    """Código HTTP da resposta ou o nome do tipo do erro de rede."""
+    """Código HTTP da resposta ou o nome do tipo do erro."""
     try:
-        with requests.post(
-            f"{config.url}/v1/reports",
-            data=corpo,
-            headers={"Content-Type": "application/json"},
-            auth=_Bearer(config.token),
-            timeout=TIMEOUT,
-            verify=True,
-            allow_redirects=False,
-            proxies=SEM_PROXY,
-            stream=True,
-        ) as resposta:
-            return resposta.status_code
+        with requests.Session() as sessao:
+            sessao.mount("http://", _Adaptador())
+            sessao.mount("https://", _Adaptador())
+            with sessao.post(
+                f"{config.url}/v1/reports",
+                data=corpo,
+                headers={"Content-Type": "application/json"},
+                auth=_Bearer(config.token),
+                timeout=TIMEOUT,
+                verify=True,
+                allow_redirects=False,
+                proxies=SEM_PROXY,
+                stream=True,
+            ) as resposta:
+                return resposta.status_code
     except requests.Timeout:
         return "Timeout"
-    except requests.RequestException as erro:
+    except (requests.RequestException, ServidorDeOutroDono) as erro:
         return type(erro).__name__
 
 

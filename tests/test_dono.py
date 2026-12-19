@@ -12,10 +12,12 @@ CABECALHO = (
 )
 
 
-def linha(local: str, remoto: str, estado: str = "01", uid: int = 1000) -> str:
+def linha(
+    local: str, remoto: str, estado: str = "01", uid: int = 1000, inode: int = 12345
+) -> str:
     return (
         f"   0: {local} {remoto} {estado} 00000000:00000000 00:00000000 "
-        f"00000000  {uid}        0 12345 1 0000000000000000 20 4 30 10 -1\n"
+        f"00000000  {uid}        0 {inode} 1 0000000000000000 20 4 30 10 -1\n"
     )
 
 
@@ -98,6 +100,83 @@ class TestUidDaConexao(unittest.TestCase):
         for porta in (0, -1, 70000):
             with self.subTest(porta=porta):
                 self.assertIsNone(dono.uid_da_conexao(porta, 5000))
+
+
+class ConexaoFalsa:
+    """Cliente em 127.0.0.1:50000 ligado a 127.0.0.1:5000, sem socket."""
+
+    def __init__(self, local=("127.0.0.1", 50000), remoto=("127.0.0.1", 5000)):
+        self.getsockname = lambda: local
+        self.getpeername = lambda: remoto
+
+
+class TestUidDoServidor(unittest.TestCase):
+    def uid(self, *linhas: str, conexao=None) -> int | None:
+        tabelas = {"tcp": CABECALHO + "".join(linhas), "tcp6": CABECALHO}
+        with mock.patch.object(dono, "_ler_tabela", side_effect=tabelas.get):
+            return dono.uid_do_servidor(conexao or ConexaoFalsa())
+
+    def test_conexao_real_aceita_e_do_usuario_do_processo(self):
+        for familia, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            with (
+                self.subTest(host=host),
+                socket.create_server((host, 0), family=familia) as servidor,
+                socket.create_connection(servidor.getsockname()[:2]) as cliente,
+            ):
+                aceita, _ = servidor.accept()
+                with aceita:
+                    self.assertEqual(dono.uid_do_servidor(cliente), os.getuid())
+
+    def test_conexao_real_que_ninguem_aceitou_da_none(self):
+        """O kernel completa a conexão sozinho; ainda não há quem responda."""
+        with (
+            socket.create_server(("127.0.0.1", 0)) as servidor,
+            socket.create_connection(servidor.getsockname()) as cliente,
+        ):
+            self.assertIsNone(dono.uid_do_servidor(cliente))
+
+    def test_le_o_lado_do_servidor_e_nao_o_do_cliente(self):
+        self.assertEqual(
+            self.uid(
+                linha(CLIENTE, SERVIDOR, uid=1000), linha(SERVIDOR, CLIENTE, uid=1001)
+            ),
+            1001,
+        )
+
+    def test_mesmas_portas_em_outro_endereco_do_loopback_nao_valem(self):
+        """Quem não aceita a conexão não pode apontar para a de outro servidor."""
+        self.assertIsNone(self.uid(linha("0200007F:1388", "0300007F:C350")))
+        self.assertIsNone(
+            self.uid(
+                linha(SERVIDOR, CLIENTE),
+                conexao=ConexaoFalsa(("::1", 50000, 0, 0), ("::1", 5000, 0, 0)),
+            )
+        )
+
+    def test_ipv4_mapeado_em_ipv6_e_o_mesmo_endereco(self):
+        conexao = ConexaoFalsa(
+            ("::ffff:127.0.0.1", 50000, 0, 0), ("::ffff:127.0.0.1", 5000, 0, 0)
+        )
+        self.assertEqual(self.uid(linha(SERVIDOR, CLIENTE, uid=7), conexao=conexao), 7)
+
+    def test_socket_sem_inode_ainda_nao_tem_dono(self):
+        """Antes do accept, parte dos kernels mostra uid 0: não é o root."""
+        self.assertIsNone(self.uid(linha(SERVIDOR, CLIENTE, uid=0, inode=0)))
+
+    def test_dois_donos_e_tabela_vazia_dao_none(self):
+        self.assertIsNone(
+            self.uid(linha(SERVIDOR, CLIENTE, uid=1), linha(SERVIDOR, CLIENTE, uid=2))
+        )
+        self.assertIsNone(self.uid())
+
+    def test_tabela_ilegivel_ou_socket_fechado_da_none(self):
+        for erro in (OSError("x"), ArquivoRecusado("acima do limite", "x")):
+            with self.subTest(erro=type(erro).__name__):
+                with mock.patch.object(dono, "ler_arquivo_comum", side_effect=erro):
+                    self.assertIsNone(dono.uid_do_servidor(ConexaoFalsa()))
+        fechado = socket.socket()
+        fechado.close()
+        self.assertIsNone(dono.uid_do_servidor(fechado))
 
 
 if __name__ == "__main__":

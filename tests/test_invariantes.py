@@ -545,7 +545,7 @@ def violacoes_sql_montado(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
 def violacoes_cliente_http(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
     """Cliente HTTP confere o certificado e não segue redirecionamento.
 
-    verify só aceita o literal True; requests.<método> exige
+    verify só aceita o literal True; requests.<método> e sessao.<método> exigem
     allow_redirects=False escrito, porque o padrão do requests é seguir e um
     redirecionamento levaria o token para outro destino.
     """
@@ -561,7 +561,10 @@ def violacoes_cliente_http(arvore: ast.AST) -> list[tuple[ast.AST, str, str]]:
             seguir = _palavra_chave(no, "follow_redirects")
             if seguir is not None and _nao_e_falso(seguir.value):
                 achados.append((no, "redirecionamento seguido", nome))
-            if nome.startswith("requests.") and nome.rpartition(".")[2] in HTTP:
+            if (
+                nome.startswith(("requests.", "sessao."))
+                and nome.rpartition(".")[2] in HTTP
+            ):
                 redirecionar = _palavra_chave(no, "allow_redirects")
                 if redirecionar is None or _nao_e_falso(redirecionar.value):
                     achados.append((no, "redirecionamento seguido", nome))
@@ -784,7 +787,7 @@ def violacoes_codigo(arquivo: str, fonte: str) -> list[str]:
             ultimo in SMTP
             or ultimo == "urlopen"
             or (nome.startswith("subprocess.") and ultimo in SUBPROCESSO)
-            or (nome.startswith(("requests.", "httpx.")) and ultimo in HTTP)
+            or (nome.startswith(("requests.", "sessao.", "httpx.")) and ultimo in HTTP)
         ):
             acusar(no, "sem timeout", nome)
     return achados
@@ -1338,6 +1341,9 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             with self.subTest(fonte=fonte):
                 self.acusa(fonte, regra, "api_client.py")
         self.nao_acusa("requests.post(u, timeout=5, allow_redirects=False)\n")
+        self.acusa("sessao.post(u, timeout=5)", "redirecionamento seguido", "x.py")
+        self.acusa("sessao.post(u, allow_redirects=False)", "sem timeout", "x.py")
+        self.nao_acusa("sessao.post(u, timeout=5, allow_redirects=False)\n")
         self.nao_acusa(
             "requests.post(u, timeout=5, verify=True, allow_redirects=False)\n"
         )
