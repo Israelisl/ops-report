@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set atual = "lista" %}
 {% block titulo %}Execuções{% if status %}, {{ status|rotulo_status }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
 {% block conteudo %}
 <h1>Execuções</h1>

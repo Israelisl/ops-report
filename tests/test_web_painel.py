@@ -980,6 +980,26 @@ class TestAcessibilidade(BasePainel):
                 self.assertIn('<main id="conteudo">', html)
                 self.assertIn('<nav aria-label="Principal">', html)
 
+    def test_so_a_pagina_atual_do_menu_tem_aria_current(self):
+        execucoes = '<a href="/painel/"{}>Execuções</a>'
+        sair = '<a href="/painel/sair"{}>Sair</a>'
+        atual = ' aria-current="page"'
+        for caminho, na_lista, no_sair in (
+            ("/painel/", atual, ""),
+            ("/painel/?status=falha", atual, ""),
+            ("/painel/sair", "", atual),
+            # O detalhe e o erro não são página do menu.
+            (DETALHE, "", ""),
+            ("/painel/nada", "", ""),
+            ("/painel/?pagina=99", "", ""),
+        ):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                menu = html.split('<nav aria-label="Principal">', 1)[1]
+                menu = menu.split("</nav>")[0]
+                self.assertIn(execucoes.format(na_lista), menu)
+                self.assertIn(sair.format(no_sair), menu)
+
     def test_cabecalhos_em_ordem_sem_pular_nivel(self):
         for caminho in ("/painel/", DETALHE):
             with self.subTest(caminho=caminho):
