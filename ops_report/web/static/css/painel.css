@@ -308,6 +308,14 @@ h2 {
   color: var(--cor-texto-secundario);
 }
 
+/* ss05: o "f" reto da DM Mono, no lugar do "f" com descida. */
+.mono,
+.numero,
+.data,
+.chip-contagem {
+  font-feature-settings: "ss05";
+}
+
 .mono {
   font-family: var(--fonte-mono);
   font-weight: 400;
@@ -877,6 +885,10 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+.sem-valor {
+  color: var(--cor-texto-secundario);
+}
+
 .tabela-rejeicoes th:first-child {
   width: 4.5rem;
 }
@@ -885,7 +897,12 @@ h3 {
   width: 10.5rem;
 }
 
-@media (max-width: 64rem) {
+.tabela-rejeicoes th:nth-child(3) {
+  width: 15rem;
+}
+
+/* Abaixo disso, ao lado dos filtros sobraria pouco para a coluna Motivo. */
+@media (max-width: 75rem) {
   .rejeicoes {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -942,10 +959,6 @@ h3 {
 
   .tabela-rejeicoes td.motivo {
     color: var(--cor-texto-secundario);
-  }
-
-  .tabela-rejeicoes td.valor:empty {
-    display: none;
   }
 }
 

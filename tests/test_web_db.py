@@ -477,6 +477,27 @@ class TestGruposDeRejeicao(BaseBanco):
         segunda = db.buscar_execucao(conexao, self.RUN, 1, 1, campo="placa")
         self.assertEqual([r["linha"] for r in segunda["rejeicoes"]], [4])
 
+    def test_detalhe_filtrado_por_campo_e_motivo(self):
+        conexao = self.preparado()
+        self.gravar_rejeicoes(
+            conexao,
+            [
+                rej(2, "foto", "obrigatória"),
+                rej(3, "foto", "formato"),
+                rej(4, "placa", "formato"),
+                rej(5, "foto", "formato"),
+            ],
+        )
+        detalhe = db.buscar_execucao(conexao, self.RUN, 10, 0, "foto", "formato")
+        self.assertEqual([r["linha"] for r in detalhe["rejeicoes"]], [3, 5])
+        self.assertEqual(detalhe["rejeicoes_registradas"], 2)
+        for campo, motivo in ((PAYLOAD_SQL, "formato"), ("foto", PAYLOAD_SQL)):
+            with self.subTest(campo=campo, motivo=motivo):
+                vazio = db.buscar_execucao(conexao, self.RUN, 10, 0, campo, motivo)
+                self.assertEqual(vazio["rejeicoes"], [])
+        tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
+        self.assertLessEqual({"runs", "rejections"}, tabelas)
+
     def test_campo_sem_rejeicao_traz_a_execucao_sem_linhas(self):
         conexao = self.preparado()
         self.gravar_rejeicoes(conexao, [rej(2, "placa", "m")])
