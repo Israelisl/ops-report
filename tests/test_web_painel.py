@@ -575,6 +575,48 @@ class TestLinksNaoVoltamAoTopo(BasePainel):
                 self.assertTrue(link.endswith("#tabela-rejeicoes"))
 
 
+class TestPaginasNaoAlteramOBanco(BasePainel):
+    """Um GET também pode gravar: compara o conteúdo do banco, não o arquivo."""
+
+    def setUp(self):
+        super().setUp()
+        self.gravar(relatorio(), relatorio(run_id(1), status="falha"))
+
+    def conteudo(self) -> list[str]:
+        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+            versao = conexao.execute("PRAGMA user_version").fetchone()[0]
+            return [f"user_version={versao}", *conexao.iterdump()]
+
+    def test_nenhuma_pagina_do_painel_altera_o_banco(self):
+        antes = self.conteudo()
+        self.assertTrue(any(RUN in linha for linha in antes))
+        for caminho, codigo in (
+            ("/painel/", 200),
+            ("/painel/?status=falha", 200),
+            ("/painel/?pagina=2", 404),
+            (DETALHE, 200),
+            (f"{DETALHE}?campo=placa", 200),
+            (f"/painel/execucoes/{run_id(9)}", 404),
+            ("/painel/static/css/painel.css", 200),
+            ("/painel/nada", 404),
+            ("/painel/sair", 401),
+        ):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(self.get(caminho).status_code, codigo)
+                self.assertEqual(self.conteudo(), antes)
+
+    def test_get_que_grava_e_percebido(self):
+        def gravar():
+            with contextlib.closing(db.conectar(self.banco)) as conexao:
+                conexao.execute("UPDATE runs SET status = 'concluido'")
+            return ""
+
+        self.app.add_url_rule("/painel/grava", "grava", gravar)
+        antes = self.conteudo()
+        self.assertEqual(self.get("/painel/grava").status_code, 200)
+        self.assertNotEqual(self.conteudo(), antes)
+
+
 class TestErros(BasePainel):
     def test_caminho_inexistente_da_404_em_html(self):
         for caminho in ("/painel/nada", "/painel/execucoes/", "/painel/execucoes/x/y"):
