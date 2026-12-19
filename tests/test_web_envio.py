@@ -1,3 +1,4 @@
+import hashlib
 import io
 import unittest
 from unittest import mock
@@ -10,6 +11,7 @@ from ops_report.web.envio import (
     MAX_CORPO_ENVIO,
     MAX_CSV,
     EnvioRecusado,
+    hash_do_conteudo,
     ler_formulario,
 )
 
@@ -130,6 +132,38 @@ class TestLerFormulario(unittest.TestCase):
         with mock.patch("tempfile.SpooledTemporaryFile", side_effect=AssertionError):
             ler_formulario(environ(formulario(b"x" * MAX_CSV)))
         self.assertIsInstance(envio._na_memoria(filename="a"), io.BytesIO)
+
+
+class TestHashDoConteudo(unittest.TestCase):
+    BASE = "id,data\n1, São Paulo\n2,x\n".encode()
+
+    def test_bom_fim_de_linha_e_linhas_vazias_finais_nao_mudam_o_hash(self):
+        esperado = hashlib.sha256(self.BASE[:-1]).hexdigest()
+        for nome, variante in {
+            "igual": self.BASE,
+            "bom": b"\xef\xbb\xbf" + self.BASE,
+            "crlf": self.BASE.replace(b"\n", b"\r\n"),
+            "cr": self.BASE.replace(b"\n", b"\r"),
+            "bom e crlf": b"\xef\xbb\xbf" + self.BASE.replace(b"\n", b"\r\n"),
+            "linhas vazias no fim": self.BASE + b"\r\n\n\r",
+            "sem fim de linha": self.BASE[:-1],
+        }.items():
+            with self.subTest(nome):
+                self.assertEqual(hash_do_conteudo(variante), esperado)
+
+    def test_qualquer_outra_diferenca_muda_o_hash(self):
+        variantes = {
+            self.BASE,
+            self.BASE.replace(b"1", b"3"),
+            self.BASE.replace(b", ", b","),
+            self.BASE.replace(b"id,data", b"data,id"),
+            self.BASE.replace(b"\n2", b"\n\n2"),
+            self.BASE.decode().encode("latin-1"),
+            b"\n" + self.BASE,
+            self.BASE[:-1] + b" \n",
+            b"\xef\xbb\xbf" * 2 + self.BASE,
+        }
+        self.assertEqual(len({hash_do_conteudo(v) for v in variantes}), 9)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ O corpo é dado não confiável. O formulário é lido na memória, com teto de
 bytes, de partes e de tamanho de cada campo, e nenhum arquivo temporário.
 """
 
+import codecs
+import hashlib
 import io
 from dataclasses import dataclass, field
 
@@ -78,3 +80,14 @@ def ler_formulario(environ: dict) -> Formulario:
     if len(conteudo) > MAX_CSV:
         raise EnvioRecusado(413, GRANDE_DEMAIS)
     return Formulario(campos["token"], arquivo.filename or "", conteudo)
+
+
+def hash_do_conteudo(conteudo: bytes) -> str:
+    """SHA-256 que não muda com o jeito de salvar o mesmo arquivo.
+
+    Só BOM, fim de linha (CRLF e CR viram LF) e linhas vazias no fim são
+    ignorados. Espaço, ordem das colunas e codificação contam.
+    """
+    conteudo = conteudo.removeprefix(codecs.BOM_UTF8)
+    conteudo = conteudo.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(conteudo.rstrip(b"\n")).hexdigest()
