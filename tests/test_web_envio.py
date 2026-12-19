@@ -10,10 +10,15 @@ from ops_report.web.envio import (
     MAX_CAMPO_FORMULARIO,
     MAX_CORPO_ENVIO,
     MAX_CSV,
+    VALIDADE_TOKEN,
     EnvioRecusado,
+    da_propria_pagina,
+    gerar_token,
     hash_do_conteudo,
     ler_formulario,
+    token_valido,
 )
+from tests.test_config import SEGREDO_PAINEL
 
 SEPARADOR = "----separador"
 TIPO = f"multipart/form-data; boundary={SEPARADOR}"
@@ -132,6 +137,69 @@ class TestLerFormulario(unittest.TestCase):
         with mock.patch("tempfile.SpooledTemporaryFile", side_effect=AssertionError):
             ler_formulario(environ(formulario(b"x" * MAX_CSV)))
         self.assertIsInstance(envio._na_memoria(filename="a"), io.BytesIO)
+
+
+class TestToken(unittest.TestCase):
+    AGORA = 1_800_000_000.7
+
+    def valido(self, token: str, depois: int = 0) -> bool:
+        return token_valido(token, SEGREDO_PAINEL, self.AGORA + depois)
+
+    def test_vale_so_dentro_da_janela(self):
+        token = gerar_token(SEGREDO_PAINEL, self.AGORA)
+        for depois, esperado in (
+            (0, True),
+            (VALIDADE_TOKEN, True),
+            (VALIDADE_TOKEN + 1, False),
+            (-1, False),
+        ):
+            with self.subTest(depois=depois):
+                self.assertIs(self.valido(token, depois), esperado)
+
+    def test_outra_acao_outro_segredo_ou_adulterado_nao_vale(self):
+        token = gerar_token(SEGREDO_PAINEL, self.AGORA)
+        emitido, _, assinatura = token.partition(".")
+        for nome, ruim in {
+            "outra ação": gerar_token(SEGREDO_PAINEL, self.AGORA, "outra"),
+            "outro segredo": gerar_token(SEGREDO_PAINEL[::-1], self.AGORA),
+            "outro horário": f"{int(emitido) - 1}.{assinatura}",
+            "assinatura trocada": f"{emitido}.{assinatura[::-1]}",
+            "vazio": "",
+            "só o horário": f"{emitido}.",
+            "fim de linha": token + "\n",
+            "fora do ascii": "\u0661." + assinatura,
+            "enorme": "1" * 10_000 + "." + assinatura,
+        }.items():
+            with self.subTest(nome):
+                self.assertIs(self.valido(ruim), False)
+
+    def test_segredo_nao_aparece_no_token(self):
+        self.assertNotIn(SEGREDO_PAINEL, gerar_token(SEGREDO_PAINEL, self.AGORA))
+
+
+class TestOrigem(unittest.TestCase):
+    ORIGEM = "http://127.0.0.1:5000"
+
+    def test_so_a_origem_da_configuracao_passa(self):
+        for cabecalhos, esperado in (
+            ({"Origin": self.ORIGEM}, True),
+            ({"Origin": self.ORIGEM, "Sec-Fetch-Site": "same-origin"}, True),
+            ({}, False),
+            ({"Sec-Fetch-Site": "same-origin"}, False),
+            ({"Origin": "null"}, False),
+            ({"Origin": ""}, False),
+            ({"Origin": "https://site.test"}, False),
+            ({"Origin": "http://127.0.0.1:5001"}, False),
+            ({"Origin": "https://127.0.0.1:5000"}, False),
+            ({"Origin": "http://localhost:5000", "Host": "localhost:5000"}, False),
+            ({"Origin": f"{self.ORIGEM},{self.ORIGEM}"}, False),
+            ({"Origin": self.ORIGEM, "Sec-Fetch-Site": "cross-site"}, False),
+            ({"Origin": self.ORIGEM, "Sec-Fetch-Site": "same-site"}, False),
+            ({"Origin": self.ORIGEM, "Sec-Fetch-Site": "none"}, False),
+            ({"Origin": self.ORIGEM, "Sec-Fetch-Site": ""}, False),
+        ):
+            with self.subTest(cabecalhos=cabecalhos):
+                self.assertIs(da_propria_pagina(cabecalhos, self.ORIGEM), esperado)
 
 
 class TestHashDoConteudo(unittest.TestCase):

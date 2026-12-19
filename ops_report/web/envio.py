@@ -6,7 +6,10 @@ bytes, de partes e de tamanho de cada campo, e nenhum arquivo temporário.
 
 import codecs
 import hashlib
+import hmac
 import io
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -27,6 +30,11 @@ MAX_PARTES = 2
 MAX_CAMPO_FORMULARIO = 16 * 1024
 BLOCO_LEITURA = 8 * 1024
 
+# O token vale só para esta ação e por este tempo; dentro dele, pode ser reusado.
+ACAO = "enviar-csv"
+VALIDADE_TOKEN = 30 * 60
+FORMATO_TOKEN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})")
+
 GRANDE_DEMAIS = "O arquivo passa de 1 MiB, ou o formulário tem partes demais."
 FORMULARIO_INVALIDO = "Formulário inválido. Escolha um único arquivo CSV."
 
@@ -38,6 +46,41 @@ class EnvioRecusado(Exception):
         super().__init__(mensagem)
         self.codigo = codigo
         self.mensagem = mensagem
+
+
+def _assinatura(segredo: str, acao: str, emitido: str) -> str:
+    mensagem = f"ops-report:{acao}:{emitido}"
+    return hmac.new(segredo.encode(), mensagem.encode(), hashlib.sha256).hexdigest()
+
+
+def gerar_token(segredo: str, agora: float, acao: str = ACAO) -> str:
+    """Horário da emissão e a assinatura dele: nada fica guardado no servidor."""
+    emitido = str(int(agora))
+    return f"{emitido}.{_assinatura(segredo, acao, emitido)}"
+
+
+def token_valido(token: str, segredo: str, agora: float, acao: str = ACAO) -> bool:
+    partes = FORMATO_TOKEN.fullmatch(token)
+    if not partes:
+        return False
+    emitido, recebida = partes.groups()
+    if not hmac.compare_digest(recebida, _assinatura(segredo, acao, emitido)):
+        return False
+    return 0 <= int(agora) - int(emitido) <= VALIDADE_TOKEN
+
+
+def da_propria_pagina(cabecalhos: Mapping[str, str], origem: str) -> bool:
+    """O pedido saiu de uma página deste painel.
+
+    O navegador reenvia a senha do HTTP Basic até num formulário de outro
+    site. O Origin é exigido e comparado com o endereço da configuração: o
+    Host vem no pedido, e compará-los entre si só provaria que combinam. Um
+    navegador que mande Sec-Fetch-Site precisa confirmar.
+    """
+    return (
+        cabecalhos.get("Origin") == origem
+        and cabecalhos.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+    )
 
 
 @dataclass(frozen=True)
