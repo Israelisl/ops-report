@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ops_report.config import ConfigAPI
+from ops_report.config import BANCO_PADRAO, ConfigAPI
 from ops_report.web import __main__ as principal
 from ops_report.web.app import MAX_CORPO, create_app
 from tests.test_config import TOKEN
@@ -20,7 +20,7 @@ class TestMain(unittest.TestCase):
 
     def main_com(self, config: ConfigAPI) -> int:
         with mock.patch.object(principal, "carregar_api", return_value=config):
-            return principal.main()
+            return principal.main(argv=["--banco", str(config.banco)])
 
     def test_sobe_pelo_waitress_em_127_0_0_1_com_debug_desligado(self):
         config = ConfigAPI(token=TOKEN, banco=self.pasta / "data" / "ops.db")
@@ -32,6 +32,19 @@ class TestMain(unittest.TestCase):
             self.run.call_args.kwargs,
             {"host": "127.0.0.1", "port": config.porta, **principal.AJUSTES},
         )
+
+    def test_banco_vem_do_argumento_e_sem_ele_vale_o_padrao(self):
+        self.assertEqual(
+            self.main_com(ConfigAPI(token=TOKEN, banco=self.pasta / "data" / "x.db")), 0
+        )
+        self.assertTrue((self.pasta / "data" / "x.db").is_file())
+        with (
+            mock.patch.object(principal, "carregar_api") as carregar,
+            mock.patch.object(principal, "create_app") as criar,
+        ):
+            carregar.return_value = ConfigAPI(token=TOKEN)
+            principal.main()
+        self.assertEqual(criar.call_args.args[0].banco, BANCO_PADRAO)
 
     def test_ajustes_fecham_conexao_parada_e_limitam_tamanhos(self):
         ajustes = principal.AJUSTES
