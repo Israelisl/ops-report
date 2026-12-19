@@ -51,7 +51,7 @@ from ops_report.web.painel import (
     variacao,
 )
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
-from tests.test_config import SENHA_PAINEL, TOKEN
+from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL, TOKEN
 from tests.test_report_pdf import texto_do_pdf
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
@@ -76,6 +76,7 @@ class BasePainel(unittest.TestCase):
             token=TOKEN,
             banco=self.banco,
             senha_painel=SENHA_PAINEL,
+            segredo_painel=SEGREDO_PAINEL,
             limite_geral="1000 per minute",
             limite_401="1000 per minute",
             **self.limites,
@@ -2014,6 +2015,7 @@ class TestServidorReal(unittest.TestCase):
             token=TOKEN,
             banco=self.banco,
             senha_painel=SENHA_PAINEL,
+            segredo_painel=SEGREDO_PAINEL,
             porta=self.porta,
         )
         servidor = waitress.create_server(

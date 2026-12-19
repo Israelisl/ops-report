@@ -112,7 +112,23 @@
         state: file
         mode: "0600"
 
-    - name: Gerar o API_TOKEN e a PAINEL_SENHA só se estiverem vazios
+    # Um .env criado antes do PAINEL_SEGREDO existir não tem a linha, e a
+    # tarefa seguinte só preenche linha que já existe.
+    - name: Procurar a linha do PAINEL_SEGREDO no .env
+      ansible.builtin.command:
+        argv: [grep, -q, "^PAINEL_SEGREDO=", "{{ projeto_dir }}/.env"]
+      register: linha_segredo
+      changed_when: false
+      failed_when: linha_segredo.rc > 1
+
+    - name: Acrescentar a linha do PAINEL_SEGREDO se ela faltar
+      ansible.builtin.lineinfile:
+        path: "{{ projeto_dir }}/.env"
+        line: "PAINEL_SEGREDO="
+      when: linha_segredo.rc == 1
+      no_log: true
+
+    - name: Gerar o API_TOKEN, a PAINEL_SENHA e o PAINEL_SEGREDO só se estiverem vazios
       ansible.builtin.lineinfile:
         path: "{{ projeto_dir }}/.env"
         regexp: "^{{ item.chave }}=\\s*$"
@@ -121,6 +137,7 @@
       loop:
         - { chave: API_TOKEN, tamanho: 43 }
         - { chave: PAINEL_SENHA, tamanho: 32 }
+        - { chave: PAINEL_SEGREDO, tamanho: 43 }
       no_log: true
 
     - name: Manter o banco em 0600 quando ele já existe
