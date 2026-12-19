@@ -308,6 +308,14 @@ h2 {
   color: var(--cor-texto-secundario);
 }
 
+/* ss05: o "f" reto da DM Mono, no lugar do "f" com descida. */
+.mono,
+.numero,
+.data,
+.chip-contagem {
+  font-feature-settings: "ss05";
+}
+
 .mono {
   font-family: var(--fonte-mono);
   font-weight: 400;
