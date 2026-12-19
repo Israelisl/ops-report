@@ -298,6 +298,11 @@ h1::after {
   text-wrap: pretty;
 }
 
+.atualizado {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+}
+
 .titulo-detalhe::after {
   width: 38%;
 }
@@ -971,6 +976,7 @@ h3 {
 .topo nav a,
 .paginacao a,
 .voltar a,
+.atualizado a,
 .baixar,
 .pular,
 .tabela-execucoes th a {

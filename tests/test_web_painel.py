@@ -12,9 +12,11 @@ import sqlite3
 import subprocess  # nosec B404
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
@@ -1306,6 +1308,48 @@ class TestTema(BasePainel):
         self.assertEqual(len(usos), 2)
         self.assertEqual(len(protegidos), len(usos))
         self.assertIn('raiz.setAttribute("data-tema", tema)', js)
+
+
+class TestAtualizado(BasePainel):
+    """Hora da renderização no fuso do sistema, e link para a mesma página."""
+
+    def atualizado(self, caminho: str) -> str:
+        html = self.get(caminho).get_data(as_text=True)
+        return html.split('<p class="atualizado', 1)[1].split("</p>")[0]
+
+    def test_hora_da_renderizacao_no_fuso_do_sistema(self):
+        self.gravar(relatorio())
+        self.addCleanup(time.tzset)
+        for fuso, hora, iso in (
+            ("UTC", "02:05", "02:05:09+00:00"),
+            ("BRT3", "23:05", "23:05:09-03:00"),
+        ):
+            with self.subTest(fuso=fuso), mock.patch.dict(os.environ, {"TZ": fuso}):
+                time.tzset()
+                momento = datetime(2026, 12, 19, 2, 5, 9, tzinfo=UTC)
+                with mock.patch.object(painel, "agora", return_value=momento):
+                    trecho = self.atualizado("/painel/")
+                self.assertIn("Atualizado às <time", trecho)
+                self.assertIn(f">{hora}</time>", trecho)
+                self.assertIn(iso, trecho)
+
+    def test_recarregar_leva_so_status_e_pagina_validados(self):
+        self.gravar(
+            *(relatorio(run_id(n), status="falha") for n in range(POR_PAGINA + 1))
+        )
+        for caminho, destino in (
+            ("/painel/", "/painel/"),
+            ("/painel/?pagina=1", "/painel/"),
+            (
+                "/painel/?status=falha&pagina=2&x=1",
+                "/painel/?status=falha&amp;pagina=2",
+            ),
+            (f"/painel/?status={MARCADOR}&y=%22%3E%3Cb%3E", "/painel/"),
+        ):
+            with self.subTest(caminho=caminho):
+                self.assertIn(
+                    f'<a href="{destino}">Recarregar</a>', self.atualizado(caminho)
+                )
 
 
 class TestApresentacao(BasePainel):

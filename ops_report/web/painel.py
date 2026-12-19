@@ -14,7 +14,7 @@ import logging
 import re
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import UTC, datetime
 
 import limits
 from flask import Blueprint, Response, abort, g, render_template, request, url_for
@@ -449,6 +449,10 @@ def data_curta(texto: object) -> str:
     return f"{momento:%d/%m %H:%M} UTC"
 
 
+def agora() -> datetime:
+    return datetime.now(UTC)
+
+
 def dados_do_pdf(conexao: sqlite3.Connection, run_id: str) -> DadosHistorico | None:
     """Lê a execução e as rejeições em páginas, até o teto do PDF."""
     execucao = db.buscar_execucao(conexao, run_id, db.MAX_LIMITE, 0)
@@ -552,6 +556,8 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             comandos_demo=COMANDOS_DEMO,
             status=status,
             resumo=resumo,
+            # astimezone() sem argumento usa o fuso do sistema.
+            atualizado=agora().astimezone(),
             metricas=metricas(recentes),
             grafico=grafico(recentes),
             largura_grafico=JANELA * PASSO_GRAFICO,
