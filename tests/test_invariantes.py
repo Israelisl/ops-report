@@ -1583,6 +1583,58 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
         self.nao_acusa("import secrets\nsecrets.token_hex(8)")
 
 
+METODOS_DE_LEITURA = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def rotas_do_painel(app) -> dict[str, set[str]]:
+    """Caminho de cada rota sob /painel -> métodos aceitos."""
+    rotas: dict[str, set[str]] = {}
+    for regra in app.url_map.iter_rules():
+        if regra.rule == "/painel" or regra.rule.startswith("/painel/"):
+            rotas.setdefault(regra.rule, set()).update(regra.methods)
+    return rotas
+
+
+def rotas_que_gravam(app) -> list[str]:
+    return [
+        f"{caminho}: {metodo}"
+        for caminho, metodos in sorted(rotas_do_painel(app).items())
+        for metodo in sorted(metodos - METODOS_DE_LEITURA)
+    ]
+
+
+class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
+    """Sem rota de escrita, CSRF não se aplica ao painel (ver AGENTS.md)."""
+
+    def test_rotas_do_painel_so_aceitam_get_head_e_options(self):
+        from tests.test_web_painel import BasePainel
+
+        base = BasePainel()
+        base.setUp()
+        self.addCleanup(base.doCleanups)
+        self.assertEqual(
+            set(rotas_do_painel(base.app)),
+            {
+                "/painel/",
+                "/painel/sair",
+                "/painel/execucoes/<run_id>",
+                "/painel/static/<path:filename>",
+            },
+        )
+        self.assertEqual(rotas_que_gravam(base.app), [])
+
+    def test_rota_que_grava_e_acusada(self):
+        from flask import Flask
+
+        app = Flask("falso")
+        app.add_url_rule("/painel/x", "x", lambda: "", methods=["GET", "POST"])
+        app.add_url_rule("/painel/y", "y", lambda: "", methods=["DELETE"])
+        app.add_url_rule("/v1/z", "z", lambda: "", methods=["POST"])
+        self.assertEqual(
+            rotas_que_gravam(app), ["/painel/x: POST", "/painel/y: DELETE"]
+        )
+
+
 # CSP do painel escrita por extenso: mudar a política exige mudar este teste.
 CSP_PAINEL_FIXA = (
     "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
