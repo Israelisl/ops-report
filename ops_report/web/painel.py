@@ -25,7 +25,6 @@ from ops_report.models import (
     STATUS_REJEICOES,
     texto_visivel,
 )
-from ops_report.web import assistente as textos
 from ops_report.web import db
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES
 
@@ -367,19 +366,6 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             resumo=resumo,
             falhas=percentual(resumo["falhas"], resumo["total"]),
             chips=chips,
-        )
-
-    @painel.get("/assistente")
-    def assistente():
-        return render_template(
-            "assistente.html",
-            tools=textos.TOOLS,
-            recurso=textos.RECURSO,
-            prompt=textos.PROMPT,
-            pasta=textos.PASTA_EXEMPLO,
-            configuracao=textos.CONFIGURACAO,
-            consultas=textos.consultas(conexao()),
-            comando=COMANDO_EXECUTAR,
         )
 
     @painel.get("/sair")

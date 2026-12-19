@@ -748,13 +748,11 @@ h3 {
   font-size: 1.125rem;
 }
 
-.vazio code,
-.bloco-codigo code {
+.vazio code {
   font-family: inherit;
 }
 
-.vazio pre,
-.bloco-codigo {
+.vazio pre {
   padding: 1rem;
   border: 1px solid var(--cor-borda);
   background: var(--cor-fundo);
@@ -1074,150 +1072,5 @@ h3 {
 
   .abrir {
     display: none;
-  }
-}
-
-/* Assistente: título da seção à esquerda e conteúdo à direita, separados por
-   fio; no celular, um embaixo do outro. */
-.secao {
-  display: grid;
-  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
-  gap: 0.75rem 3rem;
-  padding: 1.5rem 0 2.5rem;
-  border-top: 1px solid var(--cor-texto);
-}
-
-.secao h2 {
-  margin: 0;
-}
-
-.secao > :not(h2) {
-  grid-column: 2;
-  margin-block: 0;
-}
-
-.secao p {
-  margin: 0 0 0.75rem;
-}
-
-.secao code {
-  overflow-wrap: anywhere;
-}
-
-.tools {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tools li {
-  padding: 0 0 1.25rem;
-}
-
-.tools li + li {
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--tabela-borda);
-}
-
-.tools h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-}
-
-.tools dl {
-  margin: 0;
-  font-size: 0.9375rem;
-}
-
-.tools dl div {
-  display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
-  gap: 1rem;
-}
-
-.tools dd {
-  margin: 0;
-  color: var(--cor-texto-secundario);
-}
-
-.consultas {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.consultas > li {
-  padding: 1.25rem 0;
-  border-top: 1px solid var(--tabela-borda);
-}
-
-.consultas h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-/* A chamada tem run_id e nome de campo: quebra em vez de rolar. */
-.consultas .chamada {
-  color: var(--cor-texto-secundario);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
-
-.consultas ul {
-  margin: 0;
-  padding: 0;
-  font-size: 0.9375rem;
-  list-style: none;
-}
-
-.consultas ul li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 1rem;
-  padding: 0.25rem 0;
-  overflow-wrap: anywhere;
-}
-
-.consultas .pares li {
-  display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
-}
-
-.consultas ul a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
-
-.consultas ul li > * {
-  min-width: 0;
-}
-
-.passos {
-  max-width: 44rem;
-  margin: 0 0 1.25rem;
-  padding-left: 1.75rem;
-}
-
-.passos li + li {
-  margin-top: 0.5rem;
-}
-
-.bloco-codigo {
-  margin: 0 0 1.25rem;
-  font-size: 0.875rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 64rem) {
-  .secao {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .secao > :not(h2) {
-    grid-column: 1;
   }
 }
