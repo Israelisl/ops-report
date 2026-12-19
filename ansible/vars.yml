@@ -1,0 +1,15 @@
+---
+# Sem segredo aqui: token e senha do painel vão só para o .env, gerados lá.
+projeto_dir: "{{ playbook_dir | dirname }}"
+python_sistema: /usr/bin/python3
+pacotes_sistema:
+  - python3-venv
+  - sqlite3
+  - cron
+  - util-linux
+# Horários em UTC. O cron do Debian/Ubuntu não aceita CRON_TZ e lê o horário
+# no fuso do sistema: o playbook converte pelo deslocamento atual da máquina.
+execucao_hora_utc: 9
+execucao_minuto_utc: 0
+backup_hora_utc: 9
+backup_minuto_utc: 30
