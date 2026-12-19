@@ -1,0 +1,61 @@
+id,data,placa,motorista,origem,destino,nf,peso_kg,valor_frete,status,foto_comprovante
+1,2026-11-22,FTT4K56,Diego Rocha,Jundiaí,Sorocaba,278471391,1925.67,4942.30,entregue,comprovante_011.jpg
+2,2026-11-21,NBP9128,João Araújo,Guarulhos,Campinas,305969262,2263.72,2069.66,entregue,comprovante_013.jpg
+3,2026-11-22,JSL5904,Márcia Conceição,Campinas,São Paulo,581246670,10293.58,939.38,entregue,comprovante_014.jpg
+4,2026-11-23,NNA7608,Ana Souza,Jundiaí,Santos,851445526,9198.01,4778.62,entregue,comprovante_013.jpg
+5,2026-11-23,VUA1634,João Araújo,Santos,São Paulo,330797380,8118.82,1126.49,entregue,comprovante_007.jpg
+6,2026-11-23,TND0U11,João Araújo,Jundiaí,Osasco,670019026,6893.70,953.64,entregue,comprovante_001.jpg
+7,2026-11-22,AB-12345,Elisa Prado,Taubaté,Jundiaí,759972357,14373.15,1895.76,devolvida,
+8,2026-11-23,LRR9784,Márcia Conceição,Guarulhos,São Paulo,447688883,5026.16,792.96,entregue,comprovante_009.jpg
+9,2026-11-21,RPI6341,Fábio Nunes,Sorocaba,Taubaté,105765895,1450.04,2961.29,entregue,comprovante_006.jpg
+10,2026-11-21,OLS7410,Carla Mendes,Taubaté,Guarulhos,751567418,13198.98,1591.54,entregue,comprovante_013.jpg
+11,2026-11-23,PAL6152,João Araújo,Guarulhos,Santos,691999869,2224.54,2683.00,entregue,comprovante_017.jpg
+12,2026-11-22,BBX6790,Bruno Lima,Jundiaí,Santos,194897677,8217.03,1403.60,entregue,comprovante_011.jpg
+13,2026-11-22,BKN5K44,Bruno Lima,Campinas,Jundiaí,400198090,14560.73,1396.59,entregue,comprovante_004.jpg
+14,2026-11-22,RUN7368,Diego Rocha,Jundiaí,Santos,636181997,8714.12,1063.64,devolvida,
+15,2026-11-22,AB-12345,Ana Souza,Campinas,Taubaté,210851338,14351.60,3848.42,entregue,comprovante_002.jpg
+16,2026-11-22,ILQ4G58,Márcia Conceição,Taubaté,Campinas,219201623,5856.94,4179.24,entregue,comprovante_005.jpg
+17,2026-11-24,MXX7032,Elisa Prado,Osasco,São Paulo,690254593,1441.11,614.85,devolvida,
+18,2026-11-24,IRJ0M84,Bruno Lima,Jundiaí,Campinas,727305711,8056.98,4888.80,entregue,comprovante_008.jpg
+19,2026-11-22,WAT9161,Ana Souza,Jundiaí,Taubaté,359634778,7113.66,3745.61,entregue,comprovante_006.jpg
+20,2026-11-23,NCE4817,Diego Rocha,Jundiaí,Osasco,672670359,10402.94,1538.00,entregue,comprovante_019.jpg
+21,2026-11-22,BBY6C45,Elisa Prado,Sorocaba,Jundiaí,339786514,73.73,4528.39,entregue,comprovante_013.jpg
+22,2026-11-22,VWL5P19,Bruno Lima,Santos,São Paulo,604402705,2613.22,495.98,entregue,comprovante_019.jpg
+23,2026-11-24,ROZ8817,Ana Souza,Campinas,Osasco,678464179,11223.31,4908.94,entregue,comprovante_020.jpg
+24,2026-11-24,EGG7905,Márcia Conceição,Osasco,Taubaté,671964001,9509.74,1820.36,devolvida,
+25,2026-11-25,EXV1N66,Ana Souza,Osasco,São Paulo,216167609,1734.08,3042.19,entregue,comprovante_006.jpg
+26,2026-11-23,OHR5909,Bruno Lima,Osasco,Guarulhos,246232838,12627.61,2521.75,entregue,comprovante_020.jpg
+27,2026-11-23,KSY5X62,Ana Souza,Taubaté,Campinas,131723795,13500.67,4515.85,entregue,comprovante_006.jpg
+28,2026-11-25,LTJ4C63,Bruno Lima,Guarulhos,Sorocaba,392712773,9133.16,4038.18,entregue,comprovante_010.jpg
+29,2026-11-23,GWP6887,Carla Mendes,Jundiaí,Sorocaba,310283777,14260.34,3560.05,entregue,comprovante_005.jpg
+30,2026-11-25,YXY8N33,Ana Souza,Taubaté,São Paulo,860154222,13570.16,4354.63,entregue,comprovante_001.jpg
+31,2026-11-25,SBR3151,Bruno Lima,Osasco,Campinas,411616819,12461.52,4939.31,entregue,comprovante_013.jpg
+32,2026-11-23,DHG1Z79,Bruno Lima,Campinas,Guarulhos,602430351,9598.00,3720.43,entregue,comprovante_002.jpg
+33,2026-11-23,RIZ8288,João Araújo,Guarulhos,Osasco,716997958,8700.61,307.84,entregue,comprovante_008.jpg
+34,2026-11-23,OZK1559,Ana Souza,Sorocaba,Campinas,549013751,196.43,4291.25,entregue,comprovante_009.jpg
+35,2026-11-24,SWQ1071,Elisa Prado,Jundiaí,Sorocaba,183639137,4544.36,3972.21,entregue,comprovante_013.jpg
+36,2026-11-23,1234ABC,Diego Rocha,Osasco,Sorocaba,386639922,4967.33,828.05,entregue,comprovante_008.jpg
+37,2026-11-26,IYI2943,Carla Mendes,Sorocaba,Guarulhos,153825724,4286.67,4724.73,entregue,comprovante_011.jpg
+38,2026-11-24,1234ABC,Carla Mendes,Sorocaba,Campinas,441567316,14086.24,2140.88,entregue,comprovante_020.jpg
+39,2026-11-25,AAP7F42,João Araújo,São Paulo,Osasco,266141117,8667.55,4521.83,entregue,comprovante_007.jpg
+40,2026-11-24,QRP9726,Elisa Prado,São Paulo,Campinas,613657686,11171.09,4667.71,entregue,comprovante_013.jpg
+41,2026-11-26,BMS5T46,Diego Rocha,Taubaté,Sorocaba,799096938,14798.03,3605.14,entregue,comprovante_015.jpg
+42,2026-11-26,BSF8W10,Ana Souza,Campinas,Santos,367548103,3191.09,1112.74,pendente,
+43,2026-11-24,AKI8872,Márcia Conceição,Campinas,Jundiaí,548275917,3053.50,3901.57,entregue,comprovante_014.jpg
+44,2026-11-25,GTT4V20,Bruno Lima,Sorocaba,Taubaté,183499346,963.93,2954.56,entregue,comprovante_019.jpg
+45,2026-11-26,ZSQ9699,Diego Rocha,Santos,Osasco,467736742,3686.13,4677.55,entregue,comprovante_001.jpg
+46,2026-11-25,KIJ9792,Ana Souza,São Paulo,Sorocaba,210856009,8527.30,3140.70,pendente,
+47,2026-11-25,ZGE4054,Carla Mendes,Campinas,Santos,115357494,4805.81,2028.83,entregue,comprovante_016.jpg
+48,2026-11-25,UMT2H28,Elisa Prado,São Paulo,Jundiaí,665474514,12416.68,2189.70,entregue,comprovante_005.jpg
+49,2026-11-26,ABCD123,Fábio Nunes,Jundiaí,Guarulhos,768542906,8730.37,1923.64,entregue,comprovante_003.jpg
+50,2026-11-26,SPL5524,Márcia Conceição,Taubaté,Sorocaba,500446892,13525.14,1613.57,devolvida,
+51,2026-11-26,AWV6U49,João Araújo,Jundiaí,Sorocaba,870864575,4652.40,956.00,devolvida,
+52,2026-11-26,CFW5380,Márcia Conceição,Sorocaba,Jundiaí,894777159,2468.52,1383.09,entregue,comprovante_013.jpg
+53,2026-11-26,DQI5052,Ana Souza,Sorocaba,Osasco,708340961,8167.77,2862.60,entregue,comprovante_003.jpg
+54,2026-11-26,KTN4102,João Araújo,Sorocaba,Taubaté,427544725,5547.56,3607.13,entregue,comprovante_009.jpg
+55,2026-11-26,VJO6Y02,Ana Souza,Sorocaba,Campinas,511860404,3689.46,4890.31,entregue,comprovante_007.jpg
+56,2026-11-27,WMC6B29,Márcia Conceição,Campinas,Taubaté,551186437,6703.17,4452.50,entregue,comprovante_015.jpg
+57,2026-11-25,IFS2O96,Márcia Conceição,Guarulhos,São Paulo,274411376,9795.22,554.29,entregue,comprovante_004.jpg
+58,2026-11-27,ISB4T56,Diego Rocha,Santos,São Paulo,447887825,13240.58,3140.14,entregue,comprovante_009.jpg
+59,2026-11-25,GLI6O94,Elisa Prado,Sorocaba,Jundiaí,569812617,12047.88,3826.48,devolvida,
+60,2026-11-27,MVB5N32,Diego Rocha,Guarulhos,São Paulo,488534633,8965.04,953.20,entregue,comprovante_004.jpg
