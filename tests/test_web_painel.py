@@ -516,6 +516,16 @@ class TestErros(BasePainel):
                 self.assertPaginaGenerica(resposta, 404)
                 self.assertIn("Página não encontrada", resposta.get_data(as_text=True))
 
+    def test_erro_filtro_vazio_e_saida_tem_link_de_volta(self):
+        volta = '<p class="voltar"><a href="/painel/">Voltar às execuções</a></p>'
+        self.gravar(relatorio())
+        for caminho in ("/painel/nada", "/painel/?status=falha", "/painel/sair"):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn(volta, html)
+        # Na própria lista o link não levaria a lugar nenhum.
+        self.assertNotIn(volta, self.get().get_data(as_text=True))
+
     def test_metodos_que_alterariam_estado_dao_405(self):
         self.gravar(relatorio())
         for metodo in ("post", "put", "delete", "patch"):

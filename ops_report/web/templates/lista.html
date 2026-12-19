@@ -52,7 +52,8 @@
 {% if proxima %}<a href="{{ url_for('painel.lista', status=status, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 {% elif status %}
-<p class="vazio-filtro">Nenhuma execução com o status {{ status|rotulo_status }}.</p>
+<p class="texto-curto">Nenhuma execução com o status {{ status|rotulo_status }}.</p>
+<p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
 {% else %}
 <section class="vazio">
 <h2>Nenhuma execução registrada</h2>

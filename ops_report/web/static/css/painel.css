@@ -280,6 +280,7 @@ h2 {
   color: var(--cor-texto-secundario);
   font-size: 0.875rem;
   text-align: left;
+  text-wrap: balance;
 }
 
 .tabela th,
@@ -673,6 +674,17 @@ h3 {
   .resumo-geral dd.data {
     font-size: 1.25rem;
   }
+}
+
+/* Erro, vazio e saída: título, régua, uma frase e o caminho de volta. */
+.texto-curto {
+  max-width: 34rem;
+  margin: 0 0 1rem;
+  font-size: 1.125rem;
+}
+
+.vazio code {
+  font-family: inherit;
 }
 
 .vazio pre {
