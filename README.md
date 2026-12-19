@@ -392,9 +392,10 @@ Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `403`, `404`, `
 Com `API_TOKEN` no `.env`, o `executar` manda o resumo de cada execução para `POST /v1/reports` em `API_URL` (vazio usa `http://127.0.0.1:5000`; fora do loopback, só `https`). Sem `API_TOKEN`, a CLI roda sem enviar. `API_URL` com outro esquema, usuário, caminho, query ou `http` fora do loopback é configuração inválida e a execução sai com `1`.
 
 - Vão até 1000 rejeições (e menos, se o corpo passar de 1 MB); as contagens são sempre as reais.
-- Cada tentativa tem prazo de 3 s para conectar e 10 s por leitura. Só `5xx` e timeout repetem, até 3 tentativas com espera de 1 s e 2 s; `400`, `401`, `413`, `429`, redirecionamento e conexão recusada não repetem. Redirecionamento nunca é seguido e o certificado é sempre conferido.
+- No loopback, cada conexão é conferida antes do primeiro byte do pedido: se o socket do servidor não for do usuário que roda a CLI, ou se o dono não puder ser lido em até 2 s, nada é enviado, nem o token. Assim, com a API parada, outro usuário da máquina que ouça na porta dela não recebe nada. Vale também para `https` no loopback: um proxy local precisa rodar com o mesmo usuário. Fora do loopback, quem identifica o servidor é o certificado.
+- Cada tentativa tem prazo de 3 s para conectar e 10 s por leitura, e o envio inteiro, com todas as tentativas e esperas, tem prazo total de 30 s. Da resposta só são lidos o código e os cabeçalhos, até 64 KiB; passar do teto conta como falha de conexão. Só `5xx` e timeout repetem, até 3 tentativas com espera de 1 s e 2 s; `400`, `401`, `413`, `429`, redirecionamento e conexão recusada não repetem. Redirecionamento nunca é seguido e o certificado é sempre conferido.
 - O cliente ignora proxy e `~/.netrc` do ambiente: o token vai só para a `API_URL`.
-- API recusada ou fora do ar vira o aviso `API: relatório não registrado` no log e no resumo local, sem mudar o código de saída. O resumo em `data/output/<run_id>/` guarda o lote mesmo sem a API.
+- API recusada, fora do ar ou de outro usuário vira o aviso `API: relatório não registrado` no log e no resumo local, sem mudar o código de saída. O resumo em `data/output/<run_id>/` guarda o lote mesmo sem a API.
 
 ## Painel
 
@@ -484,9 +485,10 @@ Para denunciar uma falha, veja o [SECURITY.md](SECURITY.md). O modelo de ameaça
 | Quem ou o quê | O que poderia tentar | Controle |
 |---|---|---|
 | Conteúdo do CSV, do log e das fotos | sair da pasta, injetar HTML ou SQL, esgotar memória, dar ordens a um agente de IA | validação por campo, tetos de tamanho, escape na saída, SQL parametrizado, retorno do MCP marcado como dado não confiável |
-| Outro usuário da máquina | chamar a API, ler arquivos, trocar uma pasta por link | conferência do dono da conexão, token, arquivos em `0600`, `data/` em `0700`, pastas abertas sem seguir link |
+| Outro usuário da máquina | chamar a API, passar-se por ela para receber o token, ler arquivos, trocar uma pasta por link | conferência do dono da conexão nos dois lados, token, arquivos em `0600`, `data/` em `0700`, pastas abertas sem seguir link |
 | Site aberto no navegador | alcançar a API local | conferência do `Host`, CORS desligado, token só no cabeçalho |
 | Servidor SMTP | prender o envio, capturar a credencial | prazo total, teto de bytes e TLS com certificado verificado fora do loopback |
+| Servidor no lugar da API | prender a execução, esgotar memória | prazo total, teto de bytes e redirecionamento nunca seguido |
 | Dependência ou ação do CI adulterada | executar código | hash de cada pacote, ações por SHA, `pip-audit` e token do CI só de leitura |
 
 Fora do escopo: quem já tem o mesmo usuário do programa, ou root, e quem tem acesso físico ao disco.
