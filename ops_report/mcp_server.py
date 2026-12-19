@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.banco.is_file():
         log.error(MOTIVO_BANCO_AUSENTE)
         return 1
-    criar_servidor(args.banco).run("stdio")
+    criar_servidor(args.banco).run(transport="stdio")
     return 0
 
 
