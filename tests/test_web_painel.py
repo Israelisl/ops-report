@@ -39,6 +39,7 @@ from ops_report.web.painel import (
     USUARIO,
     data_curta,
     data_por_extenso,
+    grafico,
     larguras_barra,
     milhar,
     percentual,
@@ -1443,6 +1444,70 @@ class TestResumoEFiltro(BasePainel):
             )
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 4, selects)
+
+
+class TestGrafico(BasePainel):
+    def execucao(self, problemas: int, entregas: int = 100, **mudancas) -> dict:
+        return {
+            "arquivo": "entregas.csv",
+            "inicio": "2026-12-18T10:00:00Z",
+            "status": "concluido",
+            "entregas": entregas,
+            "problemas": problemas,
+        } | mudancas
+
+    def test_altura_na_escala_em_degraus_e_barra_presente_nunca_some(self):
+        desenho = grafico([self.execucao(n) for n in (0, 12, 25)])
+        self.assertEqual(desenho["teto"], 25)
+        self.assertEqual([b["altura"] for b in desenho["barras"]], [0, 58, 120])
+        self.assertEqual([b["x"] for b in desenho["barras"]], [0, 20, 40])
+        self.assertEqual(
+            desenho["barras"][1]["texto"],
+            "entregas.csv, 18/12 10:00 UTC: 12,0% (12 de 100)",
+        )
+        minimo = grafico([self.execucao(1, 1_000_000), self.execucao(100)])
+        self.assertEqual(minimo["barras"][0]["altura"], 1)
+
+    def test_so_as_ultimas_30_e_contagem_adulterada_nao_passa_do_teto(self):
+        desenho = grafico([self.execucao(900)] * (JANELA + 5))
+        self.assertEqual(len(desenho["barras"]), JANELA)
+        self.assertEqual({b["altura"] for b in desenho["barras"]}, {120})
+
+    def test_falha_sem_entregas_tem_marca_e_texto(self):
+        desenho = grafico([self.execucao(1), self.execucao(0, 0, status="falha")])
+        self.assertTrue(desenho["tem_falha"])
+        self.assertIn(
+            "nenhuma entrega lida, falha técnica", desenho["barras"][1]["texto"]
+        )
+
+    def test_sem_entregas_lidas_nao_ha_grafico(self):
+        self.assertIsNone(grafico([]))
+        self.assertIsNone(grafico([self.execucao(0, 0, status="falha")]))
+        contagens = dict.fromkeys(relatorio()["contagens"], 0)
+        self.gravar(relatorio(status="falha", contagens=contagens, rejeicoes=[]))
+        html = self.get().get_data(as_text=True)
+        self.assertIn("não há o que desenhar", html)
+        self.assertNotIn('class="grafico"', html)
+
+    def test_svg_na_pagina_com_rotulo_e_uma_barra_por_execucao(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(JANELA + 5)))
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="grafico-barra"'), JANELA)
+        self.assertIn(
+            'role="img" aria-label="Linhas com problema por execução: de 33,3%', html
+        )
+
+    def test_nome_hostil_gravado_direto_nao_sai_no_grafico(self):
+        self.gravar(relatorio())
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute(
+                "UPDATE runs SET arquivo = ?, inicio = ?, entregas = 'x', rejeitadas = ?",
+                (XSS, XSS, XSS),
+            )
+            conexao.execute("UPDATE runs SET entregas = 3")
+        html = self.get().get_data(as_text=True)
+        self.assertIn(VALOR_OCULTO, html)
+        self.assertNotIn("<script>", html)
 
 
 class TestLinhaDaLista(BasePainel):

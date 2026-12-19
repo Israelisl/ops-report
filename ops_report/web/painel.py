@@ -75,6 +75,10 @@ CLASSES_STATUS = {
 COMANDO_EXECUTAR = "python -m ops_report executar"
 # Execuções no gráfico e em cada lado da comparação.
 JANELA = 30
+# Gráfico: medidas do viewBox; o SVG estica até a largura da página.
+PASSO_GRAFICO = 20
+ALTURA_GRAFICO = 120
+ESCALAS_GRAFICO = (5, 10, 25, 50, 100)
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
 # Barra de proporção da lista: largura em px, inteira, calculada aqui (a CSP
 # não deixa usar style=""; o SVG recebe width como atributo).
@@ -216,6 +220,55 @@ def metricas(recentes: list[dict]) -> dict:
         "variacao_problemas": variacao(problemas, problemas_antes),
         "falhas": percentual(*falhas),
         "variacao_falhas": variacao(falhas, falhas_antes),
+    }
+
+
+def grafico(execucoes: list[dict]) -> dict | None:
+    """Barras do percentual de linhas com problema, em inteiros do viewBox.
+
+    None quando nenhuma execução leu entregas: a página mostra o estado vazio.
+    A escala sobe em degraus até caber a maior barra. Barra presente nunca some.
+    """
+    execucoes = execucoes[-JANELA:]
+    taxas = [
+        e["problemas"] * 100 / e["entregas"] if e["entregas"] else None
+        for e in execucoes
+    ]
+    lidas = [min(taxa, 100) for taxa in taxas if taxa is not None]
+    if not lidas:
+        return None
+    teto = next(degrau for degrau in ESCALAS_GRAFICO if max(lidas) <= degrau)
+    barras = []
+    for numero, (execucao, taxa) in enumerate(zip(execucoes, taxas)):
+        rotulo = f"{rotulo_execucao(execucao)}, {data_curta(execucao['inicio'])}"
+        altura = 0
+        if taxa is None:
+            texto = "nenhuma entrega lida"
+        else:
+            altura = round(min(taxa, 100) * ALTURA_GRAFICO / teto)
+            altura = max(altura, 1) if taxa else 0
+            texto = (
+                f"{percentual(execucao['problemas'], execucao['entregas'])} "
+                f"({milhar(execucao['problemas'])} de {milhar(execucao['entregas'])})"
+            )
+        falhou = execucao["status"] == STATUS_FALHA
+        barras.append(
+            {
+                "x": numero * PASSO_GRAFICO,
+                "y": ALTURA_GRAFICO - altura,
+                "altura": altura,
+                "falhou": falhou,
+                "texto": f"{rotulo}: {texto}" + (", falha técnica" if falhou else ""),
+            }
+        )
+    return {
+        "barras": barras,
+        "teto": teto,
+        "tem_falha": any(b["falhou"] for b in barras),
+        "resumo": (
+            f"Linhas com problema por execução: de {min(lidas):.1f}% a "
+            f"{max(lidas):.1f}%, {lidas[-1]:.1f}% na mais recente com entregas"
+        ).replace(".", ","),
     }
 
 
@@ -480,6 +533,10 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             status=status,
             resumo=resumo,
             metricas=metricas(recentes),
+            grafico=grafico(recentes),
+            largura_grafico=JANELA * PASSO_GRAFICO,
+            passo_grafico=PASSO_GRAFICO,
+            altura_grafico=ALTURA_GRAFICO,
             chips=chips,
         )
 
