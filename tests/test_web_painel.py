@@ -29,10 +29,12 @@ from ops_report.web.painel import (
     REJEICOES_POR_PAGINA,
     LARGURA_BARRA,
     USUARIO,
+    data_curta,
     data_por_extenso,
     larguras_barra,
     milhar,
     percentual,
+    resultado_curto,
     rotulo_barra,
     texto_resultado,
 )
@@ -201,11 +203,11 @@ class TestLista(BasePainel):
             with self.subTest(classe=classe):
                 self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
 
-    def test_rodape_com_selo_de_dados_sinteticos_em_toda_pagina(self):
+    def test_rodape_com_dados_sinteticos_em_toda_pagina(self):
         for caminho in ("/painel/", "/painel/nada"):
             with self.subTest(caminho=caminho):
                 self.assertIn(
-                    '<p class="selo selo-neutro">Dados sintéticos</p>',
+                    "<p>ops-report · Dados sintéticos</p>\n</footer>",
                     self.get(caminho).get_data(as_text=True),
                 )
 
@@ -279,6 +281,14 @@ class TestDetalhe(BasePainel):
         self.assertIn("placa inválida", html)
         self.assertIn('<th scope="col">Motivo</th>', html)
         self.assertNotIn("Lista limitada", html)
+
+    def test_run_id_em_linha_propria_no_titulo(self):
+        self.gravar(relatorio())
+        self.assertIn(
+            '<h1 class="titulo-detalhe">Execução'
+            f' <span class="mono run-id">{RUN}</span></h1>',
+            self.html(),
+        )
 
     def test_lista_aponta_para_o_detalhe(self):
         self.gravar(relatorio())
@@ -387,13 +397,23 @@ class TestGruposNoDetalhe(BasePainel):
         grupos = self.grupos(self.html())
         self.assertIn(
             f'<a class="grupo" href="{DETALHE}" aria-current="true">'
-            'Todos os campos <span class="chip-contagem">4</span></a>',
+            '<span class="grupo-campo">Todos os campos</span>'
+            '<span class="grupo-atual" aria-hidden="true">Selecionado</span>'
+            '<span class="chip-contagem">4</span></a>',
             grupos,
         )
         self.assertIn(
             f'<a class="grupo" href="{DETALHE}?campo=placa">'
-            '<span class="mono">placa</span> formato inválido'
-            ' <span class="chip-contagem">3</span></a>',
+            '<span class="grupo-campo mono">placa</span> '
+            '<span class="grupo-motivo">formato inválido</span> '
+            '<span class="chip-contagem">3</span></a>',
+            grupos,
+        )
+        # A seleção aparece em texto, e só no grupo atual.
+        self.assertEqual(grupos.count("Selecionado"), 1)
+        self.assertNotIn(
+            '<span class="grupo-atual" aria-hidden="true">Selecionado</span>'
+            '<span class="chip-contagem">3</span>',
             grupos,
         )
         self.assertLess(grupos.index("campo=placa"), grupos.index("campo=data"))
@@ -496,6 +516,16 @@ class TestErros(BasePainel):
                 self.assertPaginaGenerica(resposta, 404)
                 self.assertIn("Página não encontrada", resposta.get_data(as_text=True))
 
+    def test_erro_filtro_vazio_e_saida_tem_link_de_volta(self):
+        volta = '<p class="voltar"><a href="/painel/">Voltar às execuções</a></p>'
+        self.gravar(relatorio())
+        for caminho in ("/painel/nada", "/painel/?status=falha", "/painel/sair"):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                self.assertIn(volta, html)
+        # Na própria lista o link não levaria a lugar nenhum.
+        self.assertNotIn(volta, self.get().get_data(as_text=True))
+
     def test_metodos_que_alterariam_estado_dao_405(self):
         self.gravar(relatorio())
         for metodo in ("post", "put", "delete", "patch"):
@@ -561,26 +591,28 @@ class TestCabecalhos(BasePainel):
 
 
 PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
-# Conferidos contra os releases @ibm/plex-sans@2.0.0 e @ibm/plex-mono@2.5.0
-# (packages/plex-*/fonts/split/woff2/). Fonte trocada precisa de hash novo.
+# As três primeiras são os arquivos dos repositórios oficiais, sem alteração.
+# A DM Mono só é publicada em TTF: o woff2 é a conversão dele para Latin. Origem
+# e hash do TTF no README. Fonte trocada precisa de hash novo.
 SHA256_FONTES = {
-    "IBMPlexSans-Regular-Latin1.woff2": "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f",
-    "IBMPlexSans-Medium-Latin1.woff2": "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a",
-    "IBMPlexMono-Regular-Latin1.woff2": "e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56",
-    "IBMPlexMono-Medium-Latin1.woff2": "41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d",
+    "InstrumentSerif-Regular.woff2": "ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322",
+    "DMSans-Regular.woff2": "e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff",
+    "DMSans-Medium.woff2": "40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b",
+    "DMMono-Regular-Latin.woff2": "a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7",
 }
+LICENCAS_FONTES = {"OFL-InstrumentSerif.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
 
 
 class TestFontesFixadas(unittest.TestCase):
-    def test_cada_fonte_tem_o_sha256_do_release(self):
+    def test_cada_fonte_tem_o_sha256_registrado(self):
         for nome, esperado in SHA256_FONTES.items():
             with self.subTest(fonte=nome):
                 conteudo = (PASTA_FONTES / nome).read_bytes()
                 self.assertEqual(hashlib.sha256(conteudo).hexdigest(), esperado)
 
-    def test_pasta_de_fontes_so_tem_as_fixadas_e_a_licenca(self):
+    def test_pasta_de_fontes_so_tem_as_fixadas_e_as_licencas(self):
         presentes = {c.name for c in PASTA_FONTES.iterdir()}
-        self.assertEqual(presentes, set(SHA256_FONTES) | {"OFL.txt"})
+        self.assertEqual(presentes, set(SHA256_FONTES) | LICENCAS_FONTES)
 
 
 class TestEstatico(BasePainel):
@@ -600,18 +632,26 @@ class TestEstatico(BasePainel):
     def test_fontes_locais_woff2_com_swap(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
         self.assertEqual(css.count("font-display: swap"), 4)
-        for arquivo in (
-            "IBMPlexSans-Regular-Latin1.woff2",
-            "IBMPlexSans-Medium-Latin1.woff2",
-            "IBMPlexMono-Regular-Latin1.woff2",
-            "IBMPlexMono-Medium-Latin1.woff2",
-        ):
+        for arquivo in SHA256_FONTES:
             with self.subTest(arquivo=arquivo):
                 self.assertIn(f'url("../fonts/{arquivo}")', css)
                 resposta = self.get(f"/painel/static/fonts/{arquivo}")
                 self.assertEqual(resposta.status_code, 200)
                 self.assertEqual(resposta.mimetype, "font/woff2")
                 self.assertEqual(resposta.data[:4], b"wOF2")
+
+    def test_toda_pagina_pede_as_fontes_antes_do_css(self):
+        # Sem isso, o texto aparece na fonte reserva e troca a cada página.
+        for caminho in ("/painel/", "/painel/nada", "/painel/sair"):
+            html = self.get(caminho).get_data(as_text=True)
+            for arquivo in SHA256_FONTES:
+                with self.subTest(caminho=caminho, arquivo=arquivo):
+                    link = (
+                        f'<link rel="preload" href="/painel/static/fonts/{arquivo}"'
+                        ' as="font" type="font/woff2" crossorigin>'
+                    )
+                    self.assertIn(link, html)
+                    self.assertLess(html.index(link), html.index("painel.css"))
 
     def test_estatico_tambem_exige_senha(self):
         self.assertEqual(
@@ -660,7 +700,7 @@ class TestResumoEFiltro(BasePainel):
         self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
         self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
         self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn("18 de dezembro de 2026, 09:30 UTC", resumo)
+        self.assertIn("18/12 09:30 UTC", resumo)
         self.assertLess(html.index("resumo-geral"), html.index("<table"))
 
     def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
@@ -800,14 +840,16 @@ class TestLinhaDaLista(BasePainel):
             self.corpo,
         )
 
-    def test_linha_tem_classe_da_faixa_do_status_e_mantem_o_selo(self):
-        self.assertIn('<tr class="linha-alerta">', self.corpo)
+    def test_status_da_linha_e_o_selo_sem_faixa_lateral(self):
+        self.assertIn("<tr>", self.corpo)
+        self.assertNotIn("faixa", self.css)
+        self.assertNotIn("box-shadow: inset 4px", self.css)
         self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
 
     def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
         self.assertIn(
             '<svg class="barra" width="120" height="8" viewBox="0 0 120 8"'
-            ' role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
+            ' preserveAspectRatio="none" role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
             ' 0 falhas técnicas">',
             self.corpo,
         )
@@ -828,27 +870,37 @@ class TestLinhaDaLista(BasePainel):
 
     def test_css_link_grafite_linha_clicavel_e_foco_na_linha(self):
         for trecho in (
-            ".tabela-execucoes th a {\n  color: var(--cor-texto);\n  text-decoration: none;",
             ".tabela-execucoes th a::after {",
             "position: absolute;\n  inset: 0;",
             ".tabela-execucoes tbody tr {\n  position: relative;",
             "background: var(--cor-linha-hover);",
             ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
-            "box-shadow: inset 4px 0 0 var(--faixa);",
             ".barra-validas {\n  fill: var(--barra-validas);",
+            ".resultado-texto {\n  white-space: nowrap;",
         ):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
 
-    def test_acento_so_no_hover_e_no_foco(self):
-        regra = re.search(
-            r"([^{}]+)\{\s*color: var\(--cor-acento\);\s*\}",
-            self.css.split(".chip:hover")[0],
+    def test_acento_so_no_foco_e_no_marcador_da_pagina_atual(self):
+        regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
+        usos = [
+            seletor.split("*/")[-1].strip()
+            for seletor, corpo in regras
+            if "var(--cor-acento)" in corpo and ":root" not in seletor
+        ]
+        self.assertEqual(usos, ['.topo nav a[aria-current="page"]'])
+        # O marcador não depende da cor: também tem peso e régua.
+        atual = self.css.split('.topo nav a[aria-current="page"] {', 1)[1]
+        atual = atual.split("}")[0]
+        self.assertIn("font-weight: 500;", atual)
+        self.assertIn("box-shadow: inset 0 -3px 0", atual)
+
+    def test_links_na_cor_do_texto_com_sublinhado_fino_e_deslocado(self):
+        self.assertIn(
+            "\na {\n  color: var(--cor-texto);\n  text-decoration-thickness: 1px;\n"
+            "  text-underline-offset: 0.25em;\n}",
+            self.css,
         )
-        self.assertIsNotNone(regra)
-        seletores = regra.group(1)
-        self.assertIn("tr:hover th a", seletores)
-        self.assertIn("th a:focus-visible", seletores)
 
 
 class TestTextoDoResultado(unittest.TestCase):
@@ -868,6 +920,21 @@ class TestTextoDoResultado(unittest.TestCase):
             texto_resultado(self.contagens(0, 0, 2)),
             "0\u00a0válidas · 0\u00a0rejeitadas · 2\u00a0falhas\u00a0técnicas",
         )
+
+    def test_texto_curto_do_celular_com_as_falhas_a_parte(self):
+        for (validas, rejeitadas, falhas), esperado in (
+            ((179, 24, 2), ("179 válidas · 24 rej.", "2 falhas técnicas")),
+            ((1, 1, 1), ("1 válida · 1 rej.", "1 falha técnica")),
+            ((200, 0, 0), ("200 válidas · 0 rej.", "")),
+            (("x", None, -1), ("0 válidas · 0 rej.", "")),
+        ):
+            with self.subTest(esperado=esperado):
+                contagens = {
+                    "validas": validas,
+                    "rejeitadas": rejeitadas,
+                    "falhas_tecnicas": falhas,
+                }
+                self.assertEqual(resultado_curto(contagens), esperado)
 
     def test_rotulo_da_barra_traz_as_tres_partes(self):
         self.assertEqual(
@@ -943,13 +1010,46 @@ class TestDatas(BasePainel):
             data_por_extenso("2026-13-40T99:00:00Z"), "2026-13-40T99:00:00Z"
         )
 
-    def test_lista_e_detalhe_mostram_a_data_por_extenso(self):
+    def test_horario_utc_curto(self):
+        for texto, esperado in (
+            ("2026-12-18T21:46:06Z", "18/12 21:46 UTC"),
+            ("2027-03-01T07:05:59Z", "01/03 07:05 UTC"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_curta(texto), esperado)
+
+    def test_data_curta_nunca_levanta_e_devolve_o_texto(self):
+        for texto, esperado in (
+            (XSS, XSS),
+            ("2026-13-40T99:00:00Z", "2026-13-40T99:00:00Z"),
+            ("2026-12-18T21:46:06Z\n", "2026-12-18T21:46:06Z\\u000a"),
+            ("ontem\u202e", "ontem\\u202e"),
+            ("\x00", "\\u0000"),
+            ("", ""),
+            (None, "None"),
+            (10**30, "1" + "0" * 30),
+            (["x"], "['x']"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_curta(texto), esperado)
+        self.assertEqual(len(data_curta("9" * 100_000)), MAX_EXIBIDO)
+
+    def test_data_hostil_sai_escapada_pelo_autoescape(self):
+        with self.app.app_context():
+            html = self.app.jinja_env.from_string("{{ x|curta }}").render(x=XSS)
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
+
+    def test_lista_mostra_a_data_curta_e_o_detalhe_por_extenso(self):
         self.gravar(relatorio())
-        for caminho in ("/painel/", DETALHE):
+        for caminho, data in (
+            ("/painel/", "18/12 10:00 UTC"),
+            (DETALHE, "18 de dezembro de 2026, 10:00 UTC"),
+        ):
             with self.subTest(caminho=caminho):
                 html = self.get(caminho).get_data(as_text=True)
-                self.assertIn("18 de dezembro de 2026, 10:00 UTC", html)
-                self.assertIn('datetime="2026-12-18T10:00:00Z"', html)
+                self.assertIn(f'datetime="2026-12-18T10:00:00Z">{data}</time>', html)
+        self.assertNotIn("de dezembro de", self.get().get_data(as_text=True))
 
     def test_cada_tela_tem_titulo_proprio_e_lang(self):
         self.gravar(relatorio())
@@ -982,6 +1082,26 @@ class TestAcessibilidade(BasePainel):
                 self.assertIn('<main id="conteudo">', html)
                 self.assertIn('<nav aria-label="Principal">', html)
 
+    def test_so_a_pagina_atual_do_menu_tem_aria_current(self):
+        execucoes = '<a href="/painel/"{}>Execuções</a>'
+        sair = '<a href="/painel/sair"{}>Sair</a>'
+        atual = ' aria-current="page"'
+        for caminho, na_lista, no_sair in (
+            ("/painel/", atual, ""),
+            ("/painel/?status=falha", atual, ""),
+            ("/painel/sair", "", atual),
+            # O detalhe e o erro não são página do menu.
+            (DETALHE, "", ""),
+            ("/painel/nada", "", ""),
+            ("/painel/?pagina=99", "", ""),
+        ):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                menu = html.split('<nav aria-label="Principal">', 1)[1]
+                menu = menu.split("</nav>")[0]
+                self.assertIn(execucoes.format(na_lista), menu)
+                self.assertIn(sair.format(no_sair), menu)
+
     def test_cabecalhos_em_ordem_sem_pular_nivel(self):
         for caminho in ("/painel/", DETALHE):
             with self.subTest(caminho=caminho):
@@ -996,32 +1116,55 @@ class TestAcessibilidade(BasePainel):
                 for anterior, atual in zip(niveis, niveis[1:]):
                     self.assertLessEqual(atual - anterior, 1)
 
-    def test_tabela_de_rejeicoes_rola_no_proprio_bloco(self):
+    def test_tabela_de_rejeicoes_sem_rolagem_interna(self):
         html = self.get(DETALHE).get_data(as_text=True)
-        self.assertIn('<div class="rolagem" tabindex="0" role="region"', html)
+        self.assertNotIn("rolagem", html)
+        self.assertNotIn("max-height", self.css)
         self.assertIn("<caption>", html)
         self.assertIn('<th scope="col" class="numero">Linha</th>', html)
-        self.assertIn("overflow: auto", self.css)
+        # Valor longo do CSV quebra dentro da célula, sem alargar a página.
+        self.assertRegex(
+            self.css, r"\.tabela-rejeicoes td \{[^}]*overflow-wrap: anywhere;"
+        )
 
     def test_foco_visivel_alvos_de_44px_e_movimento_reduzido(self):
         self.assertIn(":focus-visible", self.css)
         self.assertIn("min-height: 44px", self.css)
         self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
 
-    def test_lista_vira_cartoes_no_celular(self):
-        self.assertIn("@media (max-width: 40rem)", self.css)
-        self.assertIn("content: attr(data-rotulo)", self.css)
+    def test_lista_compacta_com_texto_curto_e_o_completo_para_o_leitor(self):
+        self.assertIn("@media (max-width: 64rem)", self.css)
+        self.assertNotIn("attr(data-rotulo)", self.css)
         html = self.get().get_data(as_text=True)
-        self.assertIn('data-rotulo="Status"', html)
+        self.assertNotIn("data-rotulo", html)
+        self.assertIn(
+            '<span class="resultado-curto" aria-hidden="true">'
+            "2 válidas · 1 rej.</span>",
+            html,
+        )
+        # O texto completo só some da vista: continua para o leitor de tela.
+        compacta = self.css.split("/* Lista compacta", 1)[1]
+        regra = re.search(r"\.resultado-texto \{([^}]*)\}", compacta).group(1)
+        self.assertIn("clip-path: inset(50%)", regra)
+        self.assertNotIn("display: none", regra)
         self.assertIn(
             '<meta name="viewport" content="width=device-width, initial-scale=1">', html
+        )
+
+    def test_linha_de_falhas_so_aparece_quando_ha_falha(self):
+        self.assertNotIn("resultado-falhas", self.get().get_data(as_text=True))
+        contagens = relatorio()["contagens"] | {"entregas": 5, "falhas_tecnicas": 2}
+        self.gravar(relatorio(run_id(1), contagens=contagens))
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="resultado-falhas"'), 1)
+        self.assertIn(
+            '<span class="resultado-falhas" aria-hidden="true">2 falhas técnicas</span>',
+            html,
         )
 
     def test_layout_a_390px_sem_largura_fixa_maior_que_a_tela(self):
         regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
         for seletor, corpo in regras:
-            if ".rolagem" in seletor:
-                continue  # a tabela de rejeições rola dentro do próprio bloco
             for valor, unidade in re.findall(
                 r"(?<![-\w])(?:min-)?width:\s*([\d.]+)(rem|px)", corpo
             ):
@@ -1030,16 +1173,13 @@ class TestAcessibilidade(BasePainel):
                     self.assertLessEqual(px, 390)
         self.assertLessEqual(LARGURA_BARRA, 200)
 
-    def test_no_celular_chips_e_resultado_quebram_linha_e_abrir_fica_visivel(self):
-        celular = self.css.split("@media (max-width: 40rem)", 1)[1]
-        self.assertRegex(celular, r"\.abrir \{[^}]*opacity: 1;")
+    def test_no_celular_filtros_em_grade_de_duas_linhas(self):
+        celular = self.css.split("/* Celular: filtros", 1)[1]
         self.assertRegex(
-            celular,
-            r"\.tabela-execucoes tr \{[^}]*box-shadow: inset 4px 0 0 var\(--faixa\);",
+            celular, r"\.filtros ul \{[^}]*grid-template-columns: repeat\(6, 1fr\);"
         )
-        self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
-        self.assertRegex(self.css, r"\.resultado-conteudo \{[^}]*flex-wrap: wrap;")
 
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
         self.assertIn("font-size: 100%", self.css)

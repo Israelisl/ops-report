@@ -31,6 +31,8 @@ A CLI não depende da API: sem `API_TOKEN`, ou com a API fora do ar, a execuçã
 |---|---|
 | ![Lista de execuções com status e contagens](docs/prints/painel/01-lista-claro-1440.png) | ![Detalhe de uma execução com as rejeições](docs/prints/painel/03-detalhe-claro-1440.png) |
 
+Os outros prints, em tema escuro e no celular, estão em [`docs/prints/painel/`](docs/prints/painel/), e a versão anterior da interface, em [`docs/prints/versoes-teste-interface/`](docs/prints/versoes-teste-interface/).
+
 **Neste README:** [instalação](#instalação) · [primeira execução](#primeira-execução) · [execução diária](#execução-diária) · [Ansible](#preparação-da-máquina-com-ansible) · [API](#api-do-histórico) · [painel](#painel) · [MCP](#servidor-mcp) · [testes e CI](#verificações) · [segurança](#segurança) · [resposta a incidentes](#resposta-a-incidentes) · [cursos](#mapa-dos-cursos)
 
 ## Requisitos
@@ -62,7 +64,23 @@ As diretas ficam em `requirements.in`; o `requirements.txt` traz todas, inclusiv
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
 | `mcp` | servidor MCP do histórico | MIT |
 
-O painel usa as fontes IBM Plex Sans e IBM Plex Mono (pesos 400 e 500, subconjunto Latin-1), servidas de `ops_report/web/static/fonts/` sob a SIL Open Font License 1.1, com o texto em `ops_report/web/static/fonts/OFL.txt`. O painel não tem outra dependência de front-end.
+O painel não tem dependência de front-end além das fontes, servidas de `ops_report/web/static/fonts/`, com o texto de cada licença em `OFL-*.txt` na mesma pasta:
+
+| Fonte | Uso | Licença | Origem (commit) |
+|---|---|---|---|
+| Instrument Serif | títulos | SIL OFL 1.1 | [`Instrument/instrument-serif`](https://github.com/Instrument/instrument-serif/tree/65c0ef225f386a3c7e87570a4aa9cc0262c2fd81/fonts/webfonts) (`65c0ef2`) |
+| DM Sans (400 e 500) | texto, rótulos e selos | SIL OFL 1.1 | [`googlefonts/dm-fonts`](https://github.com/googlefonts/dm-fonts/tree/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans/fonts/webfonts) (`4412393`) |
+| DM Mono | `run_id`, datas e números | SIL OFL 1.1 | [`googlefonts/dm-mono`](https://github.com/googlefonts/dm-mono/tree/57fadabfb200a77de2812540026c249dc3013077/exports) (`57fadab`), convertida |
+
+| Arquivo | SHA-256 |
+|---|---|
+| `InstrumentSerif-Regular.woff2` | `ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322` |
+| `DMSans-Regular.woff2` | `e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff` |
+| `DMSans-Medium.woff2` | `40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b` |
+| `DMMono-Regular.ttf` (origem, fora do repositório) | `55b4c98f123daebb3ed27947ba47b2af00554fc6284d639a540bcef5e6258ad2` |
+| `DMMono-Regular-Latin.woff2` (resultado) | `a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7` |
+
+A Instrument Serif e a DM Sans são os arquivos oficiais, sem alteração. A DM Mono só é publicada em TTF: o `DMMono-Regular-Latin.woff2` é a conversão do TTF oficial, reduzida aos caracteres latinos com fontTools 4.69.1 e brotli 1.2.1, que não são dependências do projeto. A licença dela não declara nome reservado de fonte, e o texto vem do [`google/fonts`](https://github.com/google/fonts/blob/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/dmmono/OFL.txt), porque o repositório da fonte não o traz.
 
 ## Instalação
 
@@ -411,13 +429,13 @@ A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOK
 - O link "Sair" (`/painel/sair`) responde `401` com o mesmo desafio, e o navegador descarta a senha guardada. Essa saída não conta no limite de `401` quando a senha estava certa.
 - Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
 - No topo da lista, um resumo de todas as execuções (não só da página): total, percentual com falha técnica, linhas rejeitadas e início da última. Abaixo, um filtro por status (`?status=`), com a contagem de cada um; valor fora dos quatro status conhecidos é ignorado e mostra todas. A paginação mantém o filtro.
-- Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. A faixa lateral tem a cor do status, e o selo com ícone e texto continua. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com larguras inteiras calculadas no servidor e o texto ao lado.
-- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Cada grupo filtra a tabela pelo campo (`?campo=`), e só vale campo da própria execução, com até 64 caracteres.
-- Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, sem stack trace, caminho ou versão.
+- Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. O status é um selo com ícone e texto. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com as proporções calculadas no servidor e o texto embaixo. A lista usa a data curta (`18/12 21:46 UTC`); por extenso, só no detalhe.
+- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, e o atual é marcado como "Selecionado". Cada grupo filtra a tabela pelo campo (`?campo=`), e só vale campo da própria execução, com até 64 caracteres.
+- Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, com link de volta à lista e sem stack trace, caminho ou versão.
 - Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
 - Sem JavaScript. A CSP só permite CSS, fontes e imagens do próprio servidor, sem estilo ou script inline, e a página não pode ser embutida em outro site.
-- Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto, selos e chips; 3:1 para foco, borda, faixa de status e barra).
-- A partir de 360 px de largura, a lista vira cartões e a tabela de rejeições rola dentro do próprio bloco.
+- Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto, selos e filtros; 3:1 para foco, borda e barra).
+- Funciona a partir de 360 px de largura, sem rolagem horizontal. Até 1024 px, cada execução da lista ocupa duas linhas, mais uma quando há falha técnica; até 640 px, cada rejeição vira um bloco.
 
 ## Servidor MCP
 

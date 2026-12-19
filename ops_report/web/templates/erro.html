@@ -2,5 +2,6 @@
 {% block titulo %}Erro {{ codigo }}{% endblock %}
 {% block conteudo %}
 <h1>{{ mensagem }}</h1>
-<p class="secundario">Código {{ codigo }}.</p>
+<p class="texto-curto">Código {{ codigo }}.</p>
+<p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
 {% endblock %}

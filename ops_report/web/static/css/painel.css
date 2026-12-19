@@ -6,65 +6,59 @@
   color-scheme: light dark;
 
   /* Primitivos: claro */
-  --areia-50: #FCFBF8;
-  --areia-100: #F7F5EF;
-  --areia-200: #EEEBE2;
-  --areia-300: #D9D8CD;
-  --oliva-600: #62645A;
-  --oliva-900: #24251F;
-  --petroleo-700: #0E6F86;
-  --verde-50: #E3F1E6;
-  --verde-800: #1E6B3A;
-  --pedra-100: #ECEBE4;
-  --pedra-800: #3F4139;
-  --ambar-50: #FBEFD9;
-  --ambar-800: #7A4A00;
-  --vermelho-50: #FBE4E2;
-  --vermelho-800: #9B1C1C;
+  --papel: #F2EDE3;
+  --papel-200: #E6DFD0;
+  --grafite-900: #24211C;
+  --grafite-600: #5E584D;
+  --grafite-400: #857D6D;
+  --petroleo-700: #2B5E58;
+  --verde-800: #2F6B3C;
+  --verde-100: #E1E7D3;
+  --pedra-800: #4A453B;
+  --pedra-100: #E2DBCB;
+  --ambar-800: #7A4F00;
+  --ambar-100: #F0E0BD;
+  --vermelho-800: #9B2C2C;
+  --vermelho-100: #EFD6CF;
 
   /* Primitivos: escuro */
-  --noite-900: #1B1C17;
-  --noite-800: #23251E;
-  --noite-700: #2D2F27;
-  --noite-600: #3A3C31;
-  --cinza-400: #A2A495;
-  --cinza-100: #E9E8DE;
-  --petroleo-300: #5CC0D6;
-  --verde-900: #1F3326;
-  --verde-300: #8FD4A4;
-  --pedra-900: #2E3028;
-  --pedra-200: #D0CFC4;
-  --ambar-900: #352A14;
-  --ambar-300: #F2C46B;
-  --vermelho-900: #3A1D1B;
-  --vermelho-300: #F59A92;
+  --carvao: #1C1A16;
+  --carvao-700: #2A2720;
+  --areia-100: #ECE5D6;
+  --areia-400: #A69E8E;
+  --areia-600: #7F786A;
+  --petroleo-300: #84B7B0;
+  --verde-300: #8FD19A;
+  --verde-900: #263122;
+  --pedra-300: #CFC7B7;
+  --pedra-900: #302C25;
+  --ambar-300: #F0C26A;
+  --ambar-900: #34290F;
+  --vermelho-300: #F29A9A;
+  --vermelho-900: #3A1F1D;
 
-  /* Semânticos: light-dark(claro, escuro) */
-  --cor-fundo: light-dark(var(--areia-100), var(--noite-900));
-  --cor-superficie: light-dark(var(--areia-50), var(--noite-800));
-  --cor-texto: light-dark(var(--oliva-900), var(--cinza-100));
-  --cor-texto-secundario: light-dark(var(--oliva-600), var(--cinza-400));
-  --cor-borda: light-dark(var(--areia-300), var(--noite-600));
-  --cor-linha-hover: light-dark(var(--areia-200), var(--noite-700));
+  /* Semânticos: light-dark(claro, escuro). O acento só aparece no
+     foco e no marcador da página atual; o resto usa a tinta. */
+  --cor-fundo: light-dark(var(--papel), var(--carvao));
+  --cor-texto: light-dark(var(--grafite-900), var(--areia-100));
+  --cor-texto-secundario: light-dark(var(--grafite-600), var(--areia-400));
+  --cor-borda: light-dark(var(--grafite-400), var(--areia-600));
+  --cor-linha-hover: light-dark(var(--papel-200), var(--carvao-700));
   --cor-acento: light-dark(var(--petroleo-700), var(--petroleo-300));
   --cor-foco: light-dark(var(--petroleo-700), var(--petroleo-300));
   --cor-sucesso-texto: light-dark(var(--verde-800), var(--verde-300));
-  --cor-sucesso-fundo: light-dark(var(--verde-50), var(--verde-900));
-  --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-200));
+  --cor-sucesso-fundo: light-dark(var(--verde-100), var(--verde-900));
+  --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-300));
   --cor-neutro-fundo: light-dark(var(--pedra-100), var(--pedra-900));
   --cor-alerta-texto: light-dark(var(--ambar-800), var(--ambar-300));
-  --cor-alerta-fundo: light-dark(var(--ambar-50), var(--ambar-900));
+  --cor-alerta-fundo: light-dark(var(--ambar-100), var(--ambar-900));
   --cor-erro-texto: light-dark(var(--vermelho-800), var(--vermelho-300));
-  --cor-erro-fundo: light-dark(var(--vermelho-50), var(--vermelho-900));
+  --cor-erro-fundo: light-dark(var(--vermelho-100), var(--vermelho-900));
 
   /* Componente */
   --tabela-borda: var(--cor-borda);
   --tabela-cabecalho: var(--cor-texto-secundario);
-  --chip-borda: var(--cor-texto-secundario);
-  --faixa-sucesso: var(--cor-sucesso-texto);
-  --faixa-neutro: var(--cor-neutro-texto);
-  --faixa-alerta: var(--cor-alerta-texto);
-  --faixa-erro: var(--cor-erro-texto);
+  --chip-borda: var(--cor-borda);
   --barra-fundo: var(--cor-borda);
   --barra-validas: var(--cor-sucesso-texto);
   --barra-rejeitadas: var(--cor-alerta-texto);
@@ -78,43 +72,48 @@
   --selo-erro-texto: var(--cor-erro-texto);
   --selo-erro-fundo: var(--cor-erro-fundo);
 
+  /* Fontes: serifa nos títulos, sem serifa no texto, mono nos dados. */
+  --fonte-titulo: "Instrument Serif", Georgia, serif;
+  --fonte-texto: "DM Sans", system-ui, sans-serif;
+  --fonte-mono: "DM Mono", ui-monospace, monospace;
+
   /* Grade: largura máxima do conteúdo e recuo comum a topo, conteúdo e rodapé. */
   --largura-conteudo: 72rem;
   --margem: clamp(1rem, 4vw, 3rem);
   --recuo: max(var(--margem), calc((100% - var(--largura-conteudo)) / 2 + var(--margem)));
 }
 
-/* Fontes locais (SIL OFL 1.1, ver fonts/OFL.txt); subconjunto Latin-1. */
+/* Fontes locais (SIL OFL 1.1, ver fonts/OFL-*.txt); poucos pesos. */
 @font-face {
-  font-family: "IBM Plex Sans";
+  font-family: "Instrument Serif";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("../fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2");
+  src: url("../fonts/InstrumentSerif-Regular.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../fonts/IBMPlexSans-Medium-Latin1.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "IBM Plex Mono";
+  font-family: "DM Sans";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("../fonts/IBMPlexMono-Regular-Latin1.woff2") format("woff2");
+  src: url("../fonts/DMSans-Regular.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "IBM Plex Mono";
+  font-family: "DM Sans";
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url("../fonts/IBMPlexMono-Medium-Latin1.woff2") format("woff2");
+  src: url("../fonts/DMSans-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/DMMono-Regular-Latin.woff2") format("woff2");
 }
 
 /* Estrutura: grade suíça, espaço generoso e tipografia sem enfeite. */
@@ -132,14 +131,19 @@ body {
   margin: 0;
   background: var(--cor-fundo);
   color: var(--cor-texto);
-  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-family: var(--fonte-texto);
   font-size: 1rem;
   line-height: 1.5;
 }
 
 a {
-  color: var(--cor-acento);
-  text-underline-offset: 0.2em;
+  color: var(--cor-texto);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
 }
 
 .topo {
@@ -147,7 +151,7 @@ a {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem 2rem;
-  padding: 1.25rem var(--recuo);
+  padding: 0.5rem var(--recuo);
   border-bottom: 1px solid var(--cor-borda);
 }
 
@@ -155,6 +159,13 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1.5rem;
+}
+
+/* Página atual: régua no lugar do sublinhado, além do aria-current. */
+.topo nav a[aria-current="page"] {
+  font-weight: 500;
+  text-decoration: none;
+  box-shadow: inset 0 -3px 0 var(--cor-acento);
 }
 
 .marca {
@@ -167,18 +178,59 @@ main {
   padding: 2rem var(--recuo) 4rem;
 }
 
+/* Título em serifa, com a régua que para antes da margem. */
 h1 {
   margin: 0 0 1.5rem;
-  font-size: 2rem;
-  font-weight: 500;
-  line-height: 1.2;
+  font-family: var(--fonte-titulo);
+  font-size: clamp(2.75rem, 8vw, 5rem);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
+h1::after {
+  content: "";
+  display: block;
+  width: 64%;
+  height: 3px;
+  margin-top: 1rem;
+  background: var(--cor-texto);
+}
+
+/* run_id em linha própria, no maior tamanho que cabe inteiro em 360 px. */
+.run-id {
+  display: block;
+  margin-top: 0.5rem;
+  font-size: clamp(1.25rem, 5.6vw, 1.75rem);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.titulo-detalhe::after {
+  width: 38%;
+}
+
+p.status {
+  margin: 0 0 2rem;
+}
+
+.voltar {
+  margin: 0 0 0.5rem;
+}
+
 h2 {
-  margin: 2.5rem 0 1rem;
-  font-size: 1.25rem;
+  margin: 2.5rem 0 0.75rem;
+  font-size: 1.125rem;
   font-weight: 500;
+}
+
+/* "Resumo" é rótulo da grade, não título que dispute com o h1. */
+#titulo-resumo {
+  margin-top: 0;
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
 }
 
 .secundario,
@@ -187,26 +239,45 @@ h2 {
 }
 
 .mono {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-family: var(--fonte-mono);
+  font-weight: 400;
+}
+
+.numero,
+.data {
+  font-family: var(--fonte-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .numero {
-  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-/* Dados: borda fina, sem sombra nem cantos arredondados. */
+.tabela-execucoes tbody {
+  font-size: 0.9375rem;
+}
+
+.tabela-execucoes th a {
+  letter-spacing: -0.03em;
+}
+
+.tabela-execucoes .data,
+.resumo-geral .data {
+  white-space: nowrap;
+}
+
+/* Dados: fios de 1 px só na horizontal, sem caixa, sombra nem canto redondo. */
 .tabela {
   width: 100%;
   border-collapse: collapse;
-  border: 1px solid var(--tabela-borda);
-  background: var(--cor-superficie);
 }
 
 .tabela caption {
-  padding: 0 0 0.5rem;
+  padding: 0 0 0.75rem;
   color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
   text-align: left;
+  text-wrap: balance;
 }
 
 .tabela th,
@@ -218,11 +289,13 @@ h2 {
 }
 
 .tabela thead th {
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--cor-texto);
+  border-bottom-color: var(--cor-texto);
   color: var(--tabela-cabecalho);
-  font-size: 0.875rem;
+  font-family: var(--fonte-texto);
+  font-size: 0.8125rem;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .tabela .numero {
@@ -239,20 +312,14 @@ h2 {
   position: relative;
 }
 
-.tabela-execucoes th a {
-  color: var(--cor-texto);
-  text-decoration: none;
-}
-
 .tabela-execucoes th a::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-.tabela-execucoes tbody tr:hover th a,
-.tabela-execucoes th a:focus-visible {
-  color: var(--cor-acento);
+.tabela-execucoes tbody tr:hover th a {
+  text-decoration-thickness: 2px;
 }
 
 /* O foco contorna a linha inteira, pela área do ::after. */
@@ -272,11 +339,10 @@ h2 {
 
 .abrir {
   position: absolute;
-  top: 50%;
   right: 0.75rem;
-  transform: translateY(-50%);
-  color: var(--cor-acento);
-  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  bottom: 0.625rem;
+  color: var(--cor-texto);
+  font-family: var(--fonte-texto);
   font-size: 0.875rem;
   font-weight: 500;
   opacity: 0;
@@ -287,49 +353,35 @@ h2 {
   opacity: 1;
 }
 
-/* Faixa lateral na cor do status; o selo com ícone e texto continua. */
-.linha-sucesso {
-  --faixa: var(--faixa-sucesso);
+/* Textos só da lista compacta. */
+.unidade,
+.resultado-curto,
+.resultado-falhas {
+  display: none;
 }
 
-.linha-neutro {
-  --faixa: var(--faixa-neutro);
-}
-
-.linha-alerta {
-  --faixa: var(--faixa-alerta);
-}
-
-.linha-erro {
-  --faixa: var(--faixa-erro);
-}
-
-.tabela-execucoes th[scope="row"] {
-  padding-left: 1rem;
-  box-shadow: inset 4px 0 0 var(--faixa);
+/* Linhas de altura uniforme: uma linha de texto por célula, no meio. */
+.tabela-execucoes th,
+.tabela-execucoes td {
+  vertical-align: middle;
+  white-space: nowrap;
 }
 
 .tabela-execucoes td.resultado {
-  padding-right: 5rem;
+  width: 36%;
 }
 
-.tabela-execucoes td.resultado,
-.tabela-execucoes td[data-rotulo="Início"] {
-  min-width: 10rem;
-}
-
-/* Barra de proporção: SVG com larguras inteiras vindas do servidor. */
+/* Barra de proporção: SVG com larguras inteiras vindas do servidor, esticado
+   até ocupar a coluna. */
 .resultado-conteudo {
-  display: flex;
-  flex-direction: column;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
   gap: 0.375rem;
 }
 
 .barra {
   display: block;
-  flex: none;
+  width: 100%;
+  height: 0.375rem;
 }
 
 .barra-fundo {
@@ -349,12 +401,13 @@ h2 {
 }
 
 .resultado-texto {
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 0.9375rem;
 }
 
 .resumo {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  grid-template-columns: repeat(4, 1fr);
   margin: 0;
   border-top: 1px solid var(--tabela-borda);
   border-left: 1px solid var(--tabela-borda);
@@ -362,7 +415,7 @@ h2 {
 
 .resumo div {
   padding: 0.75rem 1rem;
-  background: var(--cor-superficie);
+  background: var(--cor-fundo);
   border-right: 1px solid var(--tabela-borda);
   border-bottom: 1px solid var(--tabela-borda);
 }
@@ -382,9 +435,20 @@ h2 {
   text-align: left;
 }
 
-/* Data por extenso no resumo: corpo normal, não o tamanho dos números. */
+/* Data por extenso no detalhe: menor que os números, em até duas linhas. */
 .resumo dd.data {
-  font-size: 1rem;
+  font-size: 0.9375rem;
+}
+
+/* Oito itens: 4 por 2, e 2 por 4 no celular, sem linha incompleta. */
+@media (max-width: 40rem) {
+  .resumo {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .resumo div {
+    padding: 0.625rem 0.75rem;
+  }
 }
 
 .avisos {
@@ -406,10 +470,9 @@ h2 {
   margin-top: 1.5rem;
 }
 
-/* Filtro por status: chips são links comuns; o atual tem aria-current e
-   inverte texto e fundo, então não depende só de matiz. */
-.filtros ul,
-.grupos {
+/* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
+   troca o fundo, então não depende só de matiz. */
+.filtros ul {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -418,15 +481,14 @@ h2 {
   list-style: none;
 }
 
-.chip,
-.grupo {
+.chip {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
   min-height: 44px;
   padding: 0 0.875rem;
   border: 1px solid var(--chip-borda);
-  background: var(--cor-superficie);
+  background: var(--cor-fundo);
   color: var(--cor-texto);
   font-weight: 500;
   text-decoration: none;
@@ -434,42 +496,129 @@ h2 {
 
 .chip-contagem {
   color: var(--cor-texto-secundario);
+  font-family: var(--fonte-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.chip:hover,
-a.grupo:hover {
-  border-color: var(--cor-acento);
-  color: var(--cor-acento);
+.chip:hover {
+  background: var(--cor-linha-hover);
 }
 
-.chip[aria-current="page"],
-.grupo[aria-current="true"] {
+.chip[aria-current="page"] {
   border-color: var(--cor-texto);
   background: var(--cor-texto);
-  color: var(--cor-superficie);
+  color: var(--cor-fundo);
 }
 
-.chip[aria-current="page"] .chip-contagem,
+.chip[aria-current="page"] .chip-contagem {
+  color: inherit;
+}
+
+.filtros ul {
+  gap: 0;
+  padding: 0 0 0 1px;
+}
+
+.filtros li {
+  margin: 0 0 -1px -1px;
+}
+
+.chip:hover,
+.chip[aria-current="page"],
+.chip:focus-visible {
+  position: relative;
+}
+
+@media (max-width: 64rem) {
+  .chip {
+    padding: 0 0.625rem;
+    font-size: 0.9375rem;
+  }
+}
+
+/* Celular: filtros em duas linhas, três em cima e dois embaixo. */
+@media (max-width: 40rem) {
+  .filtros ul {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+  }
+
+  .filtros li {
+    grid-column: span 2;
+  }
+
+  .filtros li:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .chip {
+    width: 100%;
+    height: 100%;
+    justify-content: space-between;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
+}
+
+/* Filtro por campo: lista vertical, campo, motivo e contagem à direita. O
+   texto vem do banco e pode ser longo, então quebra. */
+.grupos {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--cor-texto);
+  list-style: none;
+}
+
+.grupo {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  min-height: 44px;
+  padding: 0.5rem 0.5rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  color: var(--cor-texto);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.grupo .chip-contagem {
+  grid-column: 3;
+  grid-row: 1;
+  text-align: right;
+}
+
+.grupo-atual {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.grupo-motivo {
+  grid-column: 1 / -1;
+  color: var(--cor-texto-secundario);
+}
+
+a.grupo:hover {
+  background: var(--cor-linha-hover);
+}
+
+.grupo[aria-current="true"] {
+  background: var(--cor-texto);
+  color: var(--cor-fundo);
+}
+
+.grupo[aria-current="true"] .grupo-motivo,
 .grupo[aria-current="true"] .chip-contagem {
   color: inherit;
 }
 
-/* Grupo de rejeições: o texto vem do banco e pode ser longo, então quebra. */
-.grupos {
-  margin-top: 0;
-}
-
-.grupo {
-  flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
-  padding: 0.375rem 0.75rem;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-.grupo-sem-link {
-  border-style: dashed;
+.grupos li:first-child .grupo {
+  align-items: center;
 }
 
 h3 {
@@ -478,21 +627,71 @@ h3 {
   font-weight: 500;
 }
 
+/* Métricas da lista: quatro valores na mesma escala, inclusive a data. */
 .resumo-geral {
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  margin-bottom: 0.5rem;
+  grid-template-columns: 1fr 1fr 1fr 1.75fr;
+}
+
+.resumo-geral dd,
+.resumo-geral dd.data {
+  font-size: 2.125rem;
+  letter-spacing: -0.04em;
+  line-height: 1.3;
+}
+
+@media (max-width: 64rem) {
+  .resumo-geral {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* No celular, cada métrica é uma linha: rótulo à esquerda, valor à direita. */
+@media (max-width: 40rem) {
+  .resumo-geral {
+    grid-template-columns: 1fr;
+  }
+
+  .resumo-geral div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.375rem 0.75rem;
+  }
+
+  .resumo-geral dd,
+  .resumo-geral dd.data {
+    font-size: 1.25rem;
+  }
+}
+
+/* Erro, vazio e saída: título, régua, uma frase e o caminho de volta. */
+.texto-curto {
+  max-width: 34rem;
+  margin: 0 0 1rem;
+  font-size: 1.125rem;
+}
+
+.vazio code {
+  font-family: inherit;
 }
 
 .vazio pre {
   padding: 1rem;
   border: 1px solid var(--cor-borda);
-  background: var(--cor-superficie);
+  background: var(--cor-fundo);
   overflow-x: auto;
 }
 
 .rodape {
   padding: 1.5rem var(--recuo);
   border-top: 1px solid var(--cor-borda);
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+}
+
+.rodape p {
+  margin: 0;
 }
 
 /* Selo de status: ícone e texto, nunca só a cor. O ícone é máscara pintada
@@ -543,10 +742,6 @@ h3 {
   color: var(--selo-erro-texto);
 }
 
-.rodape .selo {
-  margin: 0;
-}
-
 /* Acessibilidade: link para o conteúdo, foco visível e alvos de 44 px. */
 .pular {
   position: absolute;
@@ -555,7 +750,7 @@ h3 {
   z-index: 1;
   padding: 0.75rem 1rem;
   border: 1px solid var(--cor-foco);
-  background: var(--cor-superficie);
+  background: var(--cor-fundo);
 }
 
 .pular:focus {
@@ -578,29 +773,104 @@ h3 {
   min-width: 44px;
 }
 
-/* Rejeições: a tabela rola dentro do próprio bloco, não a página. */
-.rolagem {
-  max-height: 70vh;
-  overflow: auto;
-  border: 1px solid var(--tabela-borda);
-  scrollbar-color: var(--cor-texto-secundario) var(--cor-superficie);
+/* Rejeições: filtros à esquerda e tabela à direita, sem rolagem interna. */
+.rejeicoes {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 2rem 3rem;
 }
 
-.rolagem .tabela {
-  min-width: 40rem;
-  border: 0;
+.rejeicoes > :only-child {
+  grid-column: 1 / -1;
 }
 
-.rolagem .tabela caption {
-  padding: 0.625rem 0.75rem;
-  border-bottom: 1px solid var(--tabela-borda);
-  background: var(--cor-superficie);
+.rejeicoes h3 {
+  margin: 0 0 0.75rem;
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
-.rolagem thead th {
-  position: sticky;
-  top: 0;
-  background: var(--cor-superficie);
+.tabela-rejeicoes {
+  table-layout: fixed;
+  font-size: 0.875rem;
+}
+
+.tabela-rejeicoes td {
+  overflow-wrap: anywhere;
+}
+
+.tabela-rejeicoes th:first-child {
+  width: 4.5rem;
+}
+
+.tabela-rejeicoes th:nth-child(2) {
+  width: 10.5rem;
+}
+
+@media (max-width: 64rem) {
+  .rejeicoes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Celular: cada rejeição é um bloco, linha e campo em cima, valor e motivo. */
+@media (max-width: 40rem) {
+  .tabela-rejeicoes,
+  .tabela-rejeicoes caption,
+  .tabela-rejeicoes tbody {
+    display: block;
+  }
+
+  .tabela-rejeicoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .tabela-rejeicoes tbody {
+    border-top: 1px solid var(--cor-texto);
+  }
+
+  .tabela-rejeicoes tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.125rem 1rem;
+    padding: 0.625rem 0;
+    border-bottom: 1px solid var(--tabela-borda);
+  }
+
+  .tabela-rejeicoes td {
+    padding: 0;
+    border: 0;
+  }
+
+  .tabela-rejeicoes td.numero {
+    grid-column: 2;
+    grid-row: 1;
+    color: var(--cor-texto-secundario);
+  }
+
+  .tabela-rejeicoes td.numero::before {
+    content: "linha ";
+  }
+
+  .tabela-rejeicoes td.motivo,
+  .tabela-rejeicoes td.valor {
+    grid-column: 1 / -1;
+  }
+
+  .tabela-rejeicoes td.motivo {
+    color: var(--cor-texto-secundario);
+  }
+
+  .tabela-rejeicoes td.valor:empty {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -619,24 +889,14 @@ h3 {
   }
 }
 
-/* Celular (a partir de 360 px): cada execução vira um cartão. */
-@media (max-width: 40rem) {
-  h1 {
-    font-size: 1.5rem;
-  }
-
+/* Lista compacta (até 64rem, onde a tabela não cabe): cada execução em duas
+   linhas, run_id e selo, depois data, entregas e contagens. A terceira linha só
+   existe com falha técnica. A barra fica na base e separa as linhas. */
+@media (max-width: 64rem) {
   .tabela-execucoes,
   .tabela-execucoes caption,
-  .tabela-execucoes tbody,
-  .tabela-execucoes tr,
-  .tabela-execucoes th,
-  .tabela-execucoes td {
+  .tabela-execucoes tbody {
     display: block;
-  }
-
-  .tabela-execucoes {
-    border: 0;
-    background: transparent;
   }
 
   .tabela-execucoes thead {
@@ -648,48 +908,93 @@ h3 {
     white-space: nowrap;
   }
 
+  .tabela-execucoes tbody {
+    border-top: 1px solid var(--cor-texto);
+  }
+
   .tabela-execucoes tr {
-    margin-bottom: 1rem;
-    padding: 0 0 2.5rem 4px;
-    border: 1px solid var(--tabela-borda);
-    background: var(--cor-superficie);
-    box-shadow: inset 4px 0 0 var(--faixa);
-  }
-
-  .tabela-execucoes th[scope="row"] {
-    box-shadow: none;
-  }
-
-  .tabela-execucoes td.resultado {
-    padding-right: 0.75rem;
-  }
-
-  .abrir {
-    top: auto;
-    bottom: 0.625rem;
-    transform: none;
-    opacity: 1;
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: 0.375rem 0.5rem;
+    padding: 0.875rem 0 1rem;
+    font-size: clamp(0.75rem, 3.2vw, 0.9375rem);
   }
 
   .tabela-execucoes th[scope="row"],
-  .tabela-execucoes td {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.25rem 1rem;
-    text-align: right;
+  .tabela-execucoes td,
+  .tabela-execucoes td.resultado {
+    width: auto;
+    padding: 0;
+    border: 0;
   }
 
-  .tabela-execucoes th[scope="row"]::before,
-  .tabela-execucoes td::before {
-    content: attr(data-rotulo);
-    color: var(--cor-texto-secundario);
-    font-family: "IBM Plex Sans", system-ui, sans-serif;
-    font-weight: 500;
-    text-align: left;
+  .tabela-execucoes th[scope="row"] {
+    grid-column: 1 / 3;
+    grid-row: 1;
   }
 
   .tabela-execucoes th a {
-    overflow-wrap: anywhere;
+    min-height: 0;
+  }
+
+  .tabela-execucoes .status {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .tabela-execucoes .selo {
+    gap: 0.25rem;
+    padding: 0 0.125rem;
+    font-size: inherit;
+  }
+
+  .tabela-execucoes .selo::before {
+    width: 0.875em;
+    height: 0.875em;
+  }
+
+  .tabela-execucoes td.numero {
+    text-align: left;
+  }
+
+  .tabela-execucoes .unidade,
+  .tabela-execucoes .resultado-curto {
+    display: inline;
+    font-family: var(--fonte-texto);
+  }
+
+  .tabela-execucoes td.resultado {
+    justify-self: end;
+    text-align: right;
+  }
+
+  .resultado-conteudo {
+    gap: 0.125rem;
+  }
+
+  .resultado-texto {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabela-execucoes .resultado-falhas {
+    display: block;
+  }
+
+  .barra {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+  }
+
+  .abrir {
+    display: none;
   }
 }

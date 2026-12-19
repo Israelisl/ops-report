@@ -194,6 +194,18 @@ def texto_resultado(contagens: dict) -> str:
     return " \u00b7 ".join(parte.replace(" ", "\u00a0") for parte in partes)
 
 
+def resultado_curto(contagens: dict) -> tuple[str, str]:
+    """Texto da lista compacta: válidas e rejeitadas, e as falhas à parte.
+
+    As falhas ficam numa linha própria, que só existe quando há alguma.
+    """
+    validas, _, falhas = _partes_resultado(contagens)
+    rejeitadas = milhar(db.inteiro_lido(contagens.get("rejeitadas")))
+    if not db.inteiro_lido(contagens.get("falhas_tecnicas")):
+        falhas = ""
+    return f"{validas} \u00b7 {rejeitadas} rej.", falhas
+
+
 def rotulo_barra(contagens: dict) -> str:
     """aria-label do SVG: as três partes, mesmo as que valem zero."""
     return "Proporção: " + ", ".join(_partes_resultado(contagens))
@@ -269,6 +281,18 @@ def data_por_extenso(texto: object) -> str:
     )
 
 
+def data_curta(texto: object) -> str:
+    """Horário da API na lista: 2026-12-18T21:46:06Z vira 18/12 21:46 UTC.
+
+    Fora do formato gravado pela API, sai o texto neutralizado, sem erro.
+    """
+    try:
+        momento = datetime.strptime(str(texto), FORMATO_HORARIO_UTC)
+    except ValueError:
+        return visivel(texto)
+    return f"{momento:%d/%m %H:%M} UTC"
+
+
 def criar_painel(config: ConfigAPI) -> Blueprint:
     painel = Blueprint(
         "painel",
@@ -299,8 +323,10 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     painel.add_app_template_filter(visivel, "visivel")
     painel.add_app_template_filter(data_por_extenso, "extenso")
+    painel.add_app_template_filter(data_curta, "curta")
     painel.add_app_template_filter(milhar, "milhar")
     painel.add_app_template_filter(texto_resultado, "texto_resultado")
+    painel.add_app_template_filter(resultado_curto, "resultado_curto")
     painel.add_app_template_filter(rotulo_barra, "rotulo_barra")
     painel.add_app_template_filter(larguras_da_execucao, "larguras")
 

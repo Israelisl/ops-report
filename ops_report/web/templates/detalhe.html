@@ -2,7 +2,7 @@
 {% block titulo %}Execução {{ e.run_id }}{% endblock %}
 {% block conteudo %}
 <p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
-<h1>Execução <span class="mono">{{ e.run_id }}</span></h1>
+<h1 class="titulo-detalhe">Execução <span class="mono run-id">{{ e.run_id }}</span></h1>
 <p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></p>
 
 <section aria-labelledby="titulo-resumo">
@@ -34,20 +34,23 @@
 {% if limitada %}
 <p class="aviso-limite">Lista limitada a {{ max_rejeicoes }} rejeições.</p>
 {% endif %}
+<div class="rejeicoes">
 {% if grupos %}
+<div>
 <h3 id="titulo-grupos">Por campo e motivo</h3>
 <ul class="grupos" aria-labelledby="titulo-grupos">
-<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id) }}"{% if not campo %} aria-current="true"{% endif %}>Todos os campos <span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
+<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id) }}"{% if not campo %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not campo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
 {% for g in grupos %}
-{% if g.filtravel %}<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=g.campo) }}"{% if g.campo == campo %} aria-current="true"{% endif %}><span class="mono">{{ g.campo|visivel }}</span> {{ g.motivo|visivel }} <span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
-{% else %}<li><span class="grupo grupo-sem-link"><span class="mono">{{ g.campo|visivel }}</span> {{ g.motivo|visivel }} <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
+{% if g.filtravel %}<li><a class="grupo" href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=g.campo) }}"{% if g.campo == campo %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g.campo == campo %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
+{% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
 {% endif %}
 {% endfor %}
 </ul>
 {% if outros > 0 %}<p class="secundario">Mais {{ outros|milhar }} grupos não mostrados.</p>{% endif %}
+</div>
 {% endif %}
 {% if e.rejeicoes %}
-<div class="rolagem" tabindex="0" role="region" aria-labelledby="titulo-rejeicoes">
+<div>
 <table class="tabela tabela-rejeicoes">
 <caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if campo %} no campo {{ campo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
 <thead>
@@ -63,19 +66,20 @@
 <tr>
 <td class="numero">{{ r.linha }}</td>
 <td class="mono">{{ r.campo|visivel }}</td>
-<td class="mono">{{ r.valor|visivel }}</td>
-<td>{{ r.motivo|visivel }}</td>
+<td class="mono valor">{{ r.valor|visivel }}</td>
+<td class="motivo">{{ r.motivo|visivel }}</td>
 </tr>
 {% endfor %}
 </tbody>
 </table>
-</div>
 <nav class="paginacao" aria-label="Páginas de rejeições">
 {% if pagina > 1 %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
 {% if proxima %}<a href="{{ url_for('painel.detalhe', run_id=e.run_id, campo=campo, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
+</div>
 {% else %}
 <p>Nenhuma rejeição registrada nesta execução.</p>
 {% endif %}
+</div>
 </section>
 {% endblock %}
