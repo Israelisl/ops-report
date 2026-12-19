@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import hashlib
 import http.client
 import io
@@ -35,7 +36,7 @@ from ops_report.web.envio import (
     token_valido,
 )
 from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL, TOKEN
-from tests.test_web_app import CABECALHOS
+from tests.test_web_app import CABECALHOS, ClienteLocal
 from tests.test_web_db import relatorio, run_id
 from tests.test_web_painel import CERTA, BasePainel
 
@@ -503,6 +504,36 @@ class TestReceberCsv(BaseEnvio):
             with self.subTest(metodo=metodo):
                 resposta = getattr(self.cliente, metodo)(ENVIAR, headers=CERTA)
                 self.assertPaginaGenerica(resposta, 405)
+
+
+class TestLimiteDeEnvios(BaseEnvio):
+    limites = BasePainel.limites
+
+    def test_sexto_envio_do_minuto_da_429_e_o_painel_segue(self):
+        codigos = [self.enviar(b"", "x.csv").status_code for _ in range(5)]
+        self.assertEqual(codigos, [400] * 5)
+        resposta = self.enviar()
+        self.assertEqual(resposta.status_code, 429)
+        self.assertIn(envio.MUITOS_ENVIOS, resposta.get_data(as_text=True))
+        self.assertEqual(self.total(), 0)
+        self.assertEqual(self.abrir().status_code, 200)
+
+    def test_pedido_de_outro_site_nao_gasta_o_limite(self):
+        for _ in range(10):
+            self.assertEqual(self.enviar(Origin="https://site.test").status_code, 403)
+        self.assertEqual(self.enviar().status_code, 303)
+
+    def test_senha_errada_no_envio_conta_no_limite_de_401(self):
+        self.app = create_app(
+            dataclasses.replace(self.config, limite_401_painel="5 per minute")
+        )
+        self.app.test_client_class = ClienteLocal
+        self.cliente = self.app.test_client()
+        codigos = [
+            self.enviar(Authorization="Basic eDp4").status_code for _ in range(7)
+        ]
+        self.assertEqual(codigos[:5], [401] * 5)
+        self.assertEqual(codigos[-1], 429)
 
 
 class TestEnvioNoServidorReal(unittest.TestCase):

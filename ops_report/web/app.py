@@ -292,7 +292,7 @@ def create_app(config: ConfigAPI) -> Flask:
     app.register_blueprint(v1)
     if config.senha_painel is not None:
         painel = criar_painel(config, limiter)
-        registrar_envio(painel, config)
+        registrar_envio(painel, config, limiter)
         limiter.limit(
             config.limite_401_painel,
             deduct_when=conta_no_limite_de_401,

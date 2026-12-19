@@ -18,7 +18,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+import limits
 from flask import Blueprint, Response, g, redirect, render_template, request, url_for
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.formparser import MultiPartParser
 from werkzeug.http import parse_options_header
@@ -82,6 +85,7 @@ HISTORICO_CHEIO = (
     "python -m ops_report.web.demo."
 )
 ENVIO_EM_ANDAMENTO = "Já há um envio em processamento. Tente de novo em instantes."
+MUITOS_ENVIOS = "Muitos envios seguidos. Aguarde um minuto e tente de novo."
 BANCO_OCUPADO = (
     "O histórico está em uso por outra gravação. Tente de novo em instantes."
 )
@@ -239,11 +243,12 @@ def gravar_execucao(config: ConfigAPI, execucao: dict, hash_conteudo: str) -> No
         raise
 
 
-def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
+def registrar_envio(painel: Blueprint, config: ConfigAPI, limiter: Limiter) -> None:
     """Põe /enviar no painel, atrás da senha e dos limites que ele já tem."""
     # Só limita o custo: um CSV por vez ocupa CPU. Quem garante que não há
     # repetido nem estouro do teto é a transação, que vale entre processos.
     processando = threading.Lock()
+    limite = limits.parse(config.limite_envio)
 
     def pagina(recusa: EnvioRecusado | None = None) -> Response:
         """Página do formulário, com um token novo.
@@ -272,6 +277,9 @@ def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
         if not processando.acquire(blocking=False):
             raise EnvioRecusado(503, ENVIO_EM_ANDAMENTO)
         try:
+            # Depois da origem: um site de fora não gasta o limite do operador.
+            if not limiter.limiter.hit(limite, "envio", get_remote_address()):
+                raise EnvioRecusado(429, MUITOS_ENVIOS)
             lido = ler_formulario(request.environ)
             if not token_valido(lido.token, config.segredo_painel, time.time()):
                 raise EnvioRecusado(403, PEDIDO_RECUSADO)
