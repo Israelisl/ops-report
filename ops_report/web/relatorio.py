@@ -17,7 +17,7 @@ from ops_report.models import (
     TAMANHO_VALOR_REJEICAO,
     texto_visivel,
 )
-from ops_report.web.db import CONTAGENS
+from ops_report.web.db import CAMPOS_HEALTH, CONTAGENS
 
 MAX_AVISOS = 50
 MAX_TEXTO = 200
@@ -40,15 +40,6 @@ CAMPOS = {
     "rejeicoes",
 }
 CAMPOS_REJEICAO = {"linha", "campo", "valor", "motivo"}
-CAMPOS_HEALTH = {
-    "estado",
-    "cpu",
-    "memoria",
-    "disco_livre",
-    "alertas",
-    "falha",
-    "alerta_nao_enviado",
-}
 
 
 class RelatorioInvalido(Exception):

@@ -33,6 +33,16 @@ CONTAGENS = (
     "fotos_rejeitadas",
 )
 
+CAMPOS_HEALTH = {
+    "estado",
+    "cpu",
+    "memoria",
+    "disco_livre",
+    "alertas",
+    "falha",
+    "alerta_nao_enviado",
+}
+
 # Versão -> script que leva o banco da versão anterior até ela, numa transação.
 MIGRACOES = {
     1: """
@@ -367,7 +377,7 @@ def _execucao(linha: sqlite3.Row) -> dict:
     health = None
     if linha["health"] is not None:
         health = _ler_json(linha["health"])
-        if not isinstance(health, dict):
+        if not isinstance(health, dict) or set(health) != CAMPOS_HEALTH:
             health = None
             avisos.append(HEALTH_ILEGIVEL)
     # Só a partida da API migra o banco: o MCP pode abrir um ainda sem a coluna.

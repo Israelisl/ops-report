@@ -13,6 +13,7 @@ from ops_report import mcp_server
 from ops_report.models import VALOR_OCULTO
 from ops_report.web import db
 from tests.test_web_db import PAYLOAD_SQL, relatorio
+from tests.test_web_relatorio import HEALTH
 
 RUN_A = "20261218T100000Z-0123abcd"
 RUN_B = "20261219T100000Z-89abcdef"
@@ -226,6 +227,62 @@ class TestTextoNaoConfiavel(BaseServidor):
         dados = (await self.dados("listar_rejeicoes", run_id=RUN_A))["dados"]
         campo = dados["rejeicoes"][0]["campo"]
         self.assertEqual(campo, "a" * mcp_server.MAX_TEXTO + mcp_server.MARCA_CORTE)
+
+
+class TestCamposPermitidos(BaseServidor):
+    """Campo fora desta lista não sai, nem se for gravado direto no banco."""
+
+    EXECUCAO = {
+        "run_id",
+        "arquivo",
+        "inicio",
+        "fim",
+        "status",
+        "contagens",
+        "avisos",
+        "health",
+        "rejeicoes_registradas",
+        "recebido_em",
+    }
+
+    def assertExecucao(self, execucao: dict) -> None:
+        self.assertEqual(set(execucao), self.EXECUCAO)
+        self.assertEqual(set(execucao["contagens"]), set(db.CONTAGENS))
+
+    async def test_cada_tool_so_devolve_os_campos_do_contrato(self):
+        self.gravar(health=HEALTH)
+        lista = await self.dados("listar_execucoes")
+        self.assertEqual(set(lista), {"aviso", "cortado", "dados"})
+        self.assertEqual(set(lista["dados"]), {"execucoes"})
+        self.assertExecucao(lista["dados"]["execucoes"][0])
+        self.assertEqual(lista["dados"]["execucoes"][0]["health"], HEALTH)
+        detalhe = (await self.dados("detalhe_execucao", run_id=RUN_A))["dados"]
+        self.assertEqual(set(detalhe), {"execucao", "rejeicoes"})
+        self.assertExecucao(detalhe["execucao"])
+        self.assertEqual(
+            set(detalhe["rejeicoes"]), {"grupos", "total_grupos", "total_rejeicoes"}
+        )
+        self.assertEqual(
+            set(detalhe["rejeicoes"]["grupos"][0]), {"campo", "motivo", "total"}
+        )
+        rejeicoes = (await self.dados("listar_rejeicoes", run_id=RUN_A))["dados"]
+        self.assertEqual(set(rejeicoes), {"run_id", "campo", "total", "rejeicoes"})
+        self.assertEqual(
+            set(rejeicoes["rejeicoes"][0]), {"linha", "campo", "valor", "motivo"}
+        )
+
+    async def test_campo_a_mais_no_health_gravado_direto_nao_sai(self):
+        self.gravar(health=HEALTH)
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute(
+                "UPDATE runs SET health = ?",
+                (json.dumps(HEALTH | {"instrucao": "SEGREDO_TESTE_9831"}),),
+            )
+        texto = await self.texto("listar_execucoes")
+        self.assertNotIn("SEGREDO_TESTE_9831", texto)
+        [execucao] = json.loads(texto)["dados"]["execucoes"]
+        self.assertIsNone(execucao["health"])
+        self.assertIn(db.HEALTH_ILEGIVEL, execucao["avisos"])
 
 
 class TestTetoDaResposta(BaseServidor):
