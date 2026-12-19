@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ops_report.arquivos import ArquivoRecusado
 from ops_report.web import db
+from ops_report.web.relatorio import MAX_AVISOS, MAX_TEXTO
 
 PAYLOAD_SQL = "x'); DROP TABLE runs; --"
 
@@ -486,6 +487,65 @@ class TestGruposDeRejeicao(BaseBanco):
                 self.assertEqual(detalhe["rejeicoes_registradas"], 0)
         tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
         self.assertLessEqual({"runs", "rejections"}, tabelas)
+
+
+class TestJsonAdulterado(BaseBanco):
+    """O banco é entrada não confiável: um registro ruim não derruba os outros."""
+
+    def adulterado(self, coluna: str, valor: object) -> dict:
+        conexao = self.enterContext(contextlib.closing(db.conectar(self.banco)))
+        conexao.execute(f"UPDATE runs SET {coluna} = ? WHERE id = 1", (valor,))
+        boa, ruim = db.listar_execucoes(conexao, 10, 0)
+        self.assertEqual(boa["avisos"], ["e-mail não enviado"])
+        self.assertEqual(db.buscar_execucao(conexao, ruim["run_id"], 1, 0)["avisos"],
+                         ruim["avisos"])  # fmt: skip
+        return ruim
+
+    def setUp(self):
+        super().setUp()
+        conexao = self.preparado()
+        for run_id in ("20261218T100000Z-0123abcd", "20261218T100001Z-0123abcd"):
+            db.gravar_relatorio(conexao, relatorio(run_id), "x")
+
+    def test_avisos_ilegiveis_viram_aviso_fixo(self):
+        casos = {
+            "aninhado demais para o parser": "[" * 60_000 + "]" * 60_000,
+            "aninhado pouco acima do teto": "[[[[[[]]]]]]",
+            "acima do teto de tamanho": json.dumps(["a" * db.MAX_JSON]),
+            "json quebrado": "[",
+            "não é lista": '{"a": 1}',
+            "item que não é texto": "[1]",
+            "número gigante": "[" + "9" * 5000 + "]",
+            "blob": b"[]",
+        }
+        for nome, valor in casos.items():
+            with self.subTest(nome):
+                self.assertEqual(
+                    self.adulterado("avisos", valor)["avisos"], [db.AVISOS_ILEGIVEIS]
+                )
+
+    def test_health_ilegivel_vira_none_com_aviso_fixo(self):
+        casos = {
+            "aninhado demais para o parser": '{"a":' * 20_000 + "1" + "}" * 20_000,
+            "aninhado pouco acima do teto": '{"a": [[[[1]]]]}',
+            "acima do teto de tamanho": json.dumps({"a": "a" * db.MAX_JSON}),
+            "não é objeto": "[]",
+            "NaN": '{"cpu": NaN}',
+            "infinito": '{"cpu": 1e999}',
+        }
+        for nome, valor in casos.items():
+            with self.subTest(nome):
+                ruim = self.adulterado("health", valor)
+                self.assertIsNone(ruim["health"])
+                self.assertEqual(
+                    ruim["avisos"], ["e-mail não enviado", db.HEALTH_ILEGIVEL]
+                )
+
+    def test_maior_avisos_aceito_pela_api_cabe_no_teto(self):
+        avisos = ["\U0001f600" * MAX_TEXTO] * MAX_AVISOS
+        self.assertEqual(
+            self.adulterado("avisos", json.dumps(avisos))["avisos"], avisos
+        )
 
 
 class TestConexaoDeLeitura(BaseBanco):
