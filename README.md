@@ -27,9 +27,11 @@ A CLI não depende da API: sem `API_TOKEN`, ou com a API fora do ar, a execuçã
 |---|---|
 | ![Primeira página do relatório, com totais e rejeições](docs/prints/relatorio-pdf.png) | ![E-mail com o PDF em anexo, aberto no Mailpit](docs/prints/mailpit.png) |
 
-| Painel: lista de execuções (versão anterior da interface) |
-|---|
-| ![Lista de execuções na versão anterior da interface](docs/prints/versoes-teste-interface/01-lista-claro-1440.png) |
+| Painel: lista de execuções | Painel: detalhe |
+|---|---|
+| ![Lista de execuções com status e contagens](docs/prints/painel/01-lista-claro-1440.png) | ![Detalhe de uma execução com as rejeições](docs/prints/painel/03-detalhe-claro-1440.png) |
+
+Os outros prints, em tema escuro e no celular, estão em [`docs/prints/painel/`](docs/prints/painel/), e a versão anterior da interface, em [`docs/prints/versoes-teste-interface/`](docs/prints/versoes-teste-interface/).
 
 **Neste README:** [instalação](#instalação) · [primeira execução](#primeira-execução) · [execução diária](#execução-diária) · [Ansible](#preparação-da-máquina-com-ansible) · [API](#api-do-histórico) · [painel](#painel) · [MCP](#servidor-mcp) · [testes e CI](#verificações) · [segurança](#segurança) · [resposta a incidentes](#resposta-a-incidentes) · [cursos](#mapa-dos-cursos)
 
