@@ -492,7 +492,9 @@ class TestGruposNoDetalhe(BasePainel):
             f'<a class="grupo" href="{DETALHE}?grupo={self.codigo("placa", "formato inválido")}#tabela-rejeicoes">'
             '<span class="grupo-campo mono">placa</span> '
             '<span class="grupo-motivo">formato inválido</span> '
-            '<span class="chip-contagem">3</span></a>',
+            '<span class="chip-contagem">3</span>'
+            '<svg class="grupo-barra" viewBox="0 0 120 4" preserveAspectRatio="none" '
+            'aria-hidden="true"><rect width="120" height="4"/></svg></a>',
             grupos,
         )
         # A seleção aparece em texto, e só no grupo atual.
@@ -503,6 +505,22 @@ class TestGruposNoDetalhe(BasePainel):
             grupos,
         )
         self.assertLess(grupos.index(">placa<"), grupos.index(">data<"))
+
+    def test_barra_do_grupo_proporcional_ao_maior_e_nunca_some(self):
+        self.rejeicoes(("placa", "m", 400), ("nf", "m", 200), ("data", "m", 1))
+        grupos = self.grupos(self.html())
+        self.assertEqual(
+            re.findall(r'<rect width="([^"]*)" height="4"/>', grupos),
+            ["120", "60", "1"],
+        )
+        # "Todos os campos" é a soma, não um grupo: fica sem barra.
+        self.assertNotIn("<svg", grupos.split("</li>", 1)[0])
+
+    def test_largura_do_grupo_com_contagem_fora_do_tipo(self):
+        for total, maior in ((0, 0), (5, 0), ("x", 10), (-3, 10), (None, None)):
+            with self.subTest(total=total, maior=maior):
+                self.assertEqual(painel.largura_do_grupo(total, maior), 0)
+        self.assertEqual(painel.largura_do_grupo(99, 10), LARGURA_BARRA)
 
     def tabela(self, html: str) -> str:
         return html.split("<tbody>", 1)[1].split("</tbody>")[0]

@@ -179,6 +179,14 @@ def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
     return dict(zip(PARTES_BARRA, larguras))
 
 
+def largura_do_grupo(total: object, maior: object) -> int:
+    """Barra do grupo na escala do maior deles; grupo presente ganha ao menos 1."""
+    total, maior = db.inteiro_lido(total), db.inteiro_lido(maior)
+    if not total or not maior:
+        return 0
+    return max(1, min(total, maior) * LARGURA_BARRA // maior)
+
+
 def percentual(parte: int, total: int) -> str:
     """Uma casa decimal com vírgula: 1 de 3 vira 33,3%; total zero vira 0,0%."""
     valor = parte * 100 / total if total else 0.0
@@ -559,6 +567,9 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         pagina = numero_da_pagina()
         agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
         grupos = [com_codigo(g) for g in agrupado["grupos"]]
+        maior = max((g["total"] for g in grupos), default=0)
+        for grupo in grupos:
+            grupo["largura"] = largura_do_grupo(grupo["total"], maior)
         atual = grupo_do_filtro(grupos)
         execucao = db.buscar_execucao(
             conexao(),
@@ -576,6 +587,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         total = execucao["rejeicoes_registradas"]
         return render_template(
             "detalhe.html",
+            largura_barra=LARGURA_BARRA,
             link=link_rejeicoes,
             e=execucao,
             oculto=VALOR_OCULTO in (execucao["arquivo"], *valores),

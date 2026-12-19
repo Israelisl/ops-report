@@ -39,14 +39,15 @@
 <p class="nota-oculto secundario">“(conteúdo oculto)” marca texto livre ou valor fora do formato do campo. O original está na linha indicada do CSV.</p>
 {% endif %}
 <div class="rejeicoes">
+{% macro barra(g) %}<svg class="grupo-barra" viewBox="0 0 {{ largura_barra }} 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ g.largura }}" height="4"/></svg>{% endmacro %}
 {% if grupos %}
 <div class="painel-grupos">
 <h3 id="titulo-grupos">Por campo e motivo</h3>
 <ul class="grupos" aria-labelledby="titulo-grupos">
 <li><a class="grupo" href="{{ link(e.run_id, none) }}"{% if not grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
 {% for g in grupos %}
-{% if g.codigo %}<li><a class="grupo" href="{{ link(e.run_id, g.codigo) }}"{% if g is sameas grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g is sameas grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
-{% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
+{% if g.codigo %}<li><a class="grupo" href="{{ link(e.run_id, g.codigo) }}"{% if g is sameas grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g is sameas grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span>{{ barra(g) }}</a></li>
+{% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span>{{ barra(g) }}</span></li>
 {% endif %}
 {% endfor %}
 </ul>
