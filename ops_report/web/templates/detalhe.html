@@ -66,7 +66,7 @@
 <tr>
 <td class="numero">{{ r.linha }}</td>
 <td class="mono">{{ r.campo|visivel }}</td>
-<td class="mono valor">{% if r.valor %}{{ r.valor|visivel }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
+<td class="mono valor">{% set valor = exibir(r.campo, r.valor) %}{% if valor %}{{ valor }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
 <td class="motivo">{{ r.motivo|visivel }}</td>
 </tr>
 {% endfor %}

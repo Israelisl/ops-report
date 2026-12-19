@@ -2,7 +2,8 @@
 
 Protegido por HTTP Basic (usuário fixo, senha do .env). O banco é aberto só por
 db.conectar_leitura: nem um erro de código aqui consegue gravar. Todo texto do banco
-veio do CSV e é dado não confiável: sai só pelo autoescape do Jinja.
+veio do CSV e é dado não confiável: o valor rejeitado passa por exibir_valor, e
+tudo sai pelo autoescape do Jinja.
 """
 
 import base64
@@ -24,6 +25,7 @@ from ops_report.models import (
     STATUS_CONCLUIDO,
     STATUS_FALHA,
     STATUS_REJEICOES,
+    exibir_valor,
     texto_visivel,
 )
 from ops_report.web import db
@@ -431,6 +433,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         return render_template(
             "detalhe.html",
             link=link_rejeicoes,
+            exibir=exibir_valor,
             e=execucao,
             pagina=pagina,
             proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,

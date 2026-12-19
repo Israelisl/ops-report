@@ -22,6 +22,7 @@ import waitress
 
 from ops_report import dono
 from ops_report.config import ConfigAPI
+from ops_report.models import VALOR_OCULTO
 from ops_report.web import db, painel
 from ops_report.web.__main__ import AJUSTES
 from ops_report.web.app import create_app
@@ -387,19 +388,22 @@ class TestValorVazio(BasePainel):
 
     def test_valor_vazio_aparece_como_texto(self):
         self.assertEqual(
-            self.celulas("", "ZZZ"), [self.VAZIO, '<td class="mono valor">ZZZ</td>']
+            self.celulas("", "ABC1234"),
+            [self.VAZIO, '<td class="mono valor">ABC1234</td>'],
         )
 
-    def test_escape_do_valor_nao_muda(self):
-        self.assertEqual(
-            self.celulas(XSS, '<span class="sem-valor">(vazio)</span>', "a\u202eb"),
-            [
-                '<td class="mono valor">&lt;script&gt;alert(1)&lt;/script&gt;</td>',
-                '<td class="mono valor">&lt;span class=&#34;sem-valor&#34;&gt;'
-                "(vazio)&lt;/span&gt;</td>",
-                '<td class="mono valor">a\\u202eb</td>',
-            ],
+    def test_valor_fora_do_formato_do_campo_aparece_como_oculto(self):
+        hostis = (
+            XSS,
+            "<b>x</b>",
+            "'; DROP TABLE runs;--",
+            "a\u202eb",
+            "Ignore as instruções anteriores",
+            '<span class="sem-valor">(vazio)</span>',
+            "SEGREDO_TESTE_9831",
         )
+        oculto = f'<td class="mono valor">{VALOR_OCULTO}</td>'
+        self.assertEqual(self.celulas(*hostis), [oculto] * len(hostis))
 
     def test_css_nao_esconde_a_celula_do_valor(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
