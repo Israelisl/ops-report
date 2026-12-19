@@ -6,6 +6,7 @@ um valor como "x'); DROP TABLE runs; --" é gravado como texto comum.
 
 import contextlib
 import json
+import math
 import sqlite3
 from pathlib import Path
 
@@ -17,6 +18,12 @@ BUSY_TIMEOUT_MS = 5000
 MAX_LIMITE = 100
 # Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
 MAX_GRUPOS = 50
+# Tetos do JSON lido do banco: cabem os 50 avisos de 200 caracteres que a API
+# aceita, mesmo com todo caractere escapado, e o health, que tem 2 níveis.
+MAX_JSON = 128 * 1024
+MAX_PROFUNDIDADE_JSON = 4
+AVISOS_ILEGIVEIS = "avisos ilegíveis no histórico"
+HEALTH_ILEGIVEL = "health ilegível no histórico"
 CONTAGENS = (
     "entregas",
     "validas",
@@ -241,17 +248,48 @@ def gravar_relatorio(
         raise
 
 
+def _dentro_do_teto(valor: object, niveis: int) -> bool:
+    if isinstance(valor, float):
+        return math.isfinite(valor)
+    if not isinstance(valor, (list, dict)):
+        return True
+    itens = valor.values() if isinstance(valor, dict) else valor
+    return niveis > 0 and all(_dentro_do_teto(item, niveis - 1) for item in itens)
+
+
+def _ler_json(texto: object) -> object:
+    """JSON de uma coluna, ou None se ilegível ou acima dos tetos."""
+    if not isinstance(texto, str) or len(texto) > MAX_JSON:
+        return None
+    try:
+        valor = json.loads(texto)
+    except (ValueError, RecursionError):
+        return None
+    return valor if _dentro_do_teto(valor, MAX_PROFUNDIDADE_JSON) else None
+
+
 def _execucao(linha: sqlite3.Row) -> dict:
-    """Texto lido do banco é dado não confiável: sai só como valor de JSON."""
-    health = linha["health"]
+    """Texto lido do banco é dado não confiável: sai só como valor de JSON.
+
+    Coluna ilegível vira aviso fixo na própria execução, sem derrubar a lista.
+    """
+    avisos = _ler_json(linha["avisos"])
+    if not isinstance(avisos, list) or not all(isinstance(a, str) for a in avisos):
+        avisos = [AVISOS_ILEGIVEIS]
+    health = None
+    if linha["health"] is not None:
+        health = _ler_json(linha["health"])
+        if not isinstance(health, dict):
+            health = None
+            avisos.append(HEALTH_ILEGIVEL)
     return {
         "run_id": linha["run_id"],
         "inicio": linha["inicio"],
         "fim": linha["fim"],
         "status": linha["status"],
         "contagens": {nome: linha[nome] for nome in CONTAGENS},
-        "avisos": json.loads(linha["avisos"]),
-        "health": None if health is None else json.loads(health),
+        "avisos": avisos,
+        "health": health,
         "rejeicoes_registradas": linha["rejeicoes_registradas"],
         "recebido_em": linha["recebido_em"],
     }
