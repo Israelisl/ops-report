@@ -429,7 +429,7 @@ h2 {
   margin-top: 1.5rem;
 }
 
-/* Filtro por status: chips são links comuns; o atual tem aria-current e
+/* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
    troca o fundo, então não depende só de matiz. */
 .filtros ul,
 .grupos {
@@ -457,6 +457,7 @@ h2 {
 
 .chip-contagem {
   color: var(--cor-texto-secundario);
+  font-family: var(--fonte-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -476,6 +477,46 @@ a.grupo:hover {
 .chip[aria-current="page"] .chip-contagem,
 .grupo[aria-current="true"] .chip-contagem {
   color: inherit;
+}
+
+.filtros ul {
+  gap: 0;
+  padding: 0 0 0 1px;
+}
+
+.filtros li {
+  margin: 0 0 -1px -1px;
+}
+
+.chip:hover,
+.chip[aria-current="page"],
+.chip:focus-visible {
+  position: relative;
+}
+
+/* Celular: filtros em duas linhas, três em cima e dois embaixo. */
+@media (max-width: 40rem) {
+  .filtros ul {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+  }
+
+  .filtros li {
+    grid-column: span 2;
+  }
+
+  .filtros li:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .chip {
+    width: 100%;
+    height: 100%;
+    justify-content: space-between;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
 }
 
 /* Grupo de rejeições: o texto vem do banco e pode ser longo, então quebra. */

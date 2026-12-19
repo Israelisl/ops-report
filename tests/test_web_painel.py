@@ -1084,9 +1084,11 @@ class TestAcessibilidade(BasePainel):
                     self.assertLessEqual(px, 390)
         self.assertLessEqual(LARGURA_BARRA, 200)
 
-    def test_no_celular_chips_e_resultado_quebram_linha_e_abrir_fica_visivel(self):
-        celular = self.css.split("@media (max-width: 40rem)", 1)[1]
-        self.assertRegex(celular, r"\.abrir \{[^}]*opacity: 1;")
+    def test_no_celular_filtros_em_grade_de_duas_linhas(self):
+        celular = self.css.split("/* Celular: filtros", 1)[1]
+        self.assertRegex(
+            celular, r"\.filtros ul \{[^}]*grid-template-columns: repeat\(6, 1fr\);"
+        )
         self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
 
