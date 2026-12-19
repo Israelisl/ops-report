@@ -16,6 +16,7 @@
   --verde-100: #E1E7D3;
   --pedra-800: #4A453B;
   --pedra-100: #E2DBCB;
+  --ocre-600: #B26A00;
   --ambar-800: #7A4F00;
   --ambar-100: #F0E0BD;
   --vermelho-800: #9B2C2C;
@@ -32,13 +33,15 @@
   --verde-900: #263122;
   --pedra-300: #CFC7B7;
   --pedra-900: #302C25;
+  /* Também é o ocre do tema escuro. */
   --ambar-300: #F0C26A;
   --ambar-900: #34290F;
   --vermelho-300: #F29A9A;
   --vermelho-900: #3A1F1D;
 
-  /* Semânticos: light-dark(claro, escuro). O acento só aparece no
-     foco e no marcador da página atual; o resto usa a tinta. */
+  /* Semânticos: light-dark(claro, escuro). O acento só aparece no foco, no
+     marcador da página atual e no botão primário; o resto usa a tinta. O ocre
+     só pinta forma (3:1); texto de alerta usa --cor-alerta-texto (4,5:1). */
   --cor-fundo: light-dark(var(--papel), var(--carvao));
   --cor-texto: light-dark(var(--grafite-900), var(--areia-100));
   --cor-texto-secundario: light-dark(var(--grafite-600), var(--areia-400));
@@ -50,6 +53,7 @@
   --cor-sucesso-fundo: light-dark(var(--verde-100), var(--verde-900));
   --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-300));
   --cor-neutro-fundo: light-dark(var(--pedra-100), var(--pedra-900));
+  --cor-ocre: light-dark(var(--ocre-600), var(--ambar-300));
   --cor-alerta-texto: light-dark(var(--ambar-800), var(--ambar-300));
   --cor-alerta-fundo: light-dark(var(--ambar-100), var(--ambar-900));
   --cor-erro-texto: light-dark(var(--vermelho-800), var(--vermelho-300));
@@ -61,7 +65,7 @@
   --chip-borda: var(--cor-borda);
   --barra-fundo: var(--cor-borda);
   --barra-validas: var(--cor-sucesso-texto);
-  --barra-rejeitadas: var(--cor-alerta-texto);
+  --barra-rejeitadas: var(--cor-ocre);
   --barra-falhas: var(--cor-erro-texto);
   --selo-sucesso-texto: var(--cor-sucesso-texto);
   --selo-sucesso-fundo: var(--cor-sucesso-fundo);

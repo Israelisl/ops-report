@@ -87,6 +87,8 @@ class TestPainel(unittest.TestCase):
             ("cor-borda", "cor-fundo"): contraste.NAO_TEXTO,
             ("cor-borda", "cor-linha-hover"): contraste.NAO_TEXTO,
             ("cor-texto-secundario", "cor-fundo"): contraste.TEXTO,
+            ("cor-ocre", "cor-fundo"): contraste.NAO_TEXTO,
+            ("cor-ocre", "cor-linha-hover"): contraste.NAO_TEXTO,
             **{
                 (f"cor-{estado}-texto", fundo): contraste.NAO_TEXTO
                 for estado in contraste.ESTADOS
