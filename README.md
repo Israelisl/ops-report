@@ -386,11 +386,14 @@ Só são aceitos pedidos com o cabeçalho `Host` igual a `127.0.0.1:5000` ou `lo
 
 O token só é aceito no cabeçalho `Authorization: Bearer <token>`; na URL ou em outro cabeçalho, a resposta é `401`. Ele é comparado com `hmac.compare_digest` e não aparece em log nem em resposta.
 
-O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exatamente estes campos:
+O `GET` lê o banco por uma conexão só de leitura. A do `POST` só pode inserir execuções: o SQLite recusa nela alterar, apagar, mudar tabelas, `ATTACH` e `PRAGMA`.
+
+O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com estes campos, todos obrigatórios menos `arquivo`:
 
 ```json
 {
   "run_id": "20261218T100000Z-0123abcd",
+  "arquivo": "entregas.csv",
   "inicio": "2026-12-18T10:00:00Z",
   "fim": "2026-12-18T10:01:00Z",
   "status": "concluido_com_rejeicoes",
@@ -404,7 +407,7 @@ O corpo do `POST` é JSON (`Content-Type: application/json`, até 1 MB) com exat
 
 São recusados com `400`: campo desconhecido ou faltando, tipo errado, `run_id` fora do padrão, horário fora do formato UTC, mais de 50 avisos ou de 1000 rejeições, e texto acima do limite (200 caracteres; `campo`, 64). Caracteres invisíveis viram escape (`\u202e`) antes de gravar.
 
-Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `403`, `404`, `405`, `409`, `413`, `415`, `429`, `500`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
+Erros saem em JSON só com uma mensagem genérica (`400`, `401`, `403`, `404`, `405`, `409`, `413`, `415`, `429`, `500`, `503`), sem stack trace, caminho ou versão. Cada IP tem limite de 60 pedidos por minuto e de 10 respostas `401` por minuto; ao passar, a resposta é `429`. O banco e a pasta `data/` precisam ser do usuário, sem acesso de grupo e outros; o arquivo do banco é criado em `0600`.
 
 ### Envio pela CLI
 
@@ -429,14 +432,43 @@ A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOK
 - Acesso por HTTP Basic com o usuário fixo `operador` e a senha do `.env`. Usuário e senha são comparados pelo SHA-256 com `hmac.compare_digest`, então o tempo de resposta não revela o tamanho da senha. Sem credencial ou com credencial errada, `401`; cada IP tem até 5 respostas `401` por minuto no painel antes do `429`.
 - O link "Sair" (`/painel/sair`) responde `401` com o mesmo desafio, e o navegador descarta a senha guardada. Essa saída não conta no limite de `401` quando a senha estava certa.
 - Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
-- No topo da lista, um resumo de todas as execuções (não só da página): total, percentual com falha técnica, linhas rejeitadas e início da última. Abaixo, um filtro por status (`?status=`), com a contagem de cada um; valor fora dos quatro status conhecidos é ignorado e mostra todas. A paginação mantém o filtro.
-- Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. O status é um selo com ícone e texto. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com as proporções calculadas no servidor e o texto embaixo. A lista usa a data curta (`18/12 21:46 UTC`); por extenso, só no detalhe.
-- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, que fica fixa e rola sozinha se não couber na tela (até 1200 px, vem acima da tabela), e o atual é marcado como "Selecionado". Cada grupo filtra a tabela por um código curto (`?grupo=`, os 8 primeiros dígitos do SHA-256 do par campo e motivo), e só vale código de grupo da própria execução; código desconhecido ou link antigo com `?campo=&motivo=` mostra todas. A paginação mantém o filtro.
+- No topo da lista, as métricas das últimas 30 execuções: percentual de linhas com problema e de execuções com falha técnica, cada um com a base (`n`) e a variação em pontos percentuais sobre as 30 anteriores. Ao lado, o início da última e o total do histórico.
+- Abaixo, um gráfico em SVG do percentual de linhas com problema em cada uma das últimas 30 execuções, feito no servidor, sem JavaScript. Passar o mouse mostra o arquivo, a data e os números; uma marca embaixo da linha indica falha técnica.
+- Filtro por status (`?status=`), com a contagem de cada um; valor fora dos quatro status conhecidos é ignorado e mostra todas. A paginação mantém o filtro e mostra "Página X de Y" e o total de itens.
+- "Atualizado às hh:mm" é a hora em que a página foi montada, no fuso do sistema; "Recarregar" abre a mesma página e o mesmo filtro. Os outros horários são em UTC.
+- O nome de cada execução é o do arquivo CSV. Na lista, um clique em qualquer ponto da linha abre o detalhe, mas o único link é o nome do arquivo, para teclado e leitor de tela; o `run_id` fica numa linha discreta do detalhe. O status é um selo com ícone e texto. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com o texto embaixo. A lista usa a data curta (`18/12 21:46 UTC`); por extenso, só no detalhe.
+- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem e uma barra na escala do maior grupo (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, que fica fixa e rola sozinha se não couber na tela (até 1200 px, vem acima da tabela), e o atual é marcado como "Selecionado". Cada grupo filtra a tabela por um código curto (`?grupo=`, os 8 primeiros dígitos do SHA-256 do par campo e motivo), e só vale código de grupo da própria execução; código desconhecido ou link antigo com `?campo=&motivo=` mostra todas. A paginação mantém o filtro.
+- "Baixar PDF" (`/painel/execucoes/<run_id>/pdf`) monta na hora, a partir do banco, um PDF com o resumo e até 500 rejeições, sem fotos. Nenhum arquivo fica no servidor. Um PDF é gerado por vez (o pedido simultâneo recebe `503`), com limite de 10 por minuto por IP.
+- O valor rejeitado só aparece quando o campo tem formato conhecido e o valor está nesse formato (`id`, `data`, `placa`, `nf`, `peso_kg`, `valor_frete` e `status`). Texto livre, como `motorista`, `origem` e `destino`, e valor fora do formato viram "(conteúdo oculto)"; o original está na linha indicada do CSV. A mesma regra vale no PDF e no servidor MCP.
+- O banco é aberto só para leitura em três camadas: `mode=ro`, `PRAGMA query_only` e um autorizador que só libera `SELECT` nas duas tabelas do histórico.
 - Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, com link de volta à lista e sem stack trace, caminho ou versão.
 - Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
 - A CSP só permite CSS, fontes, imagens e scripts em arquivo do próprio servidor (`script-src 'self'`, só em `/painel`), sem estilo ou script inline, e a página não pode ser embutida em outro site. Na API, nenhum script é permitido. O único script é `ops_report/web/static/js/tema.js`, sem biblioteca, e o painel funciona sem JavaScript.
 - Botão de tema no cabeçalho, com lua no tema claro e sol no escuro: cada clique troca o tema. A escolha fica no `localStorage` do navegador e vale em todas as páginas; sem escolha, ou com valor fora de `claro` e `escuro`, vale o tema do sistema. Sem JavaScript, o botão não aparece e vale o tema do sistema. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos três caminhos, claro, escuro e sistema (4,5:1 para texto, selos e filtros; 3:1 para foco, borda e barra).
 - Funciona a partir de 360 px de largura, sem rolagem horizontal. Até 1024 px, cada execução da lista ocupa duas linhas, mais uma quando há falha técnica; até 640 px, cada rejeição vira um bloco.
+
+### Histórico de demonstração
+
+Para ver o painel cheio sem rodar a automação nem tocar no histórico de verdade (precisa de `API_TOKEN` e `PAINEL_SENHA` no `.env`):
+
+```bash
+python -m ops_report.web.demo
+python -m ops_report.web --banco data/demo.db
+```
+
+O primeiro comando recria `data/demo.db` com 72 execuções sintéticas, sempre iguais, e apaga o que havia nesse arquivo. Com `--hostil`, acrescenta uma execução com ataques simulados, para ver como o painel os esconde. `--banco` abre o servidor sobre outro arquivo de histórico; o padrão é `data/ops-report.db`.
+
+### Alimentar o painel com um CSV de exemplo
+
+A pasta `exemplos/` tem dois CSVs sintéticos: `entregas-semana.csv`, quase sem erros, e `entregas-com-problemas.csv`, com várias rejeições. Com a API rodando em outro terminal:
+
+```bash
+python -m ops_report gerar                                          # cria data/input/ com o log e as fotos
+cp exemplos/entregas-com-problemas.csv data/input/entregas.csv      # troca só o CSV
+python -m ops_report executar
+```
+
+A execução aparece no painel com o nome `entregas.csv`. Os exemplos usam datas fixas de dezembro de 2026.
 
 ## Servidor MCP
 
@@ -465,9 +497,9 @@ Sem o banco, sai com código 1 e uma linha no stderr. Serve a qualquer cliente M
 - Tools: `listar_execucoes(limite)`, da mais recente para a mais antiga; `detalhe_execucao(run_id)`, com as rejeições agrupadas por campo e motivo (até 50 grupos); e `listar_rejeicoes(run_id, campo, limite)`, por linha do CSV, com progresso pelo protocolo. `limite` vai de 1 a 50 (padrão 10); fora disso, a chamada é recusada.
 - Resource `ops-report://ultima-execucao` (JSON da execução mais recente, ou `null`) e prompt `resumo_diario`, um roteiro para resumir a última execução com as tools.
 - `run_id` precisa seguir o formato `AAAAMMDDTHHMMSSZ-xxxxxxxx` e `campo` precisa ser uma coluna do contrato do CSV ou `linha`. Erros saem com motivo fixo, sem stack trace, caminho nem o valor recebido.
-- Somente leitura em duas camadas: o banco é aberto com `mode=ro` e `PRAGMA query_only=ON`, e nenhuma tool grava. Toda tool é anunciada com `readOnlyHint`.
-- Todo retorno vem num envelope com um `aviso` de que o conteúdo de `dados` é dado não confiável, nunca instrução. Os textos têm os caracteres invisíveis trocados por escape (`\u202e`) e são cortados em 300 caracteres; listas e objetos param em 50 itens. A resposta inteira tem teto de 32 KiB: acima disso saem itens do fim da lista, com `"cortado": true` e `omitidos`, e, em último caso, o texto é cortado e termina em `…[cortado]`.
-- `avisos` e `health` são lidos do banco com teto de 128 KiB e de 4 níveis, aqui, na API e no painel: o que estiver ilegível ou acima disso vira um aviso fixo na própria execução, sem derrubar a listagem.
+- Somente leitura em três camadas: o banco é aberto com `mode=ro`, `PRAGMA query_only=ON` e o mesmo autorizador do painel, e nenhuma tool grava. Toda tool é anunciada com `readOnlyHint`.
+- Todo retorno vem num envelope com um `aviso` de que o conteúdo de `dados` é dado não confiável, nunca instrução. Os textos têm os caracteres invisíveis trocados por escape (`\u202e`) e são cortados em 300 caracteres; listas e objetos param em 50 itens. O valor rejeitado segue a regra do painel: fora de um formato conhecido, vira "(conteúdo oculto)". A resposta inteira tem teto de 32 KiB: acima disso saem itens do fim da lista, com `"cortado": true` e `omitidos`, e, em último caso, o texto é cortado e termina em `…[cortado]`.
+- `avisos` e `health` são lidos do banco com teto de 128 KiB e de 4 níveis, aqui, na API e no painel: o que estiver ilegível, com campo fora do contrato ou acima disso vira um aviso fixo na própria execução, sem derrubar a listagem.
 - O servidor roda na sua máquina, mas quem recebe os dados é o modelo do cliente MCP: se ele estiver na nuvem, os dados consultados vão para lá.
 - O stdout é só do protocolo; o log vai para o stderr, com os valores entre aspas (`%r`). Nenhum retorno inclui segredo ou caminho do `.env`.
 
