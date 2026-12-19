@@ -184,12 +184,23 @@ main {
   padding: 1.5rem var(--recuo) 4rem;
 }
 
+/* Título em serifa, com a régua que para antes da margem. */
 h1 {
   margin: 0 0 1.5rem;
-  font-size: 2rem;
-  font-weight: 500;
-  line-height: 1.2;
+  font-family: var(--fonte-titulo);
+  font-size: clamp(2.25rem, 6vw, 3.5rem);
+  font-weight: 400;
+  line-height: 1.05;
   overflow-wrap: anywhere;
+}
+
+h1::after {
+  content: "";
+  display: block;
+  width: 64%;
+  height: 3px;
+  margin-top: 0.75rem;
+  background: var(--cor-texto);
 }
 
 h2 {
@@ -512,6 +523,12 @@ h3 {
 .rodape {
   padding: 1.5rem var(--recuo);
   border-top: 1px solid var(--cor-borda);
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+}
+
+.rodape p {
+  margin: 0;
 }
 
 /* Selo de status: ícone e texto, nunca só a cor. O ícone é máscara pintada
@@ -560,10 +577,6 @@ h3 {
   --selo-icone: url("../icones/erro.svg");
   background: var(--selo-erro-fundo);
   color: var(--selo-erro-texto);
-}
-
-.rodape .selo {
-  margin: 0;
 }
 
 /* Acessibilidade: link para o conteúdo, foco visível e alvos de 44 px. */
@@ -640,10 +653,6 @@ h3 {
 
 /* Celular (a partir de 360 px): cada execução vira um cartão. */
 @media (max-width: 40rem) {
-  h1 {
-    font-size: 1.5rem;
-  }
-
   .tabela-execucoes,
   .tabela-execucoes caption,
   .tabela-execucoes tbody,

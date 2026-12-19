@@ -201,11 +201,11 @@ class TestLista(BasePainel):
             with self.subTest(classe=classe):
                 self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
 
-    def test_rodape_com_selo_de_dados_sinteticos_em_toda_pagina(self):
+    def test_rodape_com_dados_sinteticos_em_toda_pagina(self):
         for caminho in ("/painel/", "/painel/nada"):
             with self.subTest(caminho=caminho):
                 self.assertIn(
-                    '<p class="selo selo-neutro">Dados sintéticos</p>',
+                    "<p>ops-report · Dados sintéticos</p>\n</footer>",
                     self.get(caminho).get_data(as_text=True),
                 )
 
