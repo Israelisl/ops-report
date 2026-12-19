@@ -221,6 +221,7 @@ O log vai para o console e para `data/logs/ops-report.log`, com o `run_id` e o h
 - usa `set -euo pipefail` e `umask 077`, recusa rodar como root e cria `data/` em `0700`;
 - segura `data/.run.lock` com `flock -n`: se outra execução estiver em andamento, sai com código 1 sem fazer nada; se o lock ou `data/` forem link, também;
 - ativa o `.venv`, roda o `executar` com os argumentos recebidos, registra o código de saída e termina com esse mesmo código;
+- se `data/logs/cron.log` passar de 1 MiB, renomeia para `cron.log.1` (substituindo o anterior, sem seguir link); o cron abre um log novo na execução seguinte;
 - apaga de `data/output/` as pastas de execução com mais de 30 dias. Só pastas com nome no formato do `run_id` entram; links, arquivos e pastas com outro nome ficam intactos, e nenhum link é seguido.
 
 ## Preparação da máquina com Ansible
