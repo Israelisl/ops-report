@@ -3,9 +3,12 @@ import dataclasses
 import hashlib
 import http.client
 import io
+import json
 import re
+import shutil
 import socket
 import sqlite3
+import subprocess  # nosec B404
 import tempfile
 import threading
 import time
@@ -36,6 +39,7 @@ from ops_report.web.envio import (
     token_valido,
 )
 from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL, TOKEN
+from tests.test_invariantes import REGRAS_DE_INTERFACE, SCRIPT_LOCAL
 from tests.test_web_app import CABECALHOS, ClienteLocal
 from tests.test_web_db import relatorio, run_id
 from tests.test_web_painel import CERTA, BasePainel
@@ -504,6 +508,57 @@ class TestReceberCsv(BaseEnvio):
             with self.subTest(metodo=metodo):
                 resposta = getattr(self.cliente, metodo)(ENVIAR, headers=CERTA)
                 self.assertPaginaGenerica(resposta, 405)
+
+
+# DOM mínimo: só o que o envio.js usa. Devolve o botão depois de cada evento.
+NAVEGADOR_FALSO = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+const ouvintes = {}, botao = { disabled: false, textContent: "Enviar" };
+const ouvir = (n, f) => { (ouvintes[n] ??= []).push(f); };
+const formulario = { addEventListener: ouvir };
+const elementos = process.argv[3] === "sem" ? {} : { envio: formulario, "envio-botao": botao };
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), {
+  document: { getElementById: (id) => elementos[id] ?? null, addEventListener: ouvir },
+  window: { addEventListener: ouvir },
+});
+const saida = ["DOMContentLoaded", "pageshow", "submit", "pageshow"].map((n) => {
+  (ouvintes[n] ?? []).forEach((f) => f({}));
+  return [botao.disabled, botao.textContent];
+});
+console.log(JSON.stringify(saida));
+"""
+
+
+class TestScriptDeEnvio(BaseEnvio):
+    def test_script_so_na_pagina_de_envio_e_interface_dentro_das_regras(self):
+        script = '<script src="/painel/static/js/envio.js"></script>'
+        for resposta in (self.abrir(), self.enviar(b"")):
+            html = resposta.get_data(as_text=True)
+            self.assertEqual(html.count(script), 1)
+            html = SCRIPT_LOCAL.sub("", html)
+            for padrao, regra in REGRAS_DE_INTERFACE:
+                with self.subTest(codigo=resposta.status_code, regra=regra):
+                    self.assertNotRegex(html, padrao)
+        self.assertNotIn("envio.js", self.get().get_data(as_text=True))
+
+    @unittest.skipUnless(shutil.which("node"), "precisa do Node para rodar o envio.js")
+    def test_botao_desliga_no_envio_e_volta_com_a_pagina(self):
+        js = Path(envio.__file__).parent / "static" / "js" / "envio.js"
+        ligado, desligado = [False, "Enviar"], [True, "Enviando\u2026"]
+        for pagina, esperado in (
+            ("com", [ligado, ligado, desligado, ligado]),
+            ("sem", [ligado] * 4),
+        ):
+            with self.subTest(pagina=pagina):
+                saida = subprocess.run(  # nosec B603 B607
+                    ["node", "-", str(js), pagina],
+                    input=NAVEGADOR_FALSO,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+                self.assertEqual(json.loads(saida.stdout), esperado)
 
 
 class TestLimiteDeEnvios(BaseEnvio):

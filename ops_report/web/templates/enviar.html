@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set atual = "enviar" %}
 {% block titulo %}{% if mensagem %}Erro: {% endif %}Enviar CSV{% endblock %}
+{% block script %}<script src="{{ url_for('painel.static', filename='js/envio.js') }}"></script>{% endblock %}
 {% block conteudo %}
 <h1>Enviar CSV</h1>
 <p class="apresentacao">O arquivo é validado com as mesmas regras da execução diária, e o resultado entra no histórico.</p>
