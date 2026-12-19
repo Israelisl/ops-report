@@ -95,5 +95,7 @@ jobs:
       - name: Instalar o ansible-lint
         run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ansible ansible-lint
 
+      # O runner traz outro Ansible (pipx) antes no PATH; o ansible-lint recusa
+      # a mistura de versões, então só os binários do sistema valem aqui.
       - name: ansible-lint
-        run: ansible-lint --offline ansible/
+        run: PATH=/usr/bin:/bin ansible-lint --offline ansible/

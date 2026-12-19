@@ -139,7 +139,8 @@ class TesteWorkflow(unittest.TestCase):
             ("seguranca", "bandit -r ops_report -ll"),
             ("seguranca", "pip-audit -r requirements.txt --strict"),
             ("seguranca", "pip-audit -r requirements-dev.txt --strict"),
-            ("ansible", "ansible-lint"),
+            # Sem isso, o ansible do pipx do runner vem antes do instalado pelo apt.
+            ("ansible", "PATH=/usr/bin:/bin ansible-lint --offline ansible/"),
         ):
             with self.subTest(job=job, comando=comando):
                 self.assertIn(comando, self.comandos(job))
