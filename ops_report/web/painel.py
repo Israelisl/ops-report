@@ -1,6 +1,7 @@
 """Painel do histórico: HTML somente leitura sobre o banco da API.
 
-Protegido por HTTP Basic (usuário fixo, senha do .env). Todo texto do banco
+Protegido por HTTP Basic (usuário fixo, senha do .env). O banco é aberto só por
+db.conectar_leitura: nem um erro de código aqui consegue gravar. Todo texto do banco
 veio do CSV e é dado não confiável: sai só pelo autoescape do Jinja.
 """
 
@@ -332,7 +333,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     def conexao() -> sqlite3.Connection:
         if "conexao" not in g:
-            g.conexao = db.conectar(config.banco)
+            g.conexao = db.conectar_leitura(config.banco)
         return g.conexao
 
     @painel.teardown_request

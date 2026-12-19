@@ -362,14 +362,14 @@ class TestDetalhe(BasePainel):
     def test_detalhe_faz_no_maximo_2_consultas(self):
         self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(50)]))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.html()
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
@@ -590,14 +590,14 @@ class TestGruposNoDetalhe(BasePainel):
     def test_detalhe_com_filtro_faz_no_maximo_2_consultas(self):
         self.rejeicoes(("placa", "m", 30), ("data", "m", 3))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.html(grupo=self.codigo("data", "m"))
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
@@ -674,7 +674,7 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
         self.gravar(relatorio(), relatorio(run_id(1), status="falha"))
 
     def conteudo(self) -> list[str]:
-        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
             versao = conexao.execute("PRAGMA user_version").fetchone()[0]
             return [f"user_version={versao}", *conexao.iterdump()]
 
@@ -699,6 +699,29 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
             with self.subTest(caminho=caminho):
                 self.assertEqual(self.get(caminho).status_code, codigo)
                 self.assertEqual(self.conteudo(), antes)
+
+    def test_conexao_do_painel_recusa_escrita(self):
+        recusas = []
+
+        def listar(conexao, *_args):
+            for comando in (
+                "INSERT INTO runs (run_id) VALUES ('x')",
+                "DELETE FROM runs",
+                "DROP TABLE runs",
+                "ATTACH ':memory:' AS outro",
+                "PRAGMA query_only = OFF",
+            ):
+                try:
+                    conexao.execute(comando)
+                except sqlite3.DatabaseError:
+                    recusas.append(comando)
+            return []
+
+        antes = self.conteudo()
+        with mock.patch.object(db, "listar_execucoes", listar):
+            self.assertEqual(self.get().status_code, 200)
+        self.assertEqual(len(recusas), 5)
+        self.assertEqual(self.conteudo(), antes)
 
     def test_get_que_grava_e_percebido(self):
         def gravar():
@@ -1182,14 +1205,14 @@ class TestResumoEFiltro(BasePainel):
     def test_lista_faz_no_maximo_3_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.assertEqual(
                 self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
             )
