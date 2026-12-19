@@ -60,6 +60,7 @@ As diretas ficam em `requirements.in`; o `requirements.txt` traz todas, inclusiv
 | `psutil` | health check | BSD-3-Clause |
 | `Flask` e `Jinja2` | API do histórico | BSD-3-Clause |
 | `Flask-Limiter` | limite de requisições da API | MIT |
+| `limits` | limite de PDFs por minuto no painel | MIT |
 | `requests` | envio do resumo à API | Apache-2.0 |
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
 | `mcp` | servidor MCP do histórico | MIT |
