@@ -488,5 +488,35 @@ class TestGruposDeRejeicao(BaseBanco):
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
 
+class TestConexaoDeLeitura(BaseBanco):
+    def leitura(self) -> sqlite3.Connection:
+        return self.enterContext(contextlib.closing(db.conectar_leitura(self.banco)))
+
+    def test_le_o_que_a_conexao_de_gravacao_gravou(self):
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        execucoes = db.listar_execucoes(self.leitura(), 10, 0)
+        self.assertEqual([e["run_id"] for e in execucoes], [relatorio()["run_id"]])
+
+    def test_insert_falha_com_query_only(self):
+        self.preparado()
+        conexao = self.leitura()
+        self.assertEqual(conexao.execute("PRAGMA query_only").fetchone()[0], 1)
+        with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 13)
+
+    def test_insert_falha_pelo_mode_ro_mesmo_sem_query_only(self):
+        self.preparado()
+        conexao = self.leitura()
+        conexao.execute("PRAGMA query_only = OFF")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+            conexao.execute("DELETE FROM runs")
+
+    def test_nao_cria_banco_que_falta(self):
+        self.pasta.mkdir()
+        with self.assertRaises(sqlite3.OperationalError):
+            db.conectar_leitura(self.banco)
+        self.assertFalse(self.banco.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
