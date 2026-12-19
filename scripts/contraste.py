@@ -1,7 +1,8 @@
 """Confere o contraste das cores do painel nos três caminhos de tema.
 
 Claro e Escuro vêm do botão (data-tema no <html>, que fixa o color-scheme);
-Sistema segue o navegador e por isso é conferido nas duas cores.
+Sistema é a página sem escolha salva, que segue o navegador, e por isso é
+conferido nas duas cores.
 
 Lê os tokens de painel.css: primitivos (--nome: #RRGGBB) e semânticos
 (--cor-*: light-dark(var(--claro), var(--escuro))). Cada par de PARES precisa

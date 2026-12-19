@@ -1,15 +1,16 @@
 "use strict";
 
 // Tema do painel. Carrega no <head>, antes do corpo, para a página já aparecer
-// nas cores certas. Sem este arquivo, vale o tema do sistema.
+// nas cores certas. Sem este arquivo ou sem escolha salva, quem decide é o
+// prefers-color-scheme, só no CSS.
 (function () {
   const CHAVE = "ops-report-tema";
-  const SISTEMA = "sistema";
-  const TEMAS = ["claro", "escuro", SISTEMA];
+  const TEMAS = ["claro", "escuro"];
   const raiz = document.documentElement;
+  const sistemaEscuro = window.matchMedia("(prefers-color-scheme: dark)");
 
   function validar(valor) {
-    return TEMAS.includes(valor) ? valor : SISTEMA;
+    return TEMAS.includes(valor) ? valor : null;
   }
 
   // O localStorage pode estar bloqueado, vazio ou com valor de outra origem.
@@ -17,7 +18,7 @@
     try {
       return validar(localStorage.getItem(CHAVE));
     } catch {
-      return SISTEMA;
+      return null;
     }
   }
 
@@ -29,36 +30,48 @@
     }
   }
 
+  function outroTema() {
+    const escolhido = validar(raiz.getAttribute("data-tema"));
+    const visivel = escolhido || (sistemaEscuro.matches ? "escuro" : "claro");
+    return visivel === "escuro" ? "claro" : "escuro";
+  }
+
+  function rotular() {
+    const botao = document.getElementById("tema");
+    if (botao) {
+      const rotulo = "Mudar para tema " + outroTema();
+      botao.setAttribute("aria-label", rotulo);
+      botao.setAttribute("title", rotulo);
+    }
+  }
+
   function aplicar(tema) {
-    if (tema === SISTEMA) {
+    if (tema === null) {
       raiz.removeAttribute("data-tema");
     } else {
       raiz.setAttribute("data-tema", tema);
     }
-    for (const botao of document.querySelectorAll("[data-opcao-tema]")) {
-      const atual = validar(botao.getAttribute("data-opcao-tema")) === tema;
-      botao.setAttribute("aria-pressed", String(atual));
-    }
+    rotular();
   }
 
   aplicar(ler());
 
   document.addEventListener("DOMContentLoaded", function () {
-    const grupo = document.getElementById("tema");
-    if (!grupo) {
+    const botao = document.getElementById("tema");
+    if (!botao) {
       return;
     }
-    aplicar(ler());
-    grupo.hidden = false;
-    grupo.addEventListener("click", function (evento) {
-      const botao = evento.target.closest("[data-opcao-tema]");
-      if (botao) {
-        const tema = validar(botao.getAttribute("data-opcao-tema"));
-        guardar(tema);
-        aplicar(tema);
-      }
+    rotular();
+    botao.hidden = false;
+    botao.addEventListener("click", function () {
+      const tema = outroTema();
+      guardar(tema);
+      aplicar(tema);
     });
   });
+
+  // O sistema trocou de tema: as cores mudam no CSS, aqui só o rótulo.
+  sistemaEscuro.addEventListener("change", rotular);
 
   // Voltar pelo histórico pode trazer a página pronta, com o tema antigo.
   window.addEventListener("pageshow", function (evento) {

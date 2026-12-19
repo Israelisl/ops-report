@@ -2,10 +2,13 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
+import subprocess  # nosec B404
 import tempfile
 import threading
 import unittest
@@ -889,17 +892,131 @@ class TestEstatico(BasePainel):
                 self.assertNotIn(b"root:", resposta.data)
 
 
+# DOM mínimo: só o que o tema.js usa. Cada passo devolve o estado da página.
+NAVEGADOR_FALSO = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+const { salvo, escuro, bloqueado, passos } = JSON.parse(process.argv[2]);
+const ouvintes = {}, guardado = {};
+if (salvo !== null) guardado["ops-report-tema"] = salvo;
+const elemento = () => {
+  const atributos = {}, aoClicar = [];
+  return {
+    hidden: true, atributos, aoClicar,
+    getAttribute: (n) => (n in atributos ? atributos[n] : null),
+    setAttribute: (n, v) => { atributos[n] = String(v); },
+    removeAttribute: (n) => { delete atributos[n]; },
+    addEventListener: (_n, f) => aoClicar.push(f),
+  };
+};
+const raiz = elemento(), botao = elemento();
+const ouvir = (n, f) => { (ouvintes[n] ??= []).push(f); };
+const media = { matches: escuro, addEventListener: (_n, f) => ouvir("media", f) };
+const recusar = () => { if (bloqueado) throw new Error("bloqueado"); };
+const contexto = {
+  document: { documentElement: raiz, getElementById: () => botao, addEventListener: ouvir },
+  window: { addEventListener: ouvir, matchMedia: () => media },
+  localStorage: {
+    getItem: (c) => { recusar(); return guardado[c] ?? null; },
+    setItem: (c, v) => { recusar(); guardado[c] = v; },
+  },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[3], "utf8"), contexto);
+const estado = () => ({
+  tema: raiz.getAttribute("data-tema"), rotulo: botao.getAttribute("aria-label"),
+  titulo: botao.getAttribute("title"), salvo: guardado["ops-report-tema"] ?? null,
+  escondido: botao.hidden,
+});
+const disparar = (n, e) => (ouvintes[n] ?? []).forEach((f) => f(e));
+disparar("DOMContentLoaded", {});
+const saida = [estado()];
+for (const passo of passos) {
+  if (passo === "clique") botao.aoClicar.forEach((f) => f({}));
+  else if (passo === "sistema escuro") { media.matches = true; disparar("media", media); }
+  else disparar("storage", { key: "ops-report-tema", newValue: passo });
+  saida.push(estado());
+}
+console.log(JSON.stringify(saida));
+"""
+PARA_ESCURO = "Mudar para tema escuro"
+PARA_CLARO = "Mudar para tema claro"
+
+
+@unittest.skipUnless(shutil.which("node"), "precisa do Node para rodar o tema.js")
+class TestTemaNoNavegador(unittest.TestCase):
+    def rodar(self, *passos, salvo=None, escuro=False, bloqueado=False) -> list[dict]:
+        entrada = {
+            "salvo": salvo,
+            "escuro": escuro,
+            "bloqueado": bloqueado,
+            "passos": passos,
+        }
+        js = Path(painel.__file__).parent / "static" / "js" / "tema.js"
+        saida = subprocess.run(  # nosec B603 B607
+            ["node", "-", json.dumps(entrada), str(js)],
+            input=NAVEGADOR_FALSO,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        estados = json.loads(saida.stdout)
+        for estado in estados:
+            self.assertEqual(estado["rotulo"], estado["titulo"])
+            self.assertFalse(estado["escondido"])
+        return estados
+
+    def test_valor_salvo_invalido_ou_sistema_antigo_e_ignorado(self):
+        for salvo in (None, "sistema", "", "ESCURO", "escuro ", "<script>", "x" * 9999):
+            for escuro, rotulo in ((False, PARA_ESCURO), (True, PARA_CLARO)):
+                with self.subTest(salvo=salvo and salvo[:20], escuro=escuro):
+                    (inicio,) = self.rodar(salvo=salvo, escuro=escuro)
+                    # Sem data-tema, quem decide é o prefers-color-scheme no CSS.
+                    self.assertIsNone(inicio["tema"])
+                    self.assertEqual(inicio["rotulo"], rotulo)
+
+    def test_botao_alterna_e_persiste(self):
+        estados = self.rodar("clique", "clique")
+        self.assertEqual([e["tema"] for e in estados], [None, "escuro", "claro"])
+        self.assertEqual([e["salvo"] for e in estados], [None, "escuro", "claro"])
+        self.assertEqual(
+            [e["rotulo"] for e in estados], [PARA_ESCURO, PARA_CLARO, PARA_ESCURO]
+        )
+        # Com o sistema escuro, o primeiro clique vai ao claro.
+        self.assertEqual(self.rodar("clique", escuro=True)[1]["salvo"], "claro")
+        # Na página seguinte, vale o que foi salvo, não o sistema.
+        self.assertEqual(self.rodar(salvo="escuro")[0]["tema"], "escuro")
+        self.assertEqual(self.rodar(salvo="claro", escuro=True)[0]["tema"], "claro")
+
+    def test_sistema_ou_outra_aba_mudam_o_tema_e_o_rotulo(self):
+        estados = self.rodar("sistema escuro", "claro", "sistema")
+        self.assertEqual([e["tema"] for e in estados], [None, None, "claro", None])
+        self.assertEqual(
+            [e["rotulo"] for e in estados],
+            [PARA_ESCURO, PARA_CLARO, PARA_ESCURO, PARA_CLARO],
+        )
+
+    def test_localstorage_bloqueado_ainda_alterna_na_pagina(self):
+        estados = self.rodar("clique", "clique", bloqueado=True)
+        self.assertEqual([e["tema"] for e in estados], [None, "escuro", "claro"])
+
+
 class TestTema(BasePainel):
-    def test_botao_nasce_escondido_em_toda_pagina(self):
+    def test_botao_unico_nasce_escondido_em_toda_pagina(self):
         for caminho in ("/painel/", "/painel/nada", "/painel/sair"):
             with self.subTest(caminho=caminho):
                 html = self.get(caminho).get_data(as_text=True)
-                grupo = re.search(r'<div class="tema"[^>]*>', html).group()
-                self.assertTrue(grupo.endswith(" hidden>"), grupo)
+                self.assertEqual(html.count("<button"), 1)
+                botao = re.search(r"<button.*?</button>", html, re.DOTALL).group()
+                abertura = botao.split(">", 1)[0]
+                self.assertIn('type="button"', abertura)
+                self.assertTrue(abertura.endswith(" hidden"), abertura)
+                self.assertIn('aria-label="Mudar para tema escuro"', abertura)
+                self.assertIn('title="Mudar para tema escuro"', abertura)
                 self.assertEqual(
-                    re.findall(r'data-opcao-tema="([a-z]+)"', html),
-                    ["claro", "escuro", "sistema"],
+                    re.findall(r'<svg class="([^"]+)" aria-hidden="true"', botao),
+                    ["icone-tema icone-sol", "icone-tema icone-lua"],
                 )
+                self.assertNotIn("istema", botao)
 
     def test_script_vem_antes_do_css_e_do_corpo_sem_defer(self):
         html = self.get().get_data(as_text=True)
