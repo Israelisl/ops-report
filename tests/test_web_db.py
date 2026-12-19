@@ -578,19 +578,81 @@ class TestConexaoDeLeitura(BaseBanco):
         execucoes = db.listar_execucoes(self.leitura(), 10, 0)
         self.assertEqual([e["run_id"] for e in execucoes], [relatorio()["run_id"]])
 
+    def sem_autorizador(self) -> sqlite3.Connection:
+        """Desliga a terceira camada para provar que as outras duas existem."""
+        conexao = self.leitura()
+        conexao.set_authorizer(None)
+        return conexao
+
     def test_insert_falha_com_query_only(self):
         self.preparado()
-        conexao = self.leitura()
+        conexao = self.sem_autorizador()
         self.assertEqual(conexao.execute("PRAGMA query_only").fetchone()[0], 1)
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
             conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 13)
 
     def test_insert_falha_pelo_mode_ro_mesmo_sem_query_only(self):
         self.preparado()
-        conexao = self.leitura()
+        conexao = self.sem_autorizador()
         conexao.execute("PRAGMA query_only = OFF")
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
             conexao.execute("DELETE FROM runs")
+
+    def test_attach_passa_pelas_duas_primeiras_camadas(self):
+        """O motivo do autorizador: sem ele, outro arquivo é aberto."""
+        self.preparado()
+        conexao = self.sem_autorizador()
+        conexao.execute("ATTACH ':memory:' AS outro")
+        self.assertIn("outro", [b[1] for b in conexao.execute("PRAGMA database_list")])
+
+    def test_autorizador_recusa_tudo_que_nao_e_leitura_do_historico(self):
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        outro = self.pasta / "outro.db"
+        conexao = self.leitura()
+        for comando in (
+            "INSERT INTO rejections VALUES (9, 'x', 1, 'a', 'b', 'c')",
+            "UPDATE runs SET status = 'falha'",
+            "DELETE FROM runs",
+            "DROP TABLE runs",
+            "CREATE TABLE x (a)",
+            "CREATE TEMP TABLE x (a)",
+            "ALTER TABLE runs ADD COLUMN x",
+            f"ATTACH '{outro}' AS outro",
+            "ATTACH ':memory:' AS outro",
+            "DETACH main",
+            "PRAGMA query_only = OFF",
+            "PRAGMA user_version = 9",
+            "PRAGMA journal_mode = DELETE",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA query_only",
+            "VACUUM",
+            f"VACUUM INTO '{outro}'",
+            "REINDEX",
+            "BEGIN IMMEDIATE",
+            "SELECT sql FROM sqlite_master",
+            "SELECT load_extension('x')",
+            "SELECT hex(randomblob(9)) FROM runs",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaises(sqlite3.DatabaseError) as recusa:
+                    conexao.execute(comando).fetchall()
+                self.assertRegex(
+                    str(recusa.exception), "not authorized|prohibited|denied"
+                )
+        self.assertFalse(outro.exists())
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0)), 1)
+
+    def test_toda_consulta_de_leitura_passa_pelo_autorizador(self):
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        conexao, run_id = self.leitura(), relatorio()["run_id"]
+        self.assertTrue(db.listar_execucoes(conexao, 1, 0, "concluido_com_rejeicoes"))
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        self.assertTrue(db.contar_por_status(conexao))
+        self.assertTrue(db.agrupar_rejeicoes(conexao, run_id, 9)["grupos"])
+        for filtro in ((), ("placa",), ("placa", "placa inválida")):
+            with self.subTest(filtro=filtro):
+                execucao = db.buscar_execucao(conexao, run_id, 10, 0, *filtro)
+                self.assertEqual(len(execucao["rejeicoes"]), 1)
 
     def test_nao_cria_banco_que_falta(self):
         self.pasta.mkdir()

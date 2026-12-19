@@ -143,6 +143,12 @@ LIMIT ?
 """
 
 
+# O que a conexão de leitura pode fazer. Lista do permitido, não do proibido:
+# ação nova do SQLite, tabela ou função fora daqui já nasce recusada.
+TABELAS_DE_LEITURA = frozenset({"runs", "rejections"})
+FUNCOES_DE_LEITURA = frozenset({"count", "sum", "total"})
+
+
 class BancoInvalido(Exception):
     """Banco com schema mais novo que este código."""
 
@@ -171,11 +177,26 @@ def conectar(caminho: Path) -> sqlite3.Connection:
     return conexao
 
 
+def _autorizar_leitura(
+    acao: int, arg1: str | None, arg2: str | None, _banco, _gatilho
+) -> int:
+    """Só SELECT nas tabelas do histórico, com as funções que as consultas usam."""
+    permitido = (
+        acao == sqlite3.SQLITE_SELECT
+        or (acao == sqlite3.SQLITE_READ and arg1 in TABELAS_DE_LEITURA)
+        or (acao == sqlite3.SQLITE_FUNCTION and str(arg2).lower() in FUNCOES_DE_LEITURA)
+    )
+    return sqlite3.SQLITE_OK if permitido else sqlite3.SQLITE_DENY
+
+
 def conectar_leitura(caminho: Path) -> sqlite3.Connection:
-    """Abre o banco existente só para leitura, em duas camadas.
+    """Abre o banco existente só para leitura, em três camadas.
 
     mode=ro faz o SQLite recusar escrita no arquivo; query_only recusa
-    qualquer comando que grave, mesmo que a primeira camada falhe.
+    qualquer comando que grave, mesmo que a primeira camada falhe. Nenhuma das
+    duas impede ATTACH, que abre outro arquivo, nem um PRAGMA que desligue o
+    query_only: isso fica com o autorizador, ligado por último porque também
+    recusaria os PRAGMAs da abertura.
     """
     uri = f"{caminho.absolute().as_uri()}?mode=ro"
     conexao = sqlite3.connect(
@@ -188,6 +209,7 @@ def conectar_leitura(caminho: Path) -> sqlite3.Connection:
         conexao.close()
         raise
     conexao.row_factory = sqlite3.Row
+    conexao.set_authorizer(_autorizar_leitura)
     return conexao
 
 
