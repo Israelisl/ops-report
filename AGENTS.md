@@ -46,6 +46,7 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - Atores no escopo: quem controla o conteúdo dessas entradas; processo ou usuário com menos privilégio que o programa que alcance as pastas do projeto, a API em `127.0.0.1` ou a rede até o SMTP; dependência comprometida (versões fixas com verificação por hash, `pip-audit` e Dependabot).
 - Saídas com controle: PDF, e-mail, log, resumo e estado da execução, resposta da API, painel e retorno do MCP.
 - Superfície nova (API, banco, painel, MCP) começa com um mini modelo: quem alcança, o que entra, o que sai e o que acontece se o token vazar.
+- Painel: só leitura, sem chat nem assistente de IA; quem usa IA é o cliente MCP externo. CSRF não se aplica porque nenhuma rota de `/painel` altera estado. O navegador reenvia a senha do HTTP Basic em todo pedido, inclusive nos que outro site provocar: se o painel ganhar uma rota que grave, ela precisa de proteção contra CSRF antes de entrar.
 
 | Fora do escopo do programa | Quem cobre |
 |---|---|
