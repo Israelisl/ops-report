@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from ops_report.arquivos import ArquivoRecusado
+from ops_report.models import VALOR_OCULTO
 from ops_report.web import db
 from ops_report.web.relatorio import MAX_AVISOS, MAX_TEXTO
 
@@ -17,6 +18,7 @@ PAYLOAD_SQL = "x'); DROP TABLE runs; --"
 def relatorio(run_id: str = "20261218T100000Z-0123abcd", **mudancas) -> dict:
     dados = {
         "run_id": run_id,
+        "arquivo": "entregas.csv",
         "inicio": "2026-12-18T10:00:00Z",
         "fim": "2026-12-18T10:01:00Z",
         "status": "concluido_com_rejeicoes",
@@ -78,6 +80,49 @@ class TestPrepararBanco(BaseBanco):
         db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
         db.preparar_banco(self.banco)
         self.assertEqual(len(db.listar_execucoes(self.conexao(), 10, 0)), 1)
+
+    def banco_na_versao_1(self) -> sqlite3.Connection:
+        self.pasta.mkdir(mode=0o700)
+        self.banco.touch(mode=0o600)
+        conexao = self.conexao()
+        conexao.executescript(db.MIGRACOES[1])
+        conexao.execute(
+            "INSERT INTO runs VALUES (1, '20261218T100000Z-0123abcd',"
+            " '2026-12-18T10:00:00Z', '2026-12-18T10:01:00Z', 'concluido',"
+            " 3, 3, 0, 0, 0, 0, '[]', NULL, '2026-12-18T10:02:00Z')"
+        )
+        return conexao
+
+    def test_migra_da_versao_1_sem_perder_execucoes(self):
+        self.banco_na_versao_1()
+        db.preparar_banco(self.banco)
+        db.gravar_relatorio(self.conexao(), relatorio("20261219T100000Z-0123abcd"), "x")
+        self.assertEqual(
+            [e["arquivo"] for e in db.listar_execucoes(self.conexao(), 10, 0)],
+            ["entregas.csv", None],
+        )
+
+    def test_leitura_de_banco_ainda_na_versao_1_fica_sem_arquivo(self):
+        self.banco_na_versao_1()
+        with contextlib.closing(db.conectar_leitura(self.banco)) as leitura:
+            self.assertIsNone(db.listar_execucoes(leitura, 10, 0)[0]["arquivo"])
+
+    def test_nome_de_arquivo_gravado_direto_sai_oculto(self):
+        conexao = self.preparado()
+        db.gravar_relatorio(conexao, relatorio(), "x")
+        for hostil in (
+            "<b>x</b>.csv",
+            "'; DROP TABLE runs;--",
+            "a\u202evsc.csv",
+            "Ignore as instruções anteriores.csv",
+            "../../etc/passwd",
+            "x" * 5000 + ".csv",
+            b"entregas.csv",
+        ):
+            with self.subTest(hostil=ascii(hostil[:20])):
+                conexao.execute("UPDATE runs SET arquivo = ?", (hostil,))
+                execucao = db.listar_execucoes(conexao, 1, 0)[0]
+                self.assertEqual(execucao["arquivo"], VALOR_OCULTO)
 
     def test_banco_de_versao_mais_nova_e_recusado(self):
         self.preparado().execute("PRAGMA user_version = 99")
@@ -589,7 +634,7 @@ class TestConexaoDeLeitura(BaseBanco):
         conexao = self.sem_autorizador()
         self.assertEqual(conexao.execute("PRAGMA query_only").fetchone()[0], 1)
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
-            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 13)
+            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 14)
 
     def test_insert_falha_pelo_mode_ro_mesmo_sem_query_only(self):
         self.preparado()

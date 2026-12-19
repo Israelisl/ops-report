@@ -30,6 +30,8 @@ NF = re.compile(r"[0-9]{9}")
 NUMERO = re.compile(r"-?[0-9]{1,10}\.[0-9]{2}")
 
 VALOR_OCULTO = "(conteúdo oculto)"
+# Rótulo da execução: nome simples de CSV, sem pasta, espaço nem acento.
+ARQUIVO_CSV = re.compile(r"[A-Za-z0-9_-]{1,60}\.csv")
 
 
 def novo_run_id() -> str:
@@ -94,6 +96,15 @@ def exibir_valor(campo: object, valor: object) -> str:
     if fecha is None or not isinstance(valor, str) or not fecha(valor):
         return VALOR_OCULTO
     return valor
+
+
+def exibir_arquivo(nome: object) -> str | None:
+    """Nome do CSV como sai no painel, no PDF, na API e no MCP; None se não há."""
+    if nome is None:
+        return None
+    if isinstance(nome, str) and ARQUIVO_CSV.fullmatch(nome):
+        return nome
+    return VALOR_OCULTO
 
 
 @dataclass(frozen=True)

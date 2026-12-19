@@ -159,7 +159,7 @@ def criar_servidor(banco: Path) -> MCPServer:
 
     @servidor.tool(annotations=SOMENTE_LEITURA, structured_output=False)
     def listar_execucoes(limite: int = LIMITE_PADRAO) -> str:
-        """Execuções mais recentes primeiro (limite de 1 a 50), com status e contagens."""
+        """Execuções mais recentes primeiro (limite de 1 a 50): arquivo, status e contagens."""
         limite = _limite(limite)
         with _leitura(banco) as conexao:
             execucoes = db.listar_execucoes(conexao, limite, 0)

@@ -183,9 +183,15 @@ class _Bearer(requests.auth.AuthBase):
         return pedido
 
 
-def montar_relatorio(resumo: ResumoExecucao, rejeicoes: Sequence[Rejeicao]) -> dict:
-    """Resumo mais as primeiras MAX_REJEICOES rejeições; contagens são as reais."""
+def montar_relatorio(
+    resumo: ResumoExecucao, rejeicoes: Sequence[Rejeicao], arquivo: str | None = None
+) -> dict:
+    """Resumo, nome do CSV (sem a pasta) e as primeiras MAX_REJEICOES rejeições.
+
+    As contagens são as reais, mesmo com a lista cortada.
+    """
     relatorio = resumo.para_dict()
+    relatorio["arquivo"] = arquivo
     relatorio["rejeicoes"] = [
         dataclasses.asdict(rejeicao) for rejeicao in rejeicoes[:MAX_REJEICOES]
     ]

@@ -11,9 +11,9 @@ import sqlite3
 from pathlib import Path
 
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
-from ops_report.models import STATUS_FALHA
+from ops_report.models import STATUS_FALHA, exibir_arquivo
 
-VERSAO_SCHEMA = 1
+VERSAO_SCHEMA = 2
 BUSY_TIMEOUT_MS = 5000
 MAX_LIMITE = 100
 # Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
@@ -65,14 +65,21 @@ CREATE INDEX idx_rejections_run_id ON rejections (run_id);
 PRAGMA user_version = 1;
 COMMIT;
 """,
+    # Execução gravada antes desta versão fica sem nome de arquivo (NULL).
+    2: """
+BEGIN;
+ALTER TABLE runs ADD COLUMN arquivo TEXT;
+PRAGMA user_version = 2;
+COMMIT;
+""",
 }
 
 SQL_INSERIR_RUN = """
 INSERT INTO runs (
     run_id, inicio, fim, status, entregas, validas, rejeitadas,
     falhas_tecnicas, fotos_processadas, fotos_rejeitadas, avisos, health,
-    recebido_em
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    recebido_em, arquivo
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 SQL_INSERIR_REJEICAO = """
 INSERT INTO rejections (run_id, linha, campo, valor, motivo) VALUES (?, ?, ?, ?, ?)
@@ -261,6 +268,7 @@ def gravar_relatorio(
         json.dumps(relatorio["avisos"]),
         None if health is None else json.dumps(health),
         recebido_em,
+        relatorio["arquivo"],
     )
     linhas_rejeicao = [
         (relatorio["run_id"], r["linha"], r["campo"], r["valor"], r["motivo"])
@@ -315,8 +323,11 @@ def _execucao(linha: sqlite3.Row) -> dict:
         if not isinstance(health, dict):
             health = None
             avisos.append(HEALTH_ILEGIVEL)
+    # Só a partida da API migra o banco: o MCP pode abrir um ainda sem a coluna.
+    arquivo = linha["arquivo"] if "arquivo" in linha.keys() else None
     return {
         "run_id": linha["run_id"],
+        "arquivo": exibir_arquivo(arquivo),
         "inicio": linha["inicio"],
         "fim": linha["fim"],
         "status": linha["status"],
