@@ -155,6 +155,11 @@ def numero_da_pagina() -> int:
     return int(valor)
 
 
+def numero_de_paginas(total: int, por_pagina: int) -> int:
+    """Páginas para o total, arredondando para cima; lista vazia tem uma."""
+    return max(1, -(-total // por_pagina))
+
+
 def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
     """Divide LARGURA_BARRA pelas três partes em inteiros que somam o total.
 
@@ -517,15 +522,15 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
     def lista():
         pagina = numero_da_pagina()
         status = status_do_filtro()
-        # Um a mais que a página: se vier, existe a seguinte.
         execucoes = db.listar_execucoes(
-            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA, status
+            conexao(), POR_PAGINA, (pagina - 1) * POR_PAGINA, status
         )
         if pagina > 1 and not execucoes:
             abort(404)
         resumo = db.resumir_execucoes(conexao())
         recentes = db.execucoes_recentes(conexao(), 2 * JANELA)
         por_status = db.contar_por_status(conexao())
+        total = resumo["total"] if status is None else por_status.get(status, 0)
         # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
         chips = [(None, "Todas", resumo["total"])] + [
             (chave, rotulo, por_status.get(chave, 0))
@@ -534,9 +539,10 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         return render_template(
             "lista.html",
             largura_barra=LARGURA_BARRA,
-            execucoes=execucoes[:POR_PAGINA],
+            execucoes=execucoes,
             pagina=pagina,
-            proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
+            paginas=numero_de_paginas(total, POR_PAGINA),
+            total=total,
             comando=COMANDO_EXECUTAR,
             status=status,
             resumo=resumo,
@@ -584,7 +590,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         valores = [exibir_valor(r["campo"], r["valor"]) for r in execucao["rejeicoes"]]
         for rejeicao, valor in zip(execucao["rejeicoes"], valores):
             rejeicao["valor"] = valor
-        total = execucao["rejeicoes_registradas"]
+        total = db.inteiro_lido(execucao["rejeicoes_registradas"])
         return render_template(
             "detalhe.html",
             largura_barra=LARGURA_BARRA,
@@ -592,7 +598,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             e=execucao,
             oculto=VALOR_OCULTO in (execucao["arquivo"], *valores),
             pagina=pagina,
-            proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
+            paginas=numero_de_paginas(total, REJEICOES_POR_PAGINA),
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
             limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,

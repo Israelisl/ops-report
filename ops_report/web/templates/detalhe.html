@@ -57,7 +57,7 @@
 {% if e.rejeicoes %}
 <div id="tabela-rejeicoes">
 <table class="tabela tabela-rejeicoes">
-<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if grupo_atual %} no campo {{ grupo_atual.campo|visivel }}, motivo {{ grupo_atual.motivo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
+<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if grupo_atual %} no campo {{ grupo_atual.campo|visivel }}, motivo {{ grupo_atual.motivo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV.</caption>
 <thead>
 <tr>
 <th scope="col" class="numero">Linha</th>
@@ -79,8 +79,9 @@
 </table>
 {% set codigo_atual = grupo_atual.codigo if grupo_atual else none %}
 <nav class="paginacao" aria-label="Páginas de rejeições">
+<p class="pagina-atual secundario">Página {{ pagina|milhar }} de {{ paginas|milhar }} · {{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}</p>
 {% if pagina > 1 %}<a href="{{ link(e.run_id, codigo_atual, pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ link(e.run_id, codigo_atual, proxima) }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina < paginas %}<a href="{{ link(e.run_id, codigo_atual, pagina + 1) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 </div>
 {% else %}

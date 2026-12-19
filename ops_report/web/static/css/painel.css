@@ -568,8 +568,14 @@ h2 {
 .paginacao {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem 2rem;
+  align-items: center;
+  gap: 0 2rem;
   margin-top: 1.5rem;
+}
+
+.pagina-atual {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 /* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e

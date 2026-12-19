@@ -245,6 +245,20 @@ class TestLista(BasePainel):
         self.assertNotIn("Próxima página", segunda)
         self.assertIn(run_id(0), segunda)
 
+    def test_paginacao_diz_a_pagina_o_total_de_paginas_e_de_execucoes(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA * 2)))
+        for pagina in (1, 2):
+            html = self.get(f"/painel/?pagina={pagina}").get_data(as_text=True)
+            self.assertIn(f"Página {pagina} de 2 \u00b7 40 execuções", html)
+        # Página cheia e última: não há próxima.
+        self.assertNotIn("Próxima página", html)
+        self.assertEqual(self.get("/painel/?pagina=3").status_code, 404)
+
+    def test_total_da_paginacao_no_singular(self):
+        self.gravar(relatorio())
+        html = self.get().get_data(as_text=True)
+        self.assertIn("Página 1 de 1 \u00b7 1 execução<", html)
+
     def test_pagina_invalida_ou_alem_do_fim_da_404(self):
         self.gravar(relatorio())
         for pagina in ("0", "-1", "abc", "1.5", "9999999", "", "\u0661", "2"):
@@ -356,6 +370,7 @@ class TestDetalhe(BasePainel):
 
         primeira = self.html()
         self.assertEqual(linhas(primeira), 100)
+        self.assertIn("Página 1 de 2 \u00b7 150 rejeições", primeira)
         self.assertIn(f"{DETALHE}?pagina=2", primeira)
         self.assertEqual(linhas(self.html(f"{DETALHE}?pagina=2")), 50)
         self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
@@ -589,6 +604,7 @@ class TestGruposNoDetalhe(BasePainel):
         )
         codigo = self.codigo("placa", "m")
         primeira = self.html(grupo=codigo)
+        self.assertIn("Página 1 de 2 \u00b7 103 rejeições", primeira)
         proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
         self.assertEqual(
             sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
@@ -1423,6 +1439,7 @@ class TestResumoEFiltro(BasePainel):
     def test_paginacao_mantem_o_filtro(self):
         self.gravar_status(*["falha"] * (POR_PAGINA + 2), "concluido")
         primeira = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn(f"Página 1 de 2 \u00b7 {POR_PAGINA + 2} execuções", primeira)
         proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
         self.assertEqual(
             sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),

@@ -40,7 +40,7 @@
 {% endif %}
 {% if execucoes %}
 <table class="tabela tabela-execucoes">
-<caption>Execuções{% if status %} com status {{ status|rotulo_status }}{% endif %}, da mais recente para a mais antiga. Página {{ pagina }}.</caption>
+<caption>Execuções{% if status %} com status {{ status|rotulo_status }}{% endif %}, da mais recente para a mais antiga.</caption>
 <thead>
 <tr>
 <th scope="col">Arquivo</th>
@@ -65,8 +65,9 @@
 </tbody>
 </table>
 <nav class="paginacao" aria-label="Páginas">
+<p class="pagina-atual secundario">Página {{ pagina|milhar }} de {{ paginas|milhar }} · {{ total|milhar }} {% if total == 1 %}execução{% else %}execuções{% endif %}</p>
 {% if pagina > 1 %}<a href="{{ url_for('painel.lista', status=status, pagina=pagina - 1, _anchor='filtros') }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ url_for('painel.lista', status=status, pagina=proxima, _anchor='filtros') }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina < paginas %}<a href="{{ url_for('painel.lista', status=status, pagina=pagina + 1, _anchor='filtros') }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 {% elif status %}
 <p class="texto-curto">Nenhuma execução com o status {{ status|rotulo_status }}.</p>
