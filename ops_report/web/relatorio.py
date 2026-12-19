@@ -5,7 +5,6 @@ do limite recusa o relatório inteiro com motivo constante. Texto livre volta
 com os caracteres invisíveis trocados por escape (texto_visivel).
 """
 
-import math
 import re
 from datetime import datetime
 
@@ -84,9 +83,9 @@ def _horario(valor: object, motivo: str) -> datetime:
 
 
 def _percentual(valor: object) -> float:
-    if type(valor) not in (int, float) or not (
-        math.isfinite(valor) and 0 <= valor <= 100
-    ):
+    # A faixa já recusa NaN e infinito; math.isfinite levantaria OverflowError
+    # com um inteiro que não cabe em float.
+    if type(valor) not in (int, float) or not 0 <= valor <= 100:
         raise RelatorioInvalido("health inválido")
     return valor
 
