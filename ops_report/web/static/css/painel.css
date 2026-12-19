@@ -272,14 +272,22 @@ h1::after {
   background: var(--cor-texto);
 }
 
-/* run_id em linha própria, no maior tamanho que cabe inteiro em 360 px. */
-.run-id {
-  display: block;
-  margin-top: 0.5rem;
-  font-size: clamp(1.25rem, 5.6vw, 1.75rem);
-  letter-spacing: -0.03em;
-  line-height: 1.2;
-  white-space: nowrap;
+/* Detalhe: o nome do arquivo é o título; o run_id, uma linha discreta. */
+.titulo-detalhe {
+  margin-bottom: 0.75rem;
+  font-size: clamp(2rem, 6vw, 3.5rem);
+}
+
+.identificador {
+  margin: 0 0 1.5rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.nota-oculto {
+  max-width: 44rem;
+  margin: 0 0 1.5rem;
+  font-size: 0.875rem;
 }
 
 /* Frase de abertura, logo abaixo do título. */
@@ -290,12 +298,21 @@ h1::after {
   text-wrap: pretty;
 }
 
+.atualizado {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+}
+
 .titulo-detalhe::after {
   width: 38%;
 }
 
 p.status {
-  margin: 0 0 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 1.5rem;
 }
 
 .voltar {
@@ -397,7 +414,7 @@ h2 {
 }
 
 /* Lista: a linha inteira abre o detalhe, mas o único link continua sendo o
-   run_id (teclado e leitor de tela); o ::after dele cobre a linha. */
+   nome do arquivo (teclado e leitor de tela); o ::after dele cobre a linha. */
 .tabela-execucoes tbody tr {
   position: relative;
 }
@@ -556,8 +573,14 @@ h2 {
 .paginacao {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem 2rem;
+  align-items: center;
+  gap: 0 2rem;
   margin-top: 1.5rem;
+}
+
+.pagina-atual {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 /* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
@@ -699,6 +722,20 @@ h2 {
   color: var(--cor-texto-secundario);
 }
 
+/* Barra na escala do maior grupo; o número ao lado já diz a contagem. */
+.grupo-barra {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+  height: 0.25rem;
+  margin-top: 0.375rem;
+  fill: var(--barra-rejeitadas);
+}
+
+.grupo[aria-current="true"] .grupo-barra {
+  fill: currentcolor;
+}
+
 a.grupo:hover {
   background: var(--cor-linha-hover);
 }
@@ -723,25 +760,39 @@ h3 {
   font-weight: 500;
 }
 
-/* Métricas da lista: quatro valores na mesma escala, inclusive a data. */
+/* Métricas da lista: valor grande, variação e base (n) em texto, sem depender
+   de cor. */
 .resumo-geral {
-  grid-template-columns: 1fr 1fr 1fr 1.75fr;
+  grid-template-columns: repeat(3, 1fr);
 }
 
-.resumo-geral dd,
+.resumo-geral dd.numero,
 .resumo-geral dd.data {
   font-size: 2.125rem;
   letter-spacing: -0.04em;
   line-height: 1.3;
 }
 
+.resumo-geral dd.variacao,
+.resumo-geral dd.base {
+  font-size: 0.875rem;
+  /* Na DM Sans, os números tabulares alargam também o espaço. */
+  font-variant-numeric: normal;
+}
+
+.resumo-geral dd.base {
+  color: var(--cor-texto-secundario);
+}
+
 @media (max-width: 64rem) {
-  .resumo-geral {
-    grid-template-columns: repeat(2, 1fr);
+  .resumo-geral dd.numero,
+  .resumo-geral dd.data {
+    font-size: 1.5rem;
   }
 }
 
-/* No celular, cada métrica é uma linha: rótulo à esquerda, valor à direita. */
+/* No celular, uma métrica por linha: rótulo à esquerda, valor à direita e, embaixo,
+   a variação e a base. */
 @media (max-width: 40rem) {
   .resumo-geral {
     grid-template-columns: 1fr;
@@ -749,16 +800,82 @@ h3 {
 
   .resumo-geral div {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 1rem;
-    padding: 0.375rem 0.75rem;
+    gap: 0 1rem;
+    padding: 0.5rem 0.75rem;
   }
 
-  .resumo-geral dd,
+  .resumo-geral dd.numero,
   .resumo-geral dd.data {
     font-size: 1.25rem;
   }
+
+  .resumo-geral dd.variacao {
+    flex-basis: 100%;
+  }
+}
+
+/* Gráfico: uma série só. O SVG estica na largura; o eixo é texto HTML, que não
+   estica. O texto de cada barra vem no <title>, sem script. */
+.grafico {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 0.75rem;
+}
+
+.grafico svg {
+  display: block;
+  width: 100%;
+  height: 9rem;
+}
+
+.grafico-eixo {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--cor-texto-secundario);
+  font-family: var(--fonte-mono);
+  font-size: 0.8125rem;
+  line-height: 1;
+  text-align: right;
+}
+
+.grafico-linha {
+  stroke: var(--tabela-borda);
+  vector-effect: non-scaling-stroke;
+}
+
+.grafico-alvo {
+  fill: transparent;
+}
+
+.grafico g:hover .grafico-alvo {
+  fill: var(--cor-linha-hover);
+}
+
+.grafico-barra {
+  fill: var(--barra-rejeitadas);
+}
+
+.grafico-falha {
+  fill: var(--barra-falhas);
+}
+
+.grafico-legenda,
+.grafico-vazio {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+}
+
+.grafico-marca::before {
+  content: "";
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.375rem;
+  margin: 0 0.375rem 0.125rem 0.5rem;
+  background: var(--barra-falhas);
 }
 
 /* Erro, vazio e saída: título, régua, uma frase e o caminho de volta. */
@@ -776,7 +893,8 @@ h3 {
   padding: 1rem;
   border: 1px solid var(--cor-borda);
   background: var(--cor-fundo);
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .rodape {
@@ -861,6 +979,8 @@ h3 {
 .topo nav a,
 .paginacao a,
 .voltar a,
+.atualizado a,
+.baixar,
 .pular,
 .tabela-execucoes th a {
   display: inline-flex;

@@ -11,9 +11,9 @@ import sqlite3
 from pathlib import Path
 
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
-from ops_report.models import STATUS_FALHA
+from ops_report.models import exibir_arquivo
 
-VERSAO_SCHEMA = 1
+VERSAO_SCHEMA = 2
 BUSY_TIMEOUT_MS = 5000
 MAX_LIMITE = 100
 # Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
@@ -32,6 +32,16 @@ CONTAGENS = (
     "fotos_processadas",
     "fotos_rejeitadas",
 )
+
+CAMPOS_HEALTH = {
+    "estado",
+    "cpu",
+    "memoria",
+    "disco_livre",
+    "alertas",
+    "falha",
+    "alerta_nao_enviado",
+}
 
 # Versão -> script que leva o banco da versão anterior até ela, numa transação.
 MIGRACOES = {
@@ -65,14 +75,21 @@ CREATE INDEX idx_rejections_run_id ON rejections (run_id);
 PRAGMA user_version = 1;
 COMMIT;
 """,
+    # Execução gravada antes desta versão fica sem nome de arquivo (NULL).
+    2: """
+BEGIN;
+ALTER TABLE runs ADD COLUMN arquivo TEXT;
+PRAGMA user_version = 2;
+COMMIT;
+""",
 }
 
 SQL_INSERIR_RUN = """
 INSERT INTO runs (
     run_id, inicio, fim, status, entregas, validas, rejeitadas,
     falhas_tecnicas, fotos_processadas, fotos_rejeitadas, avisos, health,
-    recebido_em
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    recebido_em, arquivo
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 SQL_INSERIR_REJEICAO = """
 INSERT INTO rejections (run_id, linha, campo, valor, motivo) VALUES (?, ?, ?, ?, ?)
@@ -89,13 +106,16 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs WHERE runs.status = ? ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
-# Sobre todas as execuções; o status de falha entra por parâmetro.
 SQL_RESUMO = """
 SELECT COUNT(*) AS total,
-    TOTAL(status = ?) AS falhas,
-    TOTAL(rejeitadas) AS rejeicoes,
     (SELECT inicio FROM runs ORDER BY id DESC LIMIT 1) AS ultima
 FROM runs
+"""
+# As últimas execuções, da mais antiga para a mais recente, só com o que o
+# gráfico e a variação usam.
+SQL_RECENTES = """
+SELECT run_id, arquivo, inicio, status, entregas, rejeitadas, falhas_tecnicas
+FROM (SELECT * FROM runs ORDER BY id DESC LIMIT ?) ORDER BY id
 """
 SQL_POR_STATUS = "SELECT status, COUNT(*) AS total FROM runs GROUP BY status"
 # Uma consulta só: a execução vem repetida em cada linha de rejeição, e o
@@ -143,6 +163,12 @@ LIMIT ?
 """
 
 
+# O que a conexão de leitura pode fazer. Lista do permitido, não do proibido:
+# ação nova do SQLite, tabela ou função fora daqui já nasce recusada.
+TABELAS_DO_HISTORICO = frozenset({"runs", "rejections"})
+FUNCOES_DE_LEITURA = frozenset({"count", "sum"})
+
+
 class BancoInvalido(Exception):
     """Banco com schema mais novo que este código."""
 
@@ -171,11 +197,48 @@ def conectar(caminho: Path) -> sqlite3.Connection:
     return conexao
 
 
+def _autorizar_leitura(
+    acao: int, arg1: str | None, arg2: str | None, _banco, _gatilho
+) -> int:
+    """Só SELECT nas tabelas do histórico, com as funções que as consultas usam."""
+    permitido = (
+        acao == sqlite3.SQLITE_SELECT
+        or (acao == sqlite3.SQLITE_READ and arg1 in TABELAS_DO_HISTORICO)
+        or (acao == sqlite3.SQLITE_FUNCTION and str(arg2).lower() in FUNCOES_DE_LEITURA)
+    )
+    return sqlite3.SQLITE_OK if permitido else sqlite3.SQLITE_DENY
+
+
+def _autorizar_gravacao(
+    acao: int, arg1: str | None, arg2: str | None, banco, gatilho
+) -> int:
+    """O que a leitura pode, mais inserir no histórico dentro de uma transação."""
+    if acao == sqlite3.SQLITE_TRANSACTION:
+        return sqlite3.SQLITE_OK
+    if acao == sqlite3.SQLITE_INSERT and arg1 in TABELAS_DO_HISTORICO:
+        return sqlite3.SQLITE_OK
+    return _autorizar_leitura(acao, arg1, arg2, banco, gatilho)
+
+
+def conectar_gravacao(caminho: Path) -> sqlite3.Connection:
+    """A conexão do POST da API: só acrescenta execuções, nunca altera nem apaga.
+
+    conectar() continua sem autorizador para a migração e a demonstração, que
+    criam tabelas e apagam linhas.
+    """
+    conexao = conectar(caminho)
+    conexao.set_authorizer(_autorizar_gravacao)
+    return conexao
+
+
 def conectar_leitura(caminho: Path) -> sqlite3.Connection:
-    """Abre o banco existente só para leitura, em duas camadas.
+    """Abre o banco existente só para leitura, em três camadas.
 
     mode=ro faz o SQLite recusar escrita no arquivo; query_only recusa
-    qualquer comando que grave, mesmo que a primeira camada falhe.
+    qualquer comando que grave, mesmo que a primeira camada falhe. Nenhuma das
+    duas impede ATTACH, que abre outro arquivo, nem um PRAGMA que desligue o
+    query_only: isso fica com o autorizador, ligado por último porque também
+    recusaria os PRAGMAs da abertura.
     """
     uri = f"{caminho.absolute().as_uri()}?mode=ro"
     conexao = sqlite3.connect(
@@ -188,6 +251,7 @@ def conectar_leitura(caminho: Path) -> sqlite3.Connection:
         conexao.close()
         raise
     conexao.row_factory = sqlite3.Row
+    conexao.set_authorizer(_autorizar_leitura)
     return conexao
 
 
@@ -219,15 +283,8 @@ def preparar_banco(caminho: Path) -> None:
         migrar(conexao)
 
 
-def gravar_relatorio(
-    conexao: sqlite3.Connection, relatorio: dict, recebido_em: str
-) -> None:
-    """Grava a execução e as rejeições numa transação: tudo ou nada.
-
-    O relatório já foi validado (web/relatorio.py). BEGIN IMMEDIATE reserva a
-    escrita antes da checagem do run_id, então duas gravações simultâneas do
-    mesmo relatório não passam as duas pela checagem.
-    """
+def _inserir(conexao: sqlite3.Connection, relatorio: dict, recebido_em: str) -> None:
+    """Insere a execução e as rejeições; a transação é de quem chama."""
     contagens = relatorio["contagens"]
     health = relatorio["health"]
     linha_run = (
@@ -239,11 +296,25 @@ def gravar_relatorio(
         json.dumps(relatorio["avisos"]),
         None if health is None else json.dumps(health),
         recebido_em,
+        relatorio["arquivo"],
     )
     linhas_rejeicao = [
         (relatorio["run_id"], r["linha"], r["campo"], r["valor"], r["motivo"])
         for r in relatorio["rejeicoes"]
     ]
+    conexao.execute(SQL_INSERIR_RUN, linha_run)
+    conexao.executemany(SQL_INSERIR_REJEICAO, linhas_rejeicao)
+
+
+def gravar_relatorio(
+    conexao: sqlite3.Connection, relatorio: dict, recebido_em: str
+) -> None:
+    """Grava a execução e as rejeições numa transação: tudo ou nada.
+
+    O relatório já foi validado (web/relatorio.py). BEGIN IMMEDIATE reserva a
+    escrita antes da checagem do run_id, então duas gravações simultâneas do
+    mesmo relatório não passam as duas pela checagem.
+    """
     conexao.execute("BEGIN IMMEDIATE")
     try:
         existe = conexao.execute(
@@ -251,8 +322,24 @@ def gravar_relatorio(
         ).fetchone()
         if existe:
             raise RunIdRepetido("run_id já registrado")
-        conexao.execute(SQL_INSERIR_RUN, linha_run)
-        conexao.executemany(SQL_INSERIR_REJEICAO, linhas_rejeicao)
+        _inserir(conexao, relatorio, recebido_em)
+        conexao.execute("COMMIT")
+    except BaseException:
+        _desfazer(conexao)
+        raise
+
+
+def substituir_historico(conexao: sqlite3.Connection, relatorios: list[dict]) -> None:
+    """Troca todo o conteúdo do banco numa transação; erro mantém o anterior.
+
+    Só o histórico de demonstração usa (web/demo.py), no banco próprio dele.
+    """
+    conexao.execute("BEGIN IMMEDIATE")
+    try:
+        conexao.execute("DELETE FROM rejections")
+        conexao.execute("DELETE FROM runs")
+        for relatorio in relatorios:
+            _inserir(conexao, relatorio, relatorio["fim"])
         conexao.execute("COMMIT")
     except BaseException:
         _desfazer(conexao)
@@ -290,11 +377,14 @@ def _execucao(linha: sqlite3.Row) -> dict:
     health = None
     if linha["health"] is not None:
         health = _ler_json(linha["health"])
-        if not isinstance(health, dict):
+        if not isinstance(health, dict) or set(health) != CAMPOS_HEALTH:
             health = None
             avisos.append(HEALTH_ILEGIVEL)
+    # Só a partida da API migra o banco: o MCP pode abrir um ainda sem a coluna.
+    arquivo = linha["arquivo"] if "arquivo" in linha.keys() else None
     return {
         "run_id": linha["run_id"],
+        "arquivo": exibir_arquivo(arquivo),
         "inicio": linha["inicio"],
         "fim": linha["fim"],
         "status": linha["status"],
@@ -335,14 +425,29 @@ def inteiro_lido(valor: object) -> int:
 
 
 def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
-    """Total, falhas técnicas, linhas rejeitadas e início da última gravada."""
-    linha = conexao.execute(SQL_RESUMO, (STATUS_FALHA,)).fetchone()
+    """Total de execuções e início da última gravada."""
+    linha = conexao.execute(SQL_RESUMO).fetchone()
     return {
         "total": inteiro_lido(linha["total"]),
-        "falhas": inteiro_lido(linha["falhas"]),
-        "rejeicoes": inteiro_lido(linha["rejeicoes"]),
         "ultima": linha["ultima"],
     }
+
+
+def execucoes_recentes(conexao: sqlite3.Connection, limite: int) -> list[dict]:
+    """As últimas execuções em ordem cronológica, com as contagens já conferidas."""
+    limite = max(0, min(limite, MAX_LIMITE))
+    return [
+        {
+            "run_id": linha["run_id"],
+            "arquivo": exibir_arquivo(linha["arquivo"]),
+            "inicio": linha["inicio"],
+            "status": linha["status"],
+            "entregas": inteiro_lido(linha["entregas"]),
+            "problemas": inteiro_lido(linha["rejeitadas"])
+            + inteiro_lido(linha["falhas_tecnicas"]),
+        }
+        for linha in conexao.execute(SQL_RECENTES, (limite,))
+    ]
 
 
 def contar_por_status(conexao: sqlite3.Connection) -> dict[str, int]:

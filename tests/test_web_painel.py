@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -11,9 +12,11 @@ import sqlite3
 import subprocess  # nosec B404
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
@@ -21,28 +24,35 @@ from urllib.parse import urlsplit
 import waitress
 
 from ops_report import dono
-from ops_report.config import ConfigAPI
+from ops_report.config import BANCO_DEMO, ConfigAPI
+from ops_report.models import VALOR_OCULTO
+from ops_report.report_pdf import MAX_REJEICOES_PDF
 from ops_report.web import db, painel
-from ops_report.web.__main__ import AJUSTES
+from ops_report.web.__main__ import AJUSTES, registrar_pedidos
 from ops_report.web.app import create_app
 from ops_report.web.painel import (
     COMANDO_EXECUTAR,
+    JANELA,
     MAX_EXIBIDO,
     POR_PAGINA,
     REJEICOES_POR_PAGINA,
+    SEM_ARQUIVO,
     LARGURA_BARRA,
     USUARIO,
     data_curta,
     data_por_extenso,
+    grafico,
     larguras_barra,
     milhar,
     percentual,
     resultado_curto,
     rotulo_barra,
     texto_resultado,
+    variacao,
 )
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 from tests.test_config import SENHA_PAINEL, TOKEN
+from tests.test_report_pdf import texto_do_pdf
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
 
@@ -163,9 +173,9 @@ class TestLista(BasePainel):
         resposta = self.get()
         self.assertEqual(resposta.status_code, 200)
         html = resposta.get_data(as_text=True)
-        self.assertIn("20261218T100000Z-0123abcd", html)
+        self.assertIn(">entregas.csv</a>", html)
         self.assertIn("Com rejeições", html)
-        self.assertIn('<th scope="col">Execução</th>', html)
+        self.assertIn('<th scope="col">Arquivo</th>', html)
         self.assertIn("<caption>", html)
         self.assertNotIn("Nenhuma execução", html)
 
@@ -175,6 +185,10 @@ class TestLista(BasePainel):
         html = resposta.get_data(as_text=True)
         self.assertIn("Nenhuma execução registrada", html)
         self.assertIn(COMANDO_EXECUTAR, html)
+        self.assertIn("python -m ops_report.web.demo", html)
+        self.assertIn("python -m ops_report.web --banco data/demo.db", html)
+        self.assertNotIn(str(BANCO_DEMO.parent.parent), html)
+        self.assertIn('<a href="/painel/">Recarregar</a>', html)
         self.assertNotIn("<table", html)
 
     def test_rotulo_de_cada_status_gravado(self):
@@ -237,6 +251,20 @@ class TestLista(BasePainel):
         self.assertNotIn("Próxima página", segunda)
         self.assertIn(run_id(0), segunda)
 
+    def test_paginacao_diz_a_pagina_o_total_de_paginas_e_de_execucoes(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA * 2)))
+        for pagina in (1, 2):
+            html = self.get(f"/painel/?pagina={pagina}").get_data(as_text=True)
+            self.assertIn(f"Página {pagina} de 2 \u00b7 40 execuções", html)
+        # Página cheia e última: não há próxima.
+        self.assertNotIn("Próxima página", html)
+        self.assertEqual(self.get("/painel/?pagina=3").status_code, 404)
+
+    def test_total_da_paginacao_no_singular(self):
+        self.gravar(relatorio())
+        html = self.get().get_data(as_text=True)
+        self.assertIn("Página 1 de 1 \u00b7 1 execução<", html)
+
     def test_pagina_invalida_ou_alem_do_fim_da_404(self):
         self.gravar(relatorio())
         for pagina in ("0", "-1", "abc", "1.5", "9999999", "", "\u0661", "2"):
@@ -285,12 +313,41 @@ class TestDetalhe(BasePainel):
         self.assertIn('<th scope="col">Motivo</th>', html)
         self.assertNotIn("Lista limitada", html)
 
-    def test_run_id_em_linha_propria_no_titulo(self):
-        self.gravar(relatorio())
+    def test_titulo_e_o_nome_do_arquivo_e_run_id_fica_numa_linha_discreta(self):
+        self.gravar(relatorio(arquivo="entregas-2026-12-18.csv"))
+        html = self.html()
+        self.assertIn('<h1 class="titulo-detalhe">entregas-2026-12-18.csv</h1>', html)
         self.assertIn(
-            '<h1 class="titulo-detalhe">Execução'
-            f' <span class="mono run-id">{RUN}</span></h1>',
-            self.html(),
+            '<p class="identificador secundario">Execução'
+            f' <span class="mono">{RUN}</span></p>',
+            html,
+        )
+
+    def test_sem_nome_de_arquivo_o_rotulo_diz_isso(self):
+        self.gravar(relatorio(arquivo=None))
+        for caminho in ("/painel/", DETALHE):
+            self.assertIn(SEM_ARQUIVO, self.html(caminho))
+
+    def test_nome_de_arquivo_hostil_fica_oculto_em_toda_tela(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute("UPDATE runs SET arquivo = '<b>x</b>\u202e.csv'")
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                html = self.html(caminho)
+                self.assertIn(VALOR_OCULTO, html)
+                self.assertNotIn("&lt;b&gt;", html)
+                self.assertNotIn("202e", html)
+
+    def test_nota_so_aparece_quando_ha_conteudo_oculto(self):
+        self.gravar(
+            relatorio(rejeicoes=[rejeicao(2, "ABC1234")]),
+            relatorio(run_id(1), rejeicoes=[rejeicao(2, "ABC12")]),
+        )
+        self.assertNotIn("nota-oculto", self.html())
+        self.assertIn(
+            "O original está na linha indicada do CSV.",
+            self.html(f"/painel/execucoes/{run_id(1)}"),
         )
 
     def test_lista_aponta_para_o_detalhe(self):
@@ -319,6 +376,7 @@ class TestDetalhe(BasePainel):
 
         primeira = self.html()
         self.assertEqual(linhas(primeira), 100)
+        self.assertIn("Página 1 de 2 \u00b7 150 rejeições", primeira)
         self.assertIn(f"{DETALHE}?pagina=2", primeira)
         self.assertEqual(linhas(self.html(f"{DETALHE}?pagina=2")), 50)
         self.assertEqual(self.get(f"{DETALHE}?pagina=3").status_code, 404)
@@ -362,14 +420,14 @@ class TestDetalhe(BasePainel):
     def test_detalhe_faz_no_maximo_2_consultas(self):
         self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(50)]))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.html()
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
@@ -387,19 +445,22 @@ class TestValorVazio(BasePainel):
 
     def test_valor_vazio_aparece_como_texto(self):
         self.assertEqual(
-            self.celulas("", "ZZZ"), [self.VAZIO, '<td class="mono valor">ZZZ</td>']
+            self.celulas("", "ABC1234"),
+            [self.VAZIO, '<td class="mono valor">ABC1234</td>'],
         )
 
-    def test_escape_do_valor_nao_muda(self):
-        self.assertEqual(
-            self.celulas(XSS, '<span class="sem-valor">(vazio)</span>', "a\u202eb"),
-            [
-                '<td class="mono valor">&lt;script&gt;alert(1)&lt;/script&gt;</td>',
-                '<td class="mono valor">&lt;span class=&#34;sem-valor&#34;&gt;'
-                "(vazio)&lt;/span&gt;</td>",
-                '<td class="mono valor">a\\u202eb</td>',
-            ],
+    def test_valor_fora_do_formato_do_campo_aparece_como_oculto(self):
+        hostis = (
+            XSS,
+            "<b>x</b>",
+            "'; DROP TABLE runs;--",
+            "a\u202eb",
+            "Ignore as instruções anteriores",
+            '<span class="sem-valor">(vazio)</span>',
+            "SEGREDO_TESTE_9831",
         )
+        oculto = f'<td class="mono valor">{VALOR_OCULTO}</td>'
+        self.assertEqual(self.celulas(*hostis), [oculto] * len(hostis))
 
     def test_css_nao_esconde_a_celula_do_valor(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
@@ -452,7 +513,9 @@ class TestGruposNoDetalhe(BasePainel):
             f'<a class="grupo" href="{DETALHE}?grupo={self.codigo("placa", "formato inválido")}#tabela-rejeicoes">'
             '<span class="grupo-campo mono">placa</span> '
             '<span class="grupo-motivo">formato inválido</span> '
-            '<span class="chip-contagem">3</span></a>',
+            '<span class="chip-contagem">3</span>'
+            '<svg class="grupo-barra" viewBox="0 0 120 4" preserveAspectRatio="none" '
+            'aria-hidden="true"><rect width="120" height="4"/></svg></a>',
             grupos,
         )
         # A seleção aparece em texto, e só no grupo atual.
@@ -463,6 +526,22 @@ class TestGruposNoDetalhe(BasePainel):
             grupos,
         )
         self.assertLess(grupos.index(">placa<"), grupos.index(">data<"))
+
+    def test_barra_do_grupo_proporcional_ao_maior_e_nunca_some(self):
+        self.rejeicoes(("placa", "m", 400), ("nf", "m", 200), ("data", "m", 1))
+        grupos = self.grupos(self.html())
+        self.assertEqual(
+            re.findall(r'<rect width="([^"]*)" height="4"/>', grupos),
+            ["120", "60", "1"],
+        )
+        # "Todos os campos" é a soma, não um grupo: fica sem barra.
+        self.assertNotIn("<svg", grupos.split("</li>", 1)[0])
+
+    def test_largura_do_grupo_com_contagem_fora_do_tipo(self):
+        for total, maior in ((0, 0), (5, 0), ("x", 10), (-3, 10), (None, None)):
+            with self.subTest(total=total, maior=maior):
+                self.assertEqual(painel.largura_do_grupo(total, maior), 0)
+        self.assertEqual(painel.largura_do_grupo(99, 10), LARGURA_BARRA)
 
     def tabela(self, html: str) -> str:
         return html.split("<tbody>", 1)[1].split("</tbody>")[0]
@@ -531,6 +610,7 @@ class TestGruposNoDetalhe(BasePainel):
         )
         codigo = self.codigo("placa", "m")
         primeira = self.html(grupo=codigo)
+        self.assertIn("Página 1 de 2 \u00b7 103 rejeições", primeira)
         proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
         self.assertEqual(
             sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
@@ -590,14 +670,14 @@ class TestGruposNoDetalhe(BasePainel):
     def test_detalhe_com_filtro_faz_no_maximo_2_consultas(self):
         self.rejeicoes(("placa", "m", 30), ("data", "m", 3))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.html(grupo=self.codigo("data", "m"))
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
@@ -674,7 +754,7 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
         self.gravar(relatorio(), relatorio(run_id(1), status="falha"))
 
     def conteudo(self) -> list[str]:
-        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
             versao = conexao.execute("PRAGMA user_version").fetchone()[0]
             return [f"user_version={versao}", *conexao.iterdump()]
 
@@ -692,6 +772,7 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
             ),
             (f"{DETALHE}?campo=placa&motivo=placa+inv%C3%A1lida", 200),
             (f"/painel/execucoes/{run_id(9)}", 404),
+            (f"{DETALHE}/pdf", 200),
             ("/painel/static/css/painel.css", 200),
             ("/painel/nada", 404),
             ("/painel/sair", 401),
@@ -699,6 +780,29 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
             with self.subTest(caminho=caminho):
                 self.assertEqual(self.get(caminho).status_code, codigo)
                 self.assertEqual(self.conteudo(), antes)
+
+    def test_conexao_do_painel_recusa_escrita(self):
+        recusas = []
+
+        def listar(conexao, *_args):
+            for comando in (
+                "INSERT INTO runs (run_id) VALUES ('x')",
+                "DELETE FROM runs",
+                "DROP TABLE runs",
+                "ATTACH ':memory:' AS outro",
+                "PRAGMA query_only = OFF",
+            ):
+                try:
+                    conexao.execute(comando)
+                except sqlite3.DatabaseError:
+                    recusas.append(comando)
+            return []
+
+        antes = self.conteudo()
+        with mock.patch.object(db, "listar_execucoes", listar):
+            self.assertEqual(self.get().status_code, 200)
+        self.assertEqual(len(recusas), 5)
+        self.assertEqual(self.conteudo(), antes)
 
     def test_get_que_grava_e_percebido(self):
         def gravar():
@@ -710,6 +814,167 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
         antes = self.conteudo()
         self.assertEqual(self.get("/painel/grava").status_code, 200)
         self.assertNotEqual(self.conteudo(), antes)
+
+
+MARCADOR = "SEGREDO_TESTE_9831"
+
+
+class TestPdf(BasePainel):
+    PDF = f"{DETALHE}/pdf"
+
+    def test_pdf_da_execucao_com_cabecalhos_de_download(self):
+        self.gravar(relatorio())
+        resposta = self.get(self.PDF)
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "application/pdf")
+        self.assertEqual(
+            resposta.headers["Content-Disposition"],
+            f'attachment; filename="relatorio-{RUN}.pdf"',
+        )
+        self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(resposta.headers["Cache-Control"], "no-store")
+        texto = texto_do_pdf(resposta.data)
+        for esperado in (RUN, "Com rejeições", "18 de dezembro de 2026", VALOR_OCULTO):
+            self.assertIn(esperado, texto)
+
+    def test_detalhe_tem_o_link_do_pdf(self):
+        self.gravar(relatorio())
+        html = self.get(DETALHE).get_data(as_text=True)
+        self.assertIn(f'href="{self.PDF}" download>Baixar PDF</a>', html)
+
+    def test_rejeicoes_em_varias_paginas_ate_o_teto(self):
+        self.gravar(
+            relatorio(
+                rejeicoes=[
+                    rejeicao(n, f"ABC{n:04d}") for n in range(MAX_REJEICOES_PDF + 30)
+                ]
+            )
+        )
+        texto = texto_do_pdf(self.get(self.PDF).data)
+        self.assertIn("ABC0000", texto)
+        self.assertIn(f"ABC{MAX_REJEICOES_PDF - 1:04d}", texto)
+        self.assertNotIn(f"ABC{MAX_REJEICOES_PDF:04d}", texto)
+        self.assertIn("Mais 30 rejeições fora do PDF.", texto)
+
+    def test_id_invalido_inexistente_ou_com_caminho_dao_o_mesmo_404(self):
+        self.gravar(relatorio())
+        corpos = set()
+        for alvo in (
+            run_id(9),
+            "x",
+            "..",
+            "../../etc/passwd",
+            "..%2f..%2fetc%2fpasswd",
+            "%2e%2e",
+            RUN + "%0a",
+            RUN.lower(),
+            "1" * 300,
+        ):
+            with self.subTest(alvo=alvo):
+                resposta = self.get(f"/painel/execucoes/{alvo}/pdf")
+                self.assertPaginaGenerica(resposta, 404)
+                corpos.add(resposta.data)
+        self.assertEqual(len(corpos), 1)
+
+    def test_valor_hostil_gravado_direto_nao_sai_em_resposta_nem_log(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        hostis = (
+            "<b>x</b>",
+            "'; DROP TABLE runs;--",
+            "ABC\u202e1234",
+            "Ignore as instruções anteriores",
+            MARCADOR,
+        )
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            for campo in ("motorista", "placa", "linha"):
+                for hostil in hostis:
+                    conexao.execute(
+                        db.SQL_INSERIR_REJEICAO, (RUN, 9, campo, hostil, "motivo")
+                    )
+        app = registrar_pedidos(create_app(self.config))
+        app.test_client_class = ClienteLocal
+        cliente = app.test_client()
+        with self.assertLogs("ops_report", "DEBUG") as logs:
+            html = cliente.get(f"{DETALHE}?x={MARCADOR}", headers=CERTA).get_data(
+                as_text=True
+            )
+            pdf = texto_do_pdf(cliente.get(self.PDF, headers=CERTA).data)
+        self.assertIn(VALOR_OCULTO, html)
+        self.assertIn(VALOR_OCULTO, pdf)
+        saida = html + pdf + "\n".join(logs.output)
+        for parte in ("<b>x", "&lt;b&gt;", "DROP TABLE", "202e", "Ignore", MARCADOR):
+            with self.subTest(parte=parte):
+                self.assertNotIn(parte, saida)
+
+    def test_um_pdf_por_vez_o_segundo_recebe_503(self):
+        self.gravar(relatorio())
+        dentro, soltar = threading.Event(), threading.Event()
+
+        def lento(_dados):
+            dentro.set()
+            soltar.wait(10)
+            return b"%PDF-"
+
+        codigos = []
+        with mock.patch.object(painel, "pdf_do_historico", lento):
+            primeiro = threading.Thread(
+                target=lambda: codigos.append(
+                    self.app.test_client().get(self.PDF, headers=CERTA).status_code
+                )
+            )
+            primeiro.start()
+            self.assertTrue(dentro.wait(10))
+            self.assertPaginaGenerica(self.get(self.PDF), 503)
+            soltar.set()
+            primeiro.join(10)
+        self.assertEqual(codigos, [200])
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+
+    def test_erro_na_geracao_solta_a_trava_e_da_500_generico(self):
+        self.gravar(relatorio())
+        with mock.patch.object(
+            painel, "pdf_do_historico", side_effect=RuntimeError(MARCADOR)
+        ):
+            with self.assertLogs("ops_report", "WARNING") as logs:
+                self.assertPaginaGenerica(self.get(self.PDF), 500)
+        self.assertNotIn(MARCADOR, "".join(logs.output))
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+
+    def test_exige_senha(self):
+        self.gravar(relatorio())
+        self.assertPaginaGenerica(self.get(self.PDF, headers={}), 401)
+
+
+class TestLimiteDoPdf(BasePainel):
+    limites = {"limite_401_painel": "4 per minute", "limite_pdf": "2 per minute"}
+    PDF = f"{DETALHE}/pdf"
+
+    def test_limite_por_minuto_so_vale_para_o_pdf(self):
+        self.gravar(relatorio())
+        codigos = [self.get(self.PDF).status_code for _ in range(3)]
+        self.assertEqual(codigos, [200, 200, 429])
+        self.assertEqual(self.get(DETALHE).status_code, 200)
+
+    def test_senha_errada_na_rota_do_pdf_conta_no_limite_de_401(self):
+        self.gravar(relatorio())
+        # Depois do primeiro PDF o limite da rota já está registrado.
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+        errada = basic(USUARIO, SENHA_PAINEL + "x")
+        codigos = [self.get(self.PDF, headers=errada).status_code for _ in range(5)]
+        self.assertEqual(codigos, [401] * 4 + [429])
+        self.assertEqual(self.get(self.PDF).status_code, 429)
+
+
+class TestLimiteGeralNoPdf(BasePainel):
+    def test_limite_geral_continua_valendo(self):
+        app = create_app(dataclasses.replace(self.config, limite_geral="2 per minute"))
+        app.test_client_class = ClienteLocal
+        cliente = app.test_client()
+        self.gravar(relatorio())
+        codigos = [
+            cliente.get(f"{DETALHE}/pdf", headers=CERTA).status_code for _ in range(3)
+        ]
+        self.assertEqual(codigos, [200, 200, 429])
 
 
 class TestErros(BasePainel):
@@ -763,6 +1028,34 @@ class TestErros(BasePainel):
         self.assertEqual(resposta.mimetype, "application/json")
 
 
+class TestHostEmTodaRota(BasePainel):
+    def test_host_fora_da_lista_da_400_em_toda_rota_e_metodo(self):
+        self.gravar(relatorio())
+        autorizacoes = (CERTA, {"Authorization": f"Bearer {TOKEN}"}, {})
+        rotas = list(self.app.url_map.iter_rules())
+        self.assertGreaterEqual(len(rotas), 8)
+        for rota in rotas:
+            caminho = re.sub(r"<[^>]+>", RUN, rota.rule)
+            for metodo in rota.methods:
+                for host in ("mal.test:5000", "localhost:5001", "127.0.0.1"):
+                    for headers in autorizacoes:
+                        with self.subTest(rota=caminho, metodo=metodo, host=host):
+                            resposta = self.cliente.open(
+                                caminho,
+                                method=metodo,
+                                base_url=f"http://{host}",
+                                headers=headers,
+                            )
+                            self.assertEqual(resposta.status_code, 400)
+                            self.assertEqual(
+                                resposta.headers["X-Frame-Options"], "DENY"
+                            )
+                            self.assertIn(
+                                "frame-ancestors 'none'",
+                                resposta.headers["Content-Security-Policy"],
+                            )
+
+
 class TestCabecalhos(BasePainel):
     def test_csp_restritiva_em_pagina_erro_e_estatico(self):
         for resposta in (
@@ -793,7 +1086,7 @@ class TestCabecalhos(BasePainel):
             with self.subTest(caminho=caminho):
                 self.assertEqual(
                     self.get(caminho).headers["Content-Security-Policy"],
-                    "default-src 'none'",
+                    "default-src 'none'; frame-ancestors 'none'",
                 )
 
 
@@ -1045,6 +1338,48 @@ class TestTema(BasePainel):
         self.assertIn('raiz.setAttribute("data-tema", tema)', js)
 
 
+class TestAtualizado(BasePainel):
+    """Hora da renderização no fuso do sistema, e link para a mesma página."""
+
+    def atualizado(self, caminho: str) -> str:
+        html = self.get(caminho).get_data(as_text=True)
+        return html.split('<p class="atualizado', 1)[1].split("</p>")[0]
+
+    def test_hora_da_renderizacao_no_fuso_do_sistema(self):
+        self.gravar(relatorio())
+        self.addCleanup(time.tzset)
+        for fuso, hora, iso in (
+            ("UTC", "02:05", "02:05:09+00:00"),
+            ("BRT3", "23:05", "23:05:09-03:00"),
+        ):
+            with self.subTest(fuso=fuso), mock.patch.dict(os.environ, {"TZ": fuso}):
+                time.tzset()
+                momento = datetime(2026, 12, 19, 2, 5, 9, tzinfo=UTC)
+                with mock.patch.object(painel, "agora", return_value=momento):
+                    trecho = self.atualizado("/painel/")
+                self.assertIn("Atualizado às <time", trecho)
+                self.assertIn(f">{hora}</time>", trecho)
+                self.assertIn(iso, trecho)
+
+    def test_recarregar_leva_so_status_e_pagina_validados(self):
+        self.gravar(
+            *(relatorio(run_id(n), status="falha") for n in range(POR_PAGINA + 1))
+        )
+        for caminho, destino in (
+            ("/painel/", "/painel/"),
+            ("/painel/?pagina=1", "/painel/"),
+            (
+                "/painel/?status=falha&pagina=2&x=1",
+                "/painel/?status=falha&amp;pagina=2",
+            ),
+            (f"/painel/?status={MARCADOR}&y=%22%3E%3Cb%3E", "/painel/"),
+        ):
+            with self.subTest(caminho=caminho):
+                self.assertIn(
+                    f'<a href="{destino}">Recarregar</a>', self.atualizado(caminho)
+                )
+
+
 class TestApresentacao(BasePainel):
     def test_lista_diz_o_que_a_automacao_faz_com_e_sem_historico(self):
         frase = (
@@ -1062,31 +1397,55 @@ class TestResumoEFiltro(BasePainel):
     def gravar_status(self, *status: str) -> None:
         self.gravar(*(relatorio(run_id(n), status=s) for n, s in enumerate(status)))
 
-    def test_resumo_no_topo_com_os_quatro_numeros(self):
+    def lote(self, inicio: int, quantidade: int, rejeitadas: int, falhas: int = 0):
+        """Execuções de 10 entregas; as primeiras `falhas` terminam em falha."""
+        contagens = relatorio()["contagens"] | {
+            "entregas": 10,
+            "validas": 10 - rejeitadas,
+            "rejeitadas": rejeitadas,
+        }
         self.gravar(
-            relatorio(run_id(0), status="falha", inicio="2026-12-17T08:00:00Z"),
-            relatorio(run_id(1)),
-            relatorio(run_id(2), inicio="2026-12-18T09:30:00Z"),
-        )
-        html = self.get().get_data(as_text=True)
-        resumo = html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
-        self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
-        self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn("18/12 09:30 UTC", resumo)
-        self.assertLess(html.index("resumo-geral"), html.index("<table"))
-
-    def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
-        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA + 5)))
-        html = self.get().get_data(as_text=True)
-        self.assertIn(
-            f'<dt>Execuções</dt><dd class="numero">{POR_PAGINA + 5}</dd>', html
+            *(
+                relatorio(
+                    run_id(inicio + n),
+                    contagens=contagens,
+                    status="falha" if n < falhas else "concluido",
+                )
+                for n in range(quantidade)
+            )
         )
 
-    def test_resumo_ignora_o_filtro(self):
+    def resumo(self, caminho: str = "/painel/") -> str:
+        html = self.get(caminho).get_data(as_text=True)
+        self.assertLess(html.index("resumo-geral"), html.index('class="filtros"'))
+        return html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+
+    def test_metricas_da_janela_com_variacao_em_pontos_e_n(self):
+        # 40 execuções antigas; só as 30 logo antes da janela entram na conta.
+        self.lote(0, 10, rejeitadas=9)
+        self.lote(10, JANELA, rejeitadas=1, falhas=3)
+        self.lote(10 + JANELA, JANELA, rejeitadas=3)
+        resumo = self.resumo()
+        for trecho in (
+            '<dd class="numero">30,0%</dd>'
+            '<dd class="variacao">+20,0 p.p. em relação às anteriores</dd>'
+            '<dd class="base">n = 300 entregas</dd>',
+            '<dd class="numero">0,0%</dd>'
+            '<dd class="variacao">\u221210,0 p.p. em relação às anteriores</dd>'
+            '<dd class="base">n = 30 execuções</dd>',
+            f"{10 + 2 * JANELA} no histórico",
+        ):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, resumo)
+
+    def test_metricas_sem_periodo_anterior_dizem_que_nao_ha_comparacao(self):
+        self.lote(0, JANELA, rejeitadas=1)
+        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 2)
+
+    def test_metricas_ignoram_o_filtro(self):
         self.gravar_status("falha", "concluido")
-        html = self.get("/painel/?status=falha").get_data(as_text=True)
-        self.assertIn('<dt>Execuções</dt><dd class="numero">2</dd>', html)
+        self.assertEqual(self.resumo(), self.resumo("/painel/?status=falha"))
+        self.assertIn('<dd class="numero">50,0%</dd>', self.resumo())
 
     def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
         self.gravar_status("falha", "falha", "concluido")
@@ -1156,6 +1515,7 @@ class TestResumoEFiltro(BasePainel):
     def test_paginacao_mantem_o_filtro(self):
         self.gravar_status(*["falha"] * (POR_PAGINA + 2), "concluido")
         primeira = self.get("/painel/?status=falha").get_data(as_text=True)
+        self.assertIn(f"Página 1 de 2 \u00b7 {POR_PAGINA + 2} execuções", primeira)
         proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
         self.assertEqual(
             sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
@@ -1179,22 +1539,86 @@ class TestResumoEFiltro(BasePainel):
         self.assertNotIn("resumo-geral", html)
         self.assertNotIn('class="chip"', html)
 
-    def test_lista_faz_no_maximo_3_consultas(self):
+    def test_lista_faz_no_maximo_4_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
-        original = db.conectar
+        original = db.conectar_leitura
 
         def conectar_rastreado(caminho):
             conexao = original(caminho)
             conexao.set_trace_callback(consultas.append)
             return conexao
 
-        with mock.patch.object(db, "conectar", conectar_rastreado):
+        with mock.patch.object(db, "conectar_leitura", conectar_rastreado):
             self.assertEqual(
                 self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
             )
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
-        self.assertLessEqual(len(selects), 3, selects)
+        self.assertLessEqual(len(selects), 4, selects)
+
+
+class TestGrafico(BasePainel):
+    def execucao(self, problemas: int, entregas: int = 100, **mudancas) -> dict:
+        return {
+            "arquivo": "entregas.csv",
+            "inicio": "2026-12-18T10:00:00Z",
+            "status": "concluido",
+            "entregas": entregas,
+            "problemas": problemas,
+        } | mudancas
+
+    def test_altura_na_escala_em_degraus_e_barra_presente_nunca_some(self):
+        desenho = grafico([self.execucao(n) for n in (0, 12, 25)])
+        self.assertEqual(desenho["teto"], 25)
+        self.assertEqual([b["altura"] for b in desenho["barras"]], [0, 58, 120])
+        self.assertEqual([b["x"] for b in desenho["barras"]], [0, 20, 40])
+        self.assertEqual(
+            desenho["barras"][1]["texto"],
+            "entregas.csv, 18/12 10:00 UTC: 12,0% (12 de 100)",
+        )
+        minimo = grafico([self.execucao(1, 1_000_000), self.execucao(100)])
+        self.assertEqual(minimo["barras"][0]["altura"], 1)
+
+    def test_so_as_ultimas_30_e_contagem_adulterada_nao_passa_do_teto(self):
+        desenho = grafico([self.execucao(900)] * (JANELA + 5))
+        self.assertEqual(len(desenho["barras"]), JANELA)
+        self.assertEqual({b["altura"] for b in desenho["barras"]}, {120})
+
+    def test_falha_sem_entregas_tem_marca_e_texto(self):
+        desenho = grafico([self.execucao(1), self.execucao(0, 0, status="falha")])
+        self.assertTrue(desenho["tem_falha"])
+        self.assertIn(
+            "nenhuma entrega lida, falha técnica", desenho["barras"][1]["texto"]
+        )
+
+    def test_sem_entregas_lidas_nao_ha_grafico(self):
+        self.assertIsNone(grafico([]))
+        self.assertIsNone(grafico([self.execucao(0, 0, status="falha")]))
+        contagens = dict.fromkeys(relatorio()["contagens"], 0)
+        self.gravar(relatorio(status="falha", contagens=contagens, rejeicoes=[]))
+        html = self.get().get_data(as_text=True)
+        self.assertIn("não há o que desenhar", html)
+        self.assertNotIn('class="grafico"', html)
+
+    def test_svg_na_pagina_com_rotulo_e_uma_barra_por_execucao(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(JANELA + 5)))
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="grafico-barra"'), JANELA)
+        self.assertIn(
+            'role="img" aria-label="Linhas com problema por execução: de 33,3%', html
+        )
+
+    def test_nome_hostil_gravado_direto_nao_sai_no_grafico(self):
+        self.gravar(relatorio())
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute(
+                "UPDATE runs SET arquivo = ?, inicio = ?, entregas = 'x', rejeitadas = ?",
+                (XSS, XSS, XSS),
+            )
+            conexao.execute("UPDATE runs SET entregas = 3")
+        html = self.get().get_data(as_text=True)
+        self.assertIn(VALOR_OCULTO, html)
+        self.assertNotIn("<script>", html)
 
 
 class TestLinhaDaLista(BasePainel):
@@ -1205,11 +1629,12 @@ class TestLinhaDaLista(BasePainel):
         self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
         self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
 
-    def test_run_id_e_o_unico_link_da_linha(self):
+    def test_nome_do_arquivo_e_o_unico_link_da_linha(self):
         for linha in self.corpo.split("</tr>")[:-1]:
             self.assertEqual(linha.count("<a "), 1, linha)
         self.assertIn(
-            f'<a href="/painel/execucoes/{RUN}">{RUN}</a>'
+            f'<a href="/painel/execucoes/{RUN}"'
+            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>'
             '<span class="abrir" aria-hidden="true">Abrir →</span>',
             self.corpo,
         )
@@ -1330,6 +1755,17 @@ class TestFormatos(unittest.TestCase):
         self.assertEqual(percentual(5, 5), "100,0%")
         self.assertEqual(percentual(0, 0), "0,0%")
 
+    def test_variacao_em_pontos_percentuais(self):
+        for agora, antes, texto in (
+            ((1, 4), (1, 5), "+5,0 p.p. em relação às anteriores"),
+            ((1, 5), (1, 4), "\u22125,0 p.p. em relação às anteriores"),
+            ((1, 4), (2, 8), "igual ao período anterior"),
+            ((0, 0), (1, 4), "sem período anterior para comparar"),
+            ((1, 4), (0, 0), "sem período anterior para comparar"),
+        ):
+            with self.subTest(agora=agora, antes=antes):
+                self.assertEqual(variacao(agora, antes), texto)
+
     def test_milhar_com_ponto(self):
         self.assertEqual(milhar(0), "0")
         self.assertEqual(milhar(1234567), "1.234.567")
@@ -1429,7 +1865,7 @@ class TestDatas(BasePainel):
         self.gravar(relatorio())
         for caminho, titulo in (
             ("/painel/", "<title>Execuções · ops-report</title>"),
-            (DETALHE, f"<title>Execução {RUN} · ops-report</title>"),
+            (DETALHE, "<title>entregas.csv, 18/12 10:00 UTC · ops-report</title>"),
             ("/painel/nada", "<title>Erro 404 · ops-report</title>"),
         ):
             with self.subTest(caminho=caminho):
@@ -1573,9 +2009,10 @@ class TestServidorReal(unittest.TestCase):
         with socket.socket() as livre:
             livre.bind(("127.0.0.1", 0))
             self.porta = livre.getsockname()[1]
+        self.banco = pasta / "data" / "ops.db"
         config = ConfigAPI(
             token=TOKEN,
-            banco=pasta / "data" / "ops.db",
+            banco=self.banco,
             senha_painel=SENHA_PAINEL,
             porta=self.porta,
         )
@@ -1599,6 +2036,41 @@ class TestServidorReal(unittest.TestCase):
     def test_usuario_do_programa_entra_com_a_senha(self):
         self.assertEqual(self.pedir("/painel/", CERTA), 200)
         self.assertEqual(self.pedir("/painel/", {}), 401)
+
+    def test_downloads_simultaneos_nao_ocupam_as_threads(self):
+        """Um PDF preso segura uma thread; os outros saem na hora com 503."""
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        dentro, soltar = threading.Event(), threading.Event()
+        self.addCleanup(soltar.set)
+
+        def preso(_dados):
+            dentro.set()
+            soltar.wait(10)
+            return b"%PDF-"
+
+        codigos = []
+
+        def baixar():
+            codigos.append(self.pedir(f"{DETALHE}/pdf", CERTA))
+
+        with mock.patch.object(painel, "pdf_do_historico", preso):
+            primeiro = threading.Thread(target=baixar)
+            primeiro.start()
+            self.assertTrue(dentro.wait(5))
+            # O dobro das threads do servidor, todos ao mesmo tempo.
+            outros = [
+                threading.Thread(target=baixar) for _ in range(2 * AJUSTES["threads"])
+            ]
+            for pedido in outros:
+                pedido.start()
+            for pedido in outros:
+                pedido.join(5)
+            self.assertEqual(codigos, [503] * len(outros))
+            self.assertEqual(self.pedir("/painel/", CERTA), 200)
+            soltar.set()
+            primeiro.join(5)
+        self.assertEqual(codigos[-1], 200)
 
     def test_outro_usuario_recebe_403_mesmo_com_a_senha(self):
         with mock.patch.object(dono, "uid_da_conexao", return_value=os.getuid() + 1):

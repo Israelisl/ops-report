@@ -12,6 +12,8 @@ from flask.testing import FlaskClient
 
 from ops_report import dono
 from ops_report.config import ConfigAPI
+from ops_report.web import db
+from ops_report.web.__main__ import registrar_pedidos
 from ops_report.web.app import MENSAGENS, create_app
 from tests.test_config import TOKEN
 from tests.test_web_db import PAYLOAD_SQL, relatorio
@@ -22,7 +24,7 @@ CABECALHOS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 }
 
 
@@ -332,6 +334,58 @@ class TestPostReports(BaseReports):
     def test_corpo_acima_de_1_mb_da_413(self):
         corpo = b" " * (1024 * 1024 + 1)
         self.assertErroGenerico(self.enviar(data=corpo), 413)
+
+
+class TestConexaoDaRota(BaseReports):
+    def test_get_le_em_mode_ro_e_post_grava_sem_poder_apagar(self):
+        abertas = []
+        for nome in ("conectar", "conectar_leitura", "conectar_gravacao"):
+            original = getattr(db, nome)
+
+            def rastrear(caminho, nome=nome, original=original):
+                abertas.append(nome)
+                return original(caminho)
+
+            self.enterContext(mock.patch.object(db, nome, rastrear))
+        self.assertEqual(self.enviar(relatorio()).status_code, 201)
+        # conectar é a base da conexão de gravação.
+        self.assertEqual(abertas, ["conectar_gravacao", "conectar"])
+        abertas.clear()
+        self.assertEqual(self.listar().status_code, 200)
+        self.assertEqual(abertas, ["conectar_leitura"])
+
+
+class TestMarcadorNoRelatorio(BaseReports):
+    """O que veio do arquivo não volta na resposta nem aparece no log."""
+
+    MARCADOR = "SEGREDO_TESTE_9831"
+
+    def test_marcador_aceito_ou_recusado_fica_fora_de_resposta_e_log(self):
+        m = self.MARCADOR
+        rejeicao = {"linha": 4, "campo": "placa", "valor": m, "motivo": "x"}
+        registrar_pedidos(self.app)
+        casos = (
+            (relatorio(rejeicoes=[rejeicao]), 201),
+            (relatorio(rejeicoes=[rejeicao]), 409),
+            (relatorio(run_id=m), 400),
+            (relatorio(arquivo=f"../{m}"), 400),
+            (relatorio(inicio=m), 400),
+            (relatorio(status=m), 400),
+            (relatorio(avisos=m), 400),
+            (relatorio(rejeicoes=[rejeicao | {m: m}]), 400),
+            (relatorio() | {m: m}, 400),
+        )
+        with self.assertLogs("ops_report", "DEBUG") as logs:
+            respostas = [(self.enviar(dados), codigo) for dados, codigo in casos]
+            respostas.append((self.enviar(data=f'{{"{m}"'), 400))
+            respostas.append((self.enviar(relatorio(), query_string={"t": m}), 409))
+            respostas.append((self.listar(f"?limite={m}"), 400))
+            respostas.append((self.listar(), 200))
+        for numero, (resposta, codigo) in enumerate(respostas):
+            with self.subTest(numero=numero):
+                self.assertEqual(resposta.status_code, codigo)
+                self.assertNotIn(m, resposta.get_data(as_text=True))
+        self.assertNotIn(m, "\n".join(logs.output))
 
 
 class TestToken(BaseReports):

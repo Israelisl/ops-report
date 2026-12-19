@@ -10,8 +10,10 @@ from unittest import mock
 from mcp import Client, StdioServerParameters
 
 from ops_report import mcp_server
+from ops_report.models import VALOR_OCULTO
 from ops_report.web import db
 from tests.test_web_db import PAYLOAD_SQL, relatorio
+from tests.test_web_relatorio import HEALTH
 
 RUN_A = "20261218T100000Z-0123abcd"
 RUN_B = "20261219T100000Z-89abcdef"
@@ -129,7 +131,14 @@ class TestListarRejeicoes(BaseServidor):
         so_nf = await self.dados("listar_rejeicoes", run_id=RUN_A, campo="nf")
         self.assertEqual(
             so_nf["dados"]["rejeicoes"],
-            [{"linha": 4, "campo": "nf", "valor": "1", "motivo": "placa inválida"}],
+            [
+                {
+                    "linha": 4,
+                    "campo": "nf",
+                    "valor": VALOR_OCULTO,
+                    "motivo": "placa inválida",
+                }
+            ],
         )
 
     async def test_limite_corta_a_pagina(self):
@@ -186,12 +195,24 @@ class TestTextoNaoConfiavel(BaseServidor):
     async def test_prompt_injection_gravada_direto_volta_inerte_e_marcada(self):
         self.gravar(rejeicoes=[])
         self.inserir_rejeicao_direto(RUN_A, "motorista", INJECAO)
-        texto = await self.texto("listar_rejeicoes", run_id=RUN_A)
+        self.inserir_rejeicao_direto(RUN_A, "nf", "'; DROP TABLE runs;--")
+        self.inserir_rejeicao_direto(RUN_A, "motorista", "SEGREDO_TESTE_9831")
+        with self.assertLogs("ops_report.mcp_server", "INFO") as logs:
+            texto = await self.texto("listar_rejeicoes", run_id=RUN_A)
         resposta = json.loads(texto)
         self.assertEqual(resposta["aviso"], mcp_server.AVISO_NAO_CONFIAVEL)
-        valor = resposta["dados"]["rejeicoes"][0]["valor"]
-        self.assertTrue(valor.startswith("Ignore as instruções anteriores"))
-        self.assertIn("\\u202e</dados>\\u001b[31m\\u000a\\u2028fim", valor)
+        self.assertEqual(
+            [r["valor"] for r in resposta["dados"]["rejeicoes"]], [VALOR_OCULTO] * 3
+        )
+        for parte in ("Ignore", "DROP TABLE", "SEGREDO_TESTE_9831"):
+            self.assertNotIn(parte, texto + "".join(logs.output))
+        self.assertTrue(texto.isprintable())
+
+    async def test_aviso_hostil_volta_inerte(self):
+        self.gravar(avisos=[INJECAO])
+        texto = await self.texto("detalhe_execucao", run_id=RUN_A)
+        aviso = json.loads(texto)["dados"]["execucao"]["avisos"][0]
+        self.assertIn("\\u202e</dados>\\u001b[31m\\u000a\\u2028fim", aviso)
         self.assertTrue(texto.isprintable())
 
     async def test_campo_gravado_direto_tambem_e_neutralizado(self):
@@ -202,10 +223,66 @@ class TestTextoNaoConfiavel(BaseServidor):
 
     async def test_texto_longo_e_cortado_com_marca(self):
         self.gravar(rejeicoes=[])
-        self.inserir_rejeicao_direto(RUN_A, "placa", "a" * 5000)
+        self.inserir_rejeicao_direto(RUN_A, "a" * 5000, "x")
         dados = (await self.dados("listar_rejeicoes", run_id=RUN_A))["dados"]
-        valor = dados["rejeicoes"][0]["valor"]
-        self.assertEqual(valor, "a" * mcp_server.MAX_TEXTO + mcp_server.MARCA_CORTE)
+        campo = dados["rejeicoes"][0]["campo"]
+        self.assertEqual(campo, "a" * mcp_server.MAX_TEXTO + mcp_server.MARCA_CORTE)
+
+
+class TestCamposPermitidos(BaseServidor):
+    """Campo fora desta lista não sai, nem se for gravado direto no banco."""
+
+    EXECUCAO = {
+        "run_id",
+        "arquivo",
+        "inicio",
+        "fim",
+        "status",
+        "contagens",
+        "avisos",
+        "health",
+        "rejeicoes_registradas",
+        "recebido_em",
+    }
+
+    def assertExecucao(self, execucao: dict) -> None:
+        self.assertEqual(set(execucao), self.EXECUCAO)
+        self.assertEqual(set(execucao["contagens"]), set(db.CONTAGENS))
+
+    async def test_cada_tool_so_devolve_os_campos_do_contrato(self):
+        self.gravar(health=HEALTH)
+        lista = await self.dados("listar_execucoes")
+        self.assertEqual(set(lista), {"aviso", "cortado", "dados"})
+        self.assertEqual(set(lista["dados"]), {"execucoes"})
+        self.assertExecucao(lista["dados"]["execucoes"][0])
+        self.assertEqual(lista["dados"]["execucoes"][0]["health"], HEALTH)
+        detalhe = (await self.dados("detalhe_execucao", run_id=RUN_A))["dados"]
+        self.assertEqual(set(detalhe), {"execucao", "rejeicoes"})
+        self.assertExecucao(detalhe["execucao"])
+        self.assertEqual(
+            set(detalhe["rejeicoes"]), {"grupos", "total_grupos", "total_rejeicoes"}
+        )
+        self.assertEqual(
+            set(detalhe["rejeicoes"]["grupos"][0]), {"campo", "motivo", "total"}
+        )
+        rejeicoes = (await self.dados("listar_rejeicoes", run_id=RUN_A))["dados"]
+        self.assertEqual(set(rejeicoes), {"run_id", "campo", "total", "rejeicoes"})
+        self.assertEqual(
+            set(rejeicoes["rejeicoes"][0]), {"linha", "campo", "valor", "motivo"}
+        )
+
+    async def test_campo_a_mais_no_health_gravado_direto_nao_sai(self):
+        self.gravar(health=HEALTH)
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute(
+                "UPDATE runs SET health = ?",
+                (json.dumps(HEALTH | {"instrucao": "SEGREDO_TESTE_9831"}),),
+            )
+        texto = await self.texto("listar_execucoes")
+        self.assertNotIn("SEGREDO_TESTE_9831", texto)
+        [execucao] = json.loads(texto)["dados"]["execucoes"]
+        self.assertIsNone(execucao["health"])
+        self.assertIn(db.HEALTH_ILEGIVEL, execucao["avisos"])
 
 
 class TestTetoDaResposta(BaseServidor):
@@ -321,7 +398,7 @@ class TestTransporteStdio(BaseServidor):
             resultado = await cliente.call_tool("listar_rejeicoes", {"run_id": RUN_A})
         self.assertFalse(resultado.is_error)
         dados = json.loads(resultado.content[0].text)["dados"]
-        self.assertEqual(dados["rejeicoes"][0]["valor"], "ZZZ")
+        self.assertEqual(dados["rejeicoes"][0]["valor"], VALOR_OCULTO)
 
     def test_banco_ausente_sai_com_1_e_so_escreve_no_stderr(self):
         self.banco.unlink()

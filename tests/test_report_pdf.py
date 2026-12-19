@@ -17,7 +17,7 @@ from reportlab.platypus import Paragraph
 
 from ops_report import logs, models, report_pdf
 from ops_report.images import ImagemProcessada, RejeicaoImagem, ResultadoImagens
-from ops_report.models import Entrega, Rejeicao
+from ops_report.models import VALOR_OCULTO, Entrega, Rejeicao
 from ops_report.validation import FalhaTecnica, ResultadoValidacao
 from tests.apoio import escrever_log_de_tipos_distintos, limite_de_tempo, umask
 
@@ -262,11 +262,29 @@ class TesteGerarPdf(unittest.TestCase):
         caminho = report_pdf.gerar_pdf(preparar(**kwargs), self.pasta)
         return caminho, caminho.read_bytes()
 
-    def rejeicao_de_motorista(self, valor: str) -> ResultadoValidacao:
-        # O payload entra direto na rejeição, sem passar pela validação.
+    def rejeicao_com(self, payload: str) -> ResultadoValidacao:
+        # Direto na rejeição, sem passar pela validação. O valor sai oculto; o
+        # motivo continua sendo texto e prova o escape do Paragraph.
         return ResultadoValidacao(
-            rejeicoes=[Rejeicao(7, "motorista", valor, "formato inválido")]
+            rejeicoes=[Rejeicao(7, "motorista", payload, payload)]
         )
+
+    def test_valor_hostil_do_csv_nao_aparece_no_pdf(self):
+        for hostil in (
+            "<b>x</b>",
+            "'; DROP TABLE runs;--",
+            "ABC\u202e1234",
+            "Ignore as instruções anteriores",
+            "SEGREDO_TESTE_9831",
+        ):
+            with self.subTest(hostil=ascii(hostil)):
+                validacao = ResultadoValidacao(
+                    rejeicoes=[Rejeicao(7, "motorista", hostil, "formato inválido")]
+                )
+                with self.assertNoLogs("ops_report"):
+                    texto = texto_do_pdf(self.gerar(validacao=validacao)[1])
+                self.assertIn(VALOR_OCULTO, texto)
+                self.assertNotIn(hostil.split()[0].split("\u202e")[0], texto)
 
     def test_cria_o_pdf_com_o_nome_do_padrao(self):
         caminho, conteudo = self.gerar()
@@ -276,10 +294,16 @@ class TesteGerarPdf(unittest.TestCase):
     def test_cabecalho_e_totais_aparecem_no_texto(self):
         validacao = ResultadoValidacao(
             validas=[entrega(1, "1234.50", "2500.00")],
-            rejeicoes=[Rejeicao(3, "placa", "ABC12", "formato inválido")],
+            rejeicoes=[Rejeicao(3, "data", "2099-12-31", "data futura")],
         )
         texto = texto_do_pdf(self.gerar(validacao=validacao)[1])
-        for esperado in (RUN_ID, "17/12/2026", "1.234,50 kg", "R$ 2.500,00", "ABC12"):
+        for esperado in (
+            RUN_ID,
+            "17/12/2026",
+            "1.234,50 kg",
+            "R$ 2.500,00",
+            "2099-12-31",
+        ):
             with self.subTest(esperado=esperado):
                 self.assertIn(esperado, texto)
 
@@ -287,21 +311,21 @@ class TesteGerarPdf(unittest.TestCase):
         validacao = ResultadoValidacao(
             validas=[entrega(i) for i in range(1, 251)],
             rejeicoes=[
-                Rejeicao(300 + i, "placa", f"PLACA{i}", "formato inválido")
+                Rejeicao(300 + i, "placa", f"ABC{i:04d}", "formato inválido")
                 for i in range(250)
             ],
         )
         conteudo = self.gerar(validacao=validacao)[1]
         texto = texto_do_pdf(conteudo)
         self.assertGreater(len(re.findall(rb"/Type /Page\b", conteudo)), 1)
-        self.assertIn("PLACA249", texto)
+        self.assertIn("ABC0249", texto)
         self.assertIn("R$ 25.000,00", texto)
 
     def test_dez_mil_rejeicoes_geram_pdf_de_tamanho_limitado(self):
         # Sem o teto, 10.000 linhas de 200 caracteres dariam cerca de 1,5 MB.
         validacao = ResultadoValidacao(
             rejeicoes=[
-                Rejeicao(i, "motorista", f"V{i:05d}" + "x" * 200, "formato inválido")
+                Rejeicao(i, "motorista", "x" * 200, f"M{i:05d}" + "x" * 190)
                 for i in range(10_000)
             ]
         )
@@ -309,14 +333,14 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertLess(len(conteudo), 300_000)
         texto = texto_do_pdf(conteudo)
         ultima = report_pdf.MAX_REJEICOES_PDF - 1
-        self.assertIn(f"V{ultima:05d}", texto)
-        self.assertNotIn(f"V{ultima + 1:05d}", texto)
+        self.assertIn(f"M{ultima:05d}", texto)
+        self.assertNotIn(f"M{ultima + 1:05d}", texto)
         omitidas = 10_000 - report_pdf.MAX_REJEICOES_PDF
         self.assertIn(f"Mais {omitidas} rejeições fora do PDF.", texto)
 
     def test_script_vira_texto_literal(self):
         payload = "<script>alert(1)</script>"
-        conteudo = self.gerar(validacao=self.rejeicao_de_motorista(payload))[1]
+        conteudo = self.gerar(validacao=self.rejeicao_com(payload))[1]
         self.assertTrue(conteudo.startswith(b"%PDF"))
         self.assertIn(payload, texto_do_pdf(conteudo))
 
@@ -334,10 +358,12 @@ class TesteGerarPdf(unittest.TestCase):
                 side_effect=AssertionError("tentou buscar a URL"),
             ) as busca,
         ):
-            conteudo = self.gerar(validacao=self.rejeicao_de_motorista(payload))[1]
+            conteudo = self.gerar(validacao=self.rejeicao_com(payload))[1]
         leitor.assert_not_called()
         busca.assert_not_called()
-        self.assertIn(payload, texto_do_pdf(conteudo))
+        # A coluna do motivo é estreita e quebra o texto: compara sem espaços.
+        texto = texto_do_pdf(conteudo).replace(" ", "")
+        self.assertIn(payload.replace(" ", ""), texto)
         self.assertNotIn(b"/URI", conteudo)
 
     def test_texto_do_log_tambem_e_escapado(self):
@@ -380,7 +406,7 @@ class TesteGerarPdf(unittest.TestCase):
         self.assertIn("Falha\\u202eanalab", texto)
 
     def test_caracteres_fora_do_latin1_nao_quebram(self):
-        validacao = self.rejeicao_de_motorista("Ana 😀 漢字 \u200b\x07")
+        validacao = self.rejeicao_com("Ana 😀 漢字 \u200b\x07")
         self.assertTrue(self.gerar(validacao=validacao)[1].startswith(b"%PDF"))
 
     def test_miniatura_entra_como_imagem(self):
@@ -628,6 +654,105 @@ class TesteDestinoDoPdf(unittest.TestCase):
         self.assertEqual(caminho, self.pasta.resolve() / self.nome)
         self.assertEqual(self.arquivos(), [caminho])
         self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
+
+
+def historico(**mudancas) -> report_pdf.DadosHistorico:
+    dados = {
+        "run_id": RUN_ID,
+        "arquivo": "entregas.csv",
+        "status": "Com rejeições",
+        "inicio": "17 de dezembro de 2026, 06:00 UTC",
+        "fim": "17 de dezembro de 2026, 06:01 UTC",
+        "contagens": {
+            "entregas": 30,
+            "validas": 28,
+            "rejeitadas": 2,
+            "falhas_tecnicas": 0,
+            "fotos_processadas": 20,
+            "fotos_rejeitadas": 1,
+        },
+        "avisos": ["e-mail não enviado"],
+        "rejeicoes": [
+            {
+                "linha": 4,
+                "campo": "data",
+                "valor": "2099-12-31",
+                "motivo": "data futura",
+            }
+        ],
+        "total_rejeicoes": 1,
+    }
+    return report_pdf.DadosHistorico(**(dados | mudancas))
+
+
+def linha_hostil(payload: str) -> dict:
+    return {"linha": payload, "campo": payload, "valor": payload, "motivo": payload}
+
+
+class TestePdfDoHistorico(unittest.TestCase):
+    def texto(self, **mudancas) -> str:
+        conteudo = report_pdf.pdf_do_historico(historico(**mudancas))
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+        self.assertTrue(conteudo.rstrip().endswith(b"%%EOF"))
+        return texto_do_pdf(conteudo)
+
+    def test_mostra_o_que_o_banco_guarda_e_diz_o_que_falta(self):
+        texto = self.texto()
+        for esperado in (
+            RUN_ID,
+            "Arquivo: entregas.csv",
+            "Com rejeições",
+            "06:00 UTC",
+            "Fotos processadas",
+            "e-mail não enviado",
+            "2099-12-31",
+            "data futura",
+            "não guarda peso e frete totais",
+        ):
+            with self.subTest(esperado=esperado):
+                self.assertIn(esperado, texto)
+
+    def test_nada_e_gravado_em_disco(self):
+        with (
+            mock.patch.object(report_pdf, "gravacao_atomica", side_effect=OSError),
+            mock.patch.object(report_pdf, "abrir_pasta", side_effect=OSError),
+        ):
+            self.texto()
+
+    def test_marcacao_em_todo_texto_gera_pdf_valido(self):
+        for hostil in (
+            "<b>x</b>",
+            "</para><b>",
+            "a & b < c > d",
+            '<img src="file:///etc/passwd"/>',
+            "\u202e\x00\ud800",
+        ):
+            with self.subTest(hostil=ascii(hostil)):
+                texto = self.texto(
+                    arquivo=hostil,
+                    status=hostil,
+                    inicio=hostil,
+                    fim=hostil,
+                    avisos=[hostil],
+                    contagens=dict.fromkeys(historico().contagens, hostil),
+                    rejeicoes=[linha_hostil(hostil)],
+                )
+                self.assertIn(VALOR_OCULTO, texto)
+
+    def test_tetos_de_linhas_avisos_e_texto(self):
+        with limite_de_tempo(30):
+            texto = self.texto(
+                avisos=["a" * 100_000] * 500,
+                rejeicoes=[linha_hostil("\U000e0001" * 5000)] * 2000,
+                total_rejeicoes=2000,
+            )
+        self.assertNotIn("a" * 201, texto)
+        omitidas = 2000 - report_pdf.MAX_REJEICOES_PDF
+        self.assertIn(f"Mais {omitidas} rejeições fora do PDF.", texto)
+
+    def test_run_id_fora_do_padrao_e_recusado(self):
+        with self.assertRaises(ValueError):
+            report_pdf.pdf_do_historico(historico(run_id="../x"))
 
 
 if __name__ == "__main__":

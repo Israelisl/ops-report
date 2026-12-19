@@ -907,6 +907,54 @@ def violacoes_gitleaksignore(texto: str, existe) -> list[str]:
     return achados
 
 
+# Quem só mostra o histórico: do módulo db, usa só o que está nesta lista.
+SO_LEITURA = ("web/painel.py", "mcp_server.py")
+LEITURA_DO_BANCO = frozenset(
+    {
+        "MAX_GRUPOS",
+        "MAX_LIMITE",
+        "agrupar_rejeicoes",
+        "buscar_execucao",
+        "conectar_leitura",
+        "contar_por_status",
+        "execucoes_recentes",
+        "inteiro_lido",
+        "listar_execucoes",
+        "resumir_execucoes",
+    }
+)
+
+
+def violacoes_so_leitura(arquivo: str, fonte: str) -> list[str]:
+    """Painel e MCP só leem: nada de db fora da lista, sqlite3.connect nem SQL."""
+    achados = []
+    for no in ast.walk(ast.parse(fonte)):
+        uso = None
+        if isinstance(no, ast.ImportFrom):
+            if no.module == "ops_report.web.db":
+                uso = "from ops_report.web.db import"
+            elif no.module == "sqlite3":
+                uso = "from sqlite3 import"
+            elif no.module == "ops_report.web" and any(
+                a.name == "db" and a.asname for a in no.names
+            ):
+                uso = "db com outro nome"
+        elif isinstance(no, ast.Import):
+            if any(a.name == "ops_report.web.db" or a.asname for a in no.names):
+                uso = "import com outro nome"
+        elif isinstance(no, ast.Attribute):
+            nome = _nome(no)
+            if nome.startswith("db.") and nome[3:] not in LEITURA_DO_BANCO:
+                uso = nome
+            elif nome == "sqlite3.connect" or no.attr.startswith("execute"):
+                uso = nome or no.attr
+        elif isinstance(no, ast.Call) and _nome(no.func) == "getattr":
+            uso = "getattr"
+        if uso:
+            achados.append(f"{arquivo}:{no.lineno}: painel só lê ({uso})")
+    return achados
+
+
 def _existe_no_git(commit: str, arquivo: str) -> bool:
     resultado = subprocess.run(  # nosec B603 B607
         ["git", "cat-file", "-e", f"{commit}:{arquivo}"],
@@ -920,6 +968,12 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
     def test_codigo_do_pacote_respeita_as_regras(self):
         achados = violacoes_do_pacote(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_painel_e_mcp_so_leem(self):
+        for nome in SO_LEITURA:
+            fonte = (PACOTE / nome).read_text("utf-8")
+            self.assertEqual(violacoes_so_leitura(nome, fonte), [])
+            self.assertIn("db.conectar_leitura(", fonte)
 
     def test_templates_do_pacote_respeitam_as_regras(self):
         achados = violacoes_da_interface(PACOTE)
@@ -1603,6 +1657,32 @@ def rotas_que_gravam(app) -> list[str]:
     ]
 
 
+class TestePainelSoLe(unittest.TestCase):
+    def test_escrita_no_banco_e_acusada(self):
+        for fonte in (
+            "db.conectar(banco)",
+            "db.gravar_relatorio(c, r, h)",
+            "db.preparar_banco(banco)",
+            "db.SQL_INSERIR_RUN",
+            "f = db.gravar_relatorio",
+            "getattr(db, 'conectar')(banco)",
+            "from ops_report.web.db import conectar",
+            "from ops_report.web import db as banco",
+            "import ops_report.web.db",
+            "sqlite3.connect('x')",
+            "from sqlite3 import connect",
+            "conexao().execute('DELETE FROM runs')",
+            "conexao().executescript('x')",
+        ):
+            with self.subTest(fonte=fonte):
+                achados = violacoes_so_leitura("x.py", fonte)
+                self.assertTrue(achados)
+                self.assertIn("painel só lê", achados[0])
+        self.assertEqual(
+            violacoes_so_leitura("x.py", "db.listar_execucoes(conexao(), 1, 0)"), []
+        )
+
+
 class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
     """Sem rota de escrita, CSRF não se aplica ao painel (ver AGENTS.md)."""
 
@@ -1618,6 +1698,7 @@ class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
                 "/painel/",
                 "/painel/sair",
                 "/painel/execucoes/<run_id>",
+                "/painel/execucoes/<run_id>/pdf",
                 "/painel/static/<path:filename>",
             },
         )

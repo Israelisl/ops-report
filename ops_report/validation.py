@@ -11,10 +11,15 @@ from typing import TextIO
 
 from ops_report.arquivos import ArquivoRecusado, abrir_arquivo_comum
 from ops_report.models import (
+    ID,
+    NF,
+    NUMERO,
     STATUS_PERMITIDOS,
     TAMANHO_VALOR_REJEICAO,
     Entrega,
     Rejeicao,
+    data_valida,
+    placa_valida,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,12 +48,6 @@ TAMANHO_MAXIMO = {
     "foto_comprovante": 100,
 }
 
-ID = re.compile(r"[1-9][0-9]{0,8}")
-DATA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-PLACA_ANTIGA = re.compile(r"[A-Z]{3}[0-9]{4}")
-PLACA_MERCOSUL = re.compile(r"[A-Z]{3}[0-9][A-Z][0-9]{2}")
-NF = re.compile(r"[0-9]{9}")
-NUMERO = re.compile(r"-?[0-9]{1,10}\.[0-9]{2}")
 STATUS = re.compile(r"[a-z_]{1,20}")
 FOTO = re.compile(r"[A-Za-z0-9_-]{1,63}\.(?:jpg|jpeg|png)")
 # Letra é qualquer caractere de palavra que não seja dígito nem "_", o que inclui
@@ -85,24 +84,14 @@ class ResultadoValidacao:
         return len({rejeicao.linha for rejeicao in self.rejeicoes})
 
 
-def _data_existe(valor: str) -> bool:
-    try:
-        date.fromisoformat(valor)
-    except ValueError:
-        return False
-    return True
-
-
 def _formato_valido(campo: str, valor: str) -> bool:
     match campo:
         case "id":
             return bool(ID.fullmatch(valor))
         case "data":
-            return bool(DATA.fullmatch(valor)) and _data_existe(valor)
+            return data_valida(valor)
         case "placa":
-            return bool(
-                PLACA_ANTIGA.fullmatch(valor) or PLACA_MERCOSUL.fullmatch(valor)
-            )
+            return placa_valida(valor)
         case "motorista":
             return len(valor) >= 2 and bool(MOTORISTA.fullmatch(valor))
         case "origem" | "destino":

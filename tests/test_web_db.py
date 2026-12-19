@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from ops_report.arquivos import ArquivoRecusado
+from ops_report.models import VALOR_OCULTO
 from ops_report.web import db
 from ops_report.web.relatorio import MAX_AVISOS, MAX_TEXTO
 
@@ -17,6 +18,7 @@ PAYLOAD_SQL = "x'); DROP TABLE runs; --"
 def relatorio(run_id: str = "20261218T100000Z-0123abcd", **mudancas) -> dict:
     dados = {
         "run_id": run_id,
+        "arquivo": "entregas.csv",
         "inicio": "2026-12-18T10:00:00Z",
         "fim": "2026-12-18T10:01:00Z",
         "status": "concluido_com_rejeicoes",
@@ -78,6 +80,49 @@ class TestPrepararBanco(BaseBanco):
         db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
         db.preparar_banco(self.banco)
         self.assertEqual(len(db.listar_execucoes(self.conexao(), 10, 0)), 1)
+
+    def banco_na_versao_1(self) -> sqlite3.Connection:
+        self.pasta.mkdir(mode=0o700)
+        self.banco.touch(mode=0o600)
+        conexao = self.conexao()
+        conexao.executescript(db.MIGRACOES[1])
+        conexao.execute(
+            "INSERT INTO runs VALUES (1, '20261218T100000Z-0123abcd',"
+            " '2026-12-18T10:00:00Z', '2026-12-18T10:01:00Z', 'concluido',"
+            " 3, 3, 0, 0, 0, 0, '[]', NULL, '2026-12-18T10:02:00Z')"
+        )
+        return conexao
+
+    def test_migra_da_versao_1_sem_perder_execucoes(self):
+        self.banco_na_versao_1()
+        db.preparar_banco(self.banco)
+        db.gravar_relatorio(self.conexao(), relatorio("20261219T100000Z-0123abcd"), "x")
+        self.assertEqual(
+            [e["arquivo"] for e in db.listar_execucoes(self.conexao(), 10, 0)],
+            ["entregas.csv", None],
+        )
+
+    def test_leitura_de_banco_ainda_na_versao_1_fica_sem_arquivo(self):
+        self.banco_na_versao_1()
+        with contextlib.closing(db.conectar_leitura(self.banco)) as leitura:
+            self.assertIsNone(db.listar_execucoes(leitura, 10, 0)[0]["arquivo"])
+
+    def test_nome_de_arquivo_gravado_direto_sai_oculto(self):
+        conexao = self.preparado()
+        db.gravar_relatorio(conexao, relatorio(), "x")
+        for hostil in (
+            "<b>x</b>.csv",
+            "'; DROP TABLE runs;--",
+            "a\u202evsc.csv",
+            "Ignore as instruções anteriores.csv",
+            "../../etc/passwd",
+            "x" * 5000 + ".csv",
+            b"entregas.csv",
+        ):
+            with self.subTest(hostil=ascii(hostil[:20])):
+                conexao.execute("UPDATE runs SET arquivo = ?", (hostil,))
+                execucao = db.listar_execucoes(conexao, 1, 0)[0]
+                self.assertEqual(execucao["arquivo"], VALOR_OCULTO)
 
     def test_banco_de_versao_mais_nova_e_recusado(self):
         self.preparado().execute("PRAGMA user_version = 99")
@@ -310,11 +355,11 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         self.assertEqual(
             db.resumir_execucoes(conexao),
-            {"total": 0, "falhas": 0, "rejeicoes": 0, "ultima": None},
+            {"total": 0, "ultima": None},
         )
         self.assertEqual(db.contar_por_status(conexao), {})
 
-    def test_resumo_soma_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
+    def test_resumo_conta_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
         conexao = self.preparado()
         gravar_varios(
             conexao,
@@ -327,8 +372,6 @@ class TestResumoEContagem(BaseBanco):
             db.resumir_execucoes(conexao),
             {
                 "total": 4,
-                "falhas": 1,
-                "rejeicoes": 7,
                 # A última gravada, não o maior texto de início.
                 "ultima": "2026-12-18T08:00:00Z",
             },
@@ -348,7 +391,6 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         inserir_status_direto(conexao, PAYLOAD_SQL)
         self.assertEqual(db.contar_por_status(conexao), {PAYLOAD_SQL: 1})
-        self.assertEqual(db.resumir_execucoes(conexao)["falhas"], 0)
         tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
@@ -356,11 +398,8 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         inserir_status_direto(conexao, "concluido", "muitas")
         inserir_status_direto(conexao, "concluido", -5)
-        self.assertEqual(db.resumir_execucoes(conexao)["rejeicoes"], 0)
-
-    def test_resumo_usa_sql_constante_com_parametro(self):
-        self.assertNotIn("'falha'", db.SQL_RESUMO)
-        self.assertIn("?", db.SQL_RESUMO)
+        problemas = [e["problemas"] for e in db.execucoes_recentes(conexao, 9)]
+        self.assertEqual(problemas, [0, 0])
 
 
 class TestListagemPorStatus(BaseBanco):
@@ -569,6 +608,48 @@ class TestJsonAdulterado(BaseBanco):
         )
 
 
+class TestConexaoDeGravacao(BaseBanco):
+    def gravacao(self) -> sqlite3.Connection:
+        self.preparado()
+        return self.enterContext(contextlib.closing(db.conectar_gravacao(self.banco)))
+
+    def test_grava_recusa_repetido_e_desfaz_com_o_autorizador_ligado(self):
+        conexao = self.gravacao()
+        db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        with self.assertRaises(db.RunIdRepetido):
+            db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        self.assertFalse(conexao.in_transaction)
+        with contextlib.closing(db.conectar_leitura(self.banco)) as leitura:
+            [execucao] = db.listar_execucoes(leitura, 10, 0)
+        self.assertEqual(execucao["rejeicoes_registradas"], 1)
+
+    def test_autorizador_so_deixa_inserir_no_historico(self):
+        conexao = self.gravacao()
+        db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        outro = self.pasta / "outro.db"
+        for comando in (
+            "UPDATE runs SET status = 'falha'",
+            "DELETE FROM runs",
+            "DROP TABLE runs",
+            "CREATE TABLE x (a)",
+            "CREATE TRIGGER t AFTER INSERT ON runs BEGIN DELETE FROM runs; END",
+            "ALTER TABLE runs ADD COLUMN x",
+            "INSERT INTO sqlite_sequence VALUES ('a', 1)",
+            f"ATTACH '{outro}' AS outro",
+            "DETACH main",
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA writable_schema = ON",
+            f"VACUUM INTO '{outro}'",
+            "SELECT sql FROM sqlite_master",
+            "SELECT load_extension('x')",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaises(sqlite3.DatabaseError):
+                    conexao.execute(comando).fetchall()
+        self.assertFalse(outro.exists())
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0)), 1)
+
+
 class TestConexaoDeLeitura(BaseBanco):
     def leitura(self) -> sqlite3.Connection:
         return self.enterContext(contextlib.closing(db.conectar_leitura(self.banco)))
@@ -578,19 +659,81 @@ class TestConexaoDeLeitura(BaseBanco):
         execucoes = db.listar_execucoes(self.leitura(), 10, 0)
         self.assertEqual([e["run_id"] for e in execucoes], [relatorio()["run_id"]])
 
+    def sem_autorizador(self) -> sqlite3.Connection:
+        """Desliga a terceira camada para provar que as outras duas existem."""
+        conexao = self.leitura()
+        conexao.set_authorizer(None)
+        return conexao
+
     def test_insert_falha_com_query_only(self):
         self.preparado()
-        conexao = self.leitura()
+        conexao = self.sem_autorizador()
         self.assertEqual(conexao.execute("PRAGMA query_only").fetchone()[0], 1)
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
-            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 13)
+            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 14)
 
     def test_insert_falha_pelo_mode_ro_mesmo_sem_query_only(self):
         self.preparado()
-        conexao = self.leitura()
+        conexao = self.sem_autorizador()
         conexao.execute("PRAGMA query_only = OFF")
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
             conexao.execute("DELETE FROM runs")
+
+    def test_attach_passa_pelas_duas_primeiras_camadas(self):
+        """O motivo do autorizador: sem ele, outro arquivo é aberto."""
+        self.preparado()
+        conexao = self.sem_autorizador()
+        conexao.execute("ATTACH ':memory:' AS outro")
+        self.assertIn("outro", [b[1] for b in conexao.execute("PRAGMA database_list")])
+
+    def test_autorizador_recusa_tudo_que_nao_e_leitura_do_historico(self):
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        outro = self.pasta / "outro.db"
+        conexao = self.leitura()
+        for comando in (
+            "INSERT INTO rejections VALUES (9, 'x', 1, 'a', 'b', 'c')",
+            "UPDATE runs SET status = 'falha'",
+            "DELETE FROM runs",
+            "DROP TABLE runs",
+            "CREATE TABLE x (a)",
+            "CREATE TEMP TABLE x (a)",
+            "ALTER TABLE runs ADD COLUMN x",
+            f"ATTACH '{outro}' AS outro",
+            "ATTACH ':memory:' AS outro",
+            "DETACH main",
+            "PRAGMA query_only = OFF",
+            "PRAGMA user_version = 9",
+            "PRAGMA journal_mode = DELETE",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA query_only",
+            "VACUUM",
+            f"VACUUM INTO '{outro}'",
+            "REINDEX",
+            "BEGIN IMMEDIATE",
+            "SELECT sql FROM sqlite_master",
+            "SELECT load_extension('x')",
+            "SELECT hex(randomblob(9)) FROM runs",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaises(sqlite3.DatabaseError) as recusa:
+                    conexao.execute(comando).fetchall()
+                self.assertRegex(
+                    str(recusa.exception), "not authorized|prohibited|denied"
+                )
+        self.assertFalse(outro.exists())
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0)), 1)
+
+    def test_toda_consulta_de_leitura_passa_pelo_autorizador(self):
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        conexao, run_id = self.leitura(), relatorio()["run_id"]
+        self.assertTrue(db.listar_execucoes(conexao, 1, 0, "concluido_com_rejeicoes"))
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        self.assertTrue(db.contar_por_status(conexao))
+        self.assertTrue(db.agrupar_rejeicoes(conexao, run_id, 9)["grupos"])
+        for filtro in ((), ("placa",), ("placa", "placa inválida")):
+            with self.subTest(filtro=filtro):
+                execucao = db.buscar_execucao(conexao, run_id, 10, 0, *filtro)
+                self.assertEqual(len(execucao["rejeicoes"]), 1)
 
     def test_nao_cria_banco_que_falta(self):
         self.pasta.mkdir()

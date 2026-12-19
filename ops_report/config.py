@@ -28,11 +28,13 @@ EMAIL = re.compile(rf"[A-Za-z0-9._%+-]{{1,64}}@{ROTULO}(?:\.{ROTULO}){{1,126}}")
 # caracteres. Só ASCII, então compará-lo em bytes nunca falha por encoding.
 TOKEN_API = re.compile(r"[A-Za-z0-9_-]{32,256}")
 BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
+BANCO_DEMO = BANCO_PADRAO.with_name("demo.db")
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
 # Menor que o da API: o navegador repete a senha do painel a cada pedido,
 # então quem erra é uma pessoa digitando ou alguém tentando adivinhar.
 LIMITE_401_PAINEL_PADRAO = "5 per minute"
+LIMITE_PDF_PADRAO = "10 per minute"
 PORTA_API_PADRAO = 5000
 API_URL_PADRAO = "http://127.0.0.1:5000"
 MAX_URL = 2048
@@ -96,6 +98,7 @@ class ConfigAPI:
     limite_geral: str = LIMITE_GERAL_PADRAO
     limite_401: str = LIMITE_401_PADRAO
     limite_401_painel: str = LIMITE_401_PAINEL_PADRAO
+    limite_pdf: str = LIMITE_PDF_PADRAO
     porta: int = PORTA_API_PADRAO
     # Sem senha, o painel fica desligado; a API segue de pé.
     senha_painel: str | None = field(default=None, repr=False)

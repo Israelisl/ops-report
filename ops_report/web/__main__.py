@@ -5,6 +5,8 @@ sem prazo; o waitress fecha conexão parada, limita quantas ficam abertas e
 recusa cabeçalho e corpo grandes antes de chegar ao Flask.
 """
 
+import argparse
+import dataclasses
 import logging
 import sys
 from pathlib import Path
@@ -13,7 +15,7 @@ import waitress
 from flask import Flask, Response, request
 
 from ops_report.arquivos import ArquivoRecusado
-from ops_report.config import CAMINHO_ENV, ConfigInvalida, carregar_api
+from ops_report.config import BANCO_PADRAO, CAMINHO_ENV, ConfigInvalida, carregar_api
 from ops_report.web.app import MAX_CORPO, create_app
 from ops_report.web.db import BancoInvalido
 
@@ -48,7 +50,12 @@ def registrar_pedidos(app: Flask) -> Flask:
     return app
 
 
-def main(env: Path = CAMINHO_ENV) -> int:
+def main(env: Path = CAMINHO_ENV, argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m ops_report.web")
+    parser.add_argument(
+        "--banco", type=Path, default=BANCO_PADRAO, help="arquivo do histórico"
+    )
+    args = parser.parse_args([] if argv is None else argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
@@ -57,6 +64,7 @@ def main(env: Path = CAMINHO_ENV) -> int:
     except ConfigInvalida as erro:
         print(f"configuração inválida: {erro}", file=sys.stderr)
         return 1
+    config = dataclasses.replace(config, banco=args.banco)
     try:
         app = create_app(config)
     except ArquivoRecusado as erro:
@@ -72,4 +80,4 @@ def main(env: Path = CAMINHO_ENV) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(argv=sys.argv[1:]))

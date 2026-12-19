@@ -49,6 +49,27 @@ class TestValidarRelatorio(unittest.TestCase):
         dados["rejeicoes"][0]["sql"] = "x"
         self.recusa(dados)
 
+    def test_nome_de_arquivo_fora_do_padrao_e_recusado_e_sem_ele_e_aceito(self):
+        for arquivo in (
+            "../entregas.csv",
+            "/tmp/entregas.csv",
+            "entregas.exe",
+            "a b.csv",
+            "a\u202e.csv",
+            "<b>.csv",
+            "entregas.csv\n",
+            "x" * 61 + ".csv",
+            "",
+            7,
+        ):
+            with self.subTest(arquivo=arquivo):
+                self.assertEqual(
+                    self.recusa(relatorio(arquivo=arquivo)), "arquivo inválido"
+                )
+        dados = relatorio()
+        del dados["arquivo"]
+        self.assertIsNone(validar_relatorio(dados)["arquivo"])
+
     def test_run_id_fora_do_padrao_e_recusado(self):
         for run_id in (
             "../../etc",

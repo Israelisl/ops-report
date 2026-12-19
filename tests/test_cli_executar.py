@@ -279,6 +279,7 @@ class TesteEnvioParaApi(BaseExecutar):
         relatorio = self.relatorio_enviado()
         resumo = self.resumo()
         self.assertEqual(relatorio["run_id"], resumo["run_id"])
+        self.assertEqual(relatorio["arquivo"], "entregas.csv")
         self.assertEqual(relatorio["contagens"], resumo["contagens"])
         self.assertEqual(relatorio["status"], models.STATUS_REJEICOES)
         self.assertGreater(len(relatorio["rejeicoes"]), 0)

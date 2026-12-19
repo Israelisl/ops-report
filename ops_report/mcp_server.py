@@ -1,8 +1,9 @@
 """Servidor MCP somente leitura sobre o histórico das execuções.
 
 Lê o mesmo SQLite que a API grava, por uma conexão mode=ro com query_only.
-Todo texto lido do banco é dado não confiável: sai neutralizado, com teto e
-dentro de um envelope que avisa que não é instrução.
+Todo texto lido do banco é dado não confiável: o valor rejeitado passa por
+exibir_valor, e o resto sai neutralizado, com teto e dentro de um envelope que
+avisa que não é instrução.
 """
 
 import argparse
@@ -20,7 +21,7 @@ from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
 from ops_report.config import BANCO_PADRAO
-from ops_report.models import RUN_ID, texto_visivel
+from ops_report.models import RUN_ID, exibir_valor, texto_visivel
 from ops_report.validation import COLUNAS
 from ops_report.web import db
 
@@ -158,7 +159,7 @@ def criar_servidor(banco: Path) -> MCPServer:
 
     @servidor.tool(annotations=SOMENTE_LEITURA, structured_output=False)
     def listar_execucoes(limite: int = LIMITE_PADRAO) -> str:
-        """Execuções mais recentes primeiro (limite de 1 a 50), com status e contagens."""
+        """Execuções mais recentes primeiro (limite de 1 a 50): arquivo, status e contagens."""
         limite = _limite(limite)
         with _leitura(banco) as conexao:
             execucoes = db.listar_execucoes(conexao, limite, 0)
@@ -201,7 +202,10 @@ def criar_servidor(banco: Path) -> MCPServer:
                 "run_id": run_id,
                 "campo": campo,
                 "total": execucao["rejeicoes_registradas"],
-                "rejeicoes": execucao["rejeicoes"],
+                "rejeicoes": [
+                    r | {"valor": exibir_valor(r["campo"], r["valor"])}
+                    for r in execucao["rejeicoes"]
+                ],
             }
         )
         return _resposta(dados, dados["rejeicoes"])

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block titulo %}Execução {{ e.run_id }}{% endblock %}
+{% block titulo %}{{ e|rotulo_execucao }}, {{ e.inicio|curta }}{% endblock %}
 {% block conteudo %}
 <p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
-<h1 class="titulo-detalhe">Execução <span class="mono run-id">{{ e.run_id }}</span></h1>
-<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></p>
+<h1 class="titulo-detalhe">{{ e|rotulo_execucao }}</h1>
+<p class="identificador secundario">Execução <span class="mono">{{ e.run_id }}</span></p>
+<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span> <a class="baixar" href="{{ url_for('painel.pdf', run_id=e.run_id) }}" download>Baixar PDF</a></p>
 
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">Resumo</h2>
@@ -34,15 +35,19 @@
 {% if limitada %}
 <p class="aviso-limite">Lista limitada a {{ max_rejeicoes }} rejeições.</p>
 {% endif %}
+{% if oculto %}
+<p class="nota-oculto secundario">“(conteúdo oculto)” marca texto livre ou valor fora do formato do campo. O original está na linha indicada do CSV.</p>
+{% endif %}
 <div class="rejeicoes">
+{% macro barra(g) %}<svg class="grupo-barra" viewBox="0 0 {{ largura_barra }} 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ g.largura }}" height="4"/></svg>{% endmacro %}
 {% if grupos %}
 <div class="painel-grupos">
 <h3 id="titulo-grupos">Por campo e motivo</h3>
 <ul class="grupos" aria-labelledby="titulo-grupos">
 <li><a class="grupo" href="{{ link(e.run_id, none) }}"{% if not grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
 {% for g in grupos %}
-{% if g.codigo %}<li><a class="grupo" href="{{ link(e.run_id, g.codigo) }}"{% if g is sameas grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g is sameas grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span></a></li>
-{% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span></span></li>
+{% if g.codigo %}<li><a class="grupo" href="{{ link(e.run_id, g.codigo) }}"{% if g is sameas grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> {% if g is sameas grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ g.total|milhar }}</span>{{ barra(g) }}</a></li>
+{% else %}<li><span class="grupo grupo-sem-link"><span class="grupo-campo mono">{{ g.campo|visivel }}</span> <span class="grupo-motivo">{{ g.motivo|visivel }}</span> <span class="chip-contagem">{{ g.total|milhar }}</span>{{ barra(g) }}</span></li>
 {% endif %}
 {% endfor %}
 </ul>
@@ -52,7 +57,7 @@
 {% if e.rejeicoes %}
 <div id="tabela-rejeicoes">
 <table class="tabela tabela-rejeicoes">
-<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if grupo_atual %} no campo {{ grupo_atual.campo|visivel }}, motivo {{ grupo_atual.motivo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV. Página {{ pagina }}.</caption>
+<caption>{{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}{% if grupo_atual %} no campo {{ grupo_atual.campo|visivel }}, motivo {{ grupo_atual.motivo|visivel }}{% elif e.rejeicoes_registradas == 1 %} registrada{% else %} registradas{% endif %}, por linha do CSV.</caption>
 <thead>
 <tr>
 <th scope="col" class="numero">Linha</th>
@@ -66,7 +71,7 @@
 <tr>
 <td class="numero">{{ r.linha }}</td>
 <td class="mono">{{ r.campo|visivel }}</td>
-<td class="mono valor">{% if r.valor %}{{ r.valor|visivel }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
+<td class="mono valor">{% if r.valor %}{{ r.valor }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
 <td class="motivo">{{ r.motivo|visivel }}</td>
 </tr>
 {% endfor %}
@@ -74,8 +79,9 @@
 </table>
 {% set codigo_atual = grupo_atual.codigo if grupo_atual else none %}
 <nav class="paginacao" aria-label="Páginas de rejeições">
+<p class="pagina-atual secundario">Página {{ pagina|milhar }} de {{ paginas|milhar }} · {{ e.rejeicoes_registradas|milhar }} {% if e.rejeicoes_registradas == 1 %}rejeição{% else %}rejeições{% endif %}</p>
 {% if pagina > 1 %}<a href="{{ link(e.run_id, codigo_atual, pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ link(e.run_id, codigo_atual, proxima) }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina < paginas %}<a href="{{ link(e.run_id, codigo_atual, pagina + 1) }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 </div>
 {% else %}

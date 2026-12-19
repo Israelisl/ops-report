@@ -1,7 +1,9 @@
 """Painel do histórico: HTML somente leitura sobre o banco da API.
 
-Protegido por HTTP Basic (usuário fixo, senha do .env). Todo texto do banco
-veio do CSV e é dado não confiável: sai só pelo autoescape do Jinja.
+Protegido por HTTP Basic (usuário fixo, senha do .env). O banco é aberto só por
+db.conectar_leitura: nem um erro de código aqui consegue gravar. Todo texto do banco
+veio do CSV e é dado não confiável: o valor rejeitado passa por exibir_valor, e
+tudo sai pelo autoescape do Jinja.
 """
 
 import base64
@@ -9,13 +11,17 @@ import binascii
 import hashlib
 import hmac
 import logging
-from datetime import datetime
 import re
 import sqlite3
+import threading
+from datetime import UTC, datetime
 
+import limits
 from flask import Blueprint, Response, abort, g, render_template, request, url_for
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
-from ops_report.config import ConfigAPI
+from ops_report.config import BANCO_DEMO, ConfigAPI
 from ops_report.models import (
     FORMATO_HORARIO_UTC,
     RUN_ID,
@@ -23,8 +29,11 @@ from ops_report.models import (
     STATUS_CONCLUIDO,
     STATUS_FALHA,
     STATUS_REJEICOES,
+    VALOR_OCULTO,
+    exibir_valor,
     texto_visivel,
 )
+from ops_report.report_pdf import MAX_REJEICOES_PDF, DadosHistorico, pdf_do_historico
 from ops_report.web import db
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 
@@ -41,6 +50,7 @@ MENSAGENS = {
     405: "Método não permitido",
     429: "Muitas tentativas. Aguarde um minuto e tente de novo.",
     500: "Erro interno",
+    503: "Já há um PDF em geração. Tente de novo em instantes.",
 }
 POR_PAGINA = 20
 MAX_PAGINA = 100_000
@@ -53,6 +63,8 @@ ROTULOS_STATUS = {
     STATUS_REJEICOES: "Com rejeições",
     STATUS_FALHA: "Falha técnica",
 }
+STATUS_DESCONHECIDO = "Status desconhecido"
+SEM_ARQUIVO = "Arquivo não informado"
 # Classe do selo: verde, neutro (ícone de informação), âmbar e vermelho.
 CLASSES_STATUS = {
     STATUS_CONCLUIDO: "sucesso",
@@ -61,6 +73,17 @@ CLASSES_STATUS = {
     STATUS_FALHA: "erro",
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
+# Caminho relativo: o absoluto mostraria o usuário e a pasta da máquina.
+COMANDOS_DEMO = (
+    "python -m ops_report.web.demo\n"
+    f"python -m ops_report.web --banco data/{BANCO_DEMO.name}"
+)
+# Execuções no gráfico e em cada lado da comparação.
+JANELA = 30
+# Gráfico: medidas do viewBox; o SVG estica até a largura da página.
+PASSO_GRAFICO = 20
+ALTURA_GRAFICO = 120
+ESCALAS_GRAFICO = (5, 10, 25, 50, 100)
 REJEICOES_POR_PAGINA = db.MAX_LIMITE
 # Barra de proporção da lista: largura em px, inteira, calculada aqui (a CSP
 # não deixa usar style=""; o SVG recebe width como atributo).
@@ -137,6 +160,11 @@ def numero_da_pagina() -> int:
     return int(valor)
 
 
+def numero_de_paginas(total: int, por_pagina: int) -> int:
+    """Páginas para o total, arredondando para cima; lista vazia tem uma."""
+    return max(1, -(-total // por_pagina))
+
+
 def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
     """Divide LARGURA_BARRA pelas três partes em inteiros que somam o total.
 
@@ -161,10 +189,105 @@ def larguras_barra(validas: object, rejeitadas: object, falhas: object) -> dict:
     return dict(zip(PARTES_BARRA, larguras))
 
 
+def largura_do_grupo(total: object, maior: object) -> int:
+    """Barra do grupo na escala do maior deles; grupo presente ganha ao menos 1."""
+    total, maior = db.inteiro_lido(total), db.inteiro_lido(maior)
+    if not total or not maior:
+        return 0
+    return max(1, min(total, maior) * LARGURA_BARRA // maior)
+
+
 def percentual(parte: int, total: int) -> str:
     """Uma casa decimal com vírgula: 1 de 3 vira 33,3%; total zero vira 0,0%."""
     valor = parte * 100 / total if total else 0.0
     return f"{valor:.1f}%".replace(".", ",")
+
+
+def variacao(agora: tuple[int, int], antes: tuple[int, int]) -> str:
+    """Diferença entre duas proporções (parte, total), em pontos percentuais.
+
+    Sem base num dos lados não há o que comparar, e o texto diz isso.
+    """
+    if not agora[1] or not antes[1]:
+        return "sem período anterior para comparar"
+    pontos = round(agora[0] * 100 / agora[1] - antes[0] * 100 / antes[1], 1)
+    if not pontos:
+        return "igual ao período anterior"
+    sinal = "+" if pontos > 0 else "\u2212"
+    return f"{sinal}{abs(pontos):.1f} p.p. em relação às anteriores".replace(
+        ".", ",", 1
+    )
+
+
+def metricas(recentes: list[dict]) -> dict:
+    """Últimas JANELA execuções comparadas com as JANELA de antes delas."""
+
+    def somar(execucoes: list[dict]) -> tuple[tuple[int, int], tuple[int, int]]:
+        falhas = sum(e["status"] == STATUS_FALHA for e in execucoes)
+        problemas = sum(e["problemas"] for e in execucoes)
+        entregas = sum(e["entregas"] for e in execucoes)
+        return (problemas, entregas), (falhas, len(execucoes))
+
+    atuais, anteriores = recentes[-JANELA:], recentes[:-JANELA]
+    problemas, falhas = somar(atuais)
+    problemas_antes, falhas_antes = somar(anteriores)
+    return {
+        "n": len(atuais),
+        "problemas": percentual(*problemas),
+        "n_entregas": problemas[1],
+        "variacao_problemas": variacao(problemas, problemas_antes),
+        "falhas": percentual(*falhas),
+        "variacao_falhas": variacao(falhas, falhas_antes),
+    }
+
+
+def grafico(execucoes: list[dict]) -> dict | None:
+    """Barras do percentual de linhas com problema, em inteiros do viewBox.
+
+    None quando nenhuma execução leu entregas: a página mostra o estado vazio.
+    A escala sobe em degraus até caber a maior barra. Barra presente nunca some.
+    """
+    execucoes = execucoes[-JANELA:]
+    taxas = [
+        e["problemas"] * 100 / e["entregas"] if e["entregas"] else None
+        for e in execucoes
+    ]
+    lidas = [min(taxa, 100) for taxa in taxas if taxa is not None]
+    if not lidas:
+        return None
+    teto = next(degrau for degrau in ESCALAS_GRAFICO if max(lidas) <= degrau)
+    barras = []
+    for numero, (execucao, taxa) in enumerate(zip(execucoes, taxas)):
+        rotulo = f"{rotulo_execucao(execucao)}, {data_curta(execucao['inicio'])}"
+        altura = 0
+        if taxa is None:
+            texto = "nenhuma entrega lida"
+        else:
+            altura = round(min(taxa, 100) * ALTURA_GRAFICO / teto)
+            altura = max(altura, 1) if taxa else 0
+            texto = (
+                f"{percentual(execucao['problemas'], execucao['entregas'])} "
+                f"({milhar(execucao['problemas'])} de {milhar(execucao['entregas'])})"
+            )
+        falhou = execucao["status"] == STATUS_FALHA
+        barras.append(
+            {
+                "x": numero * PASSO_GRAFICO,
+                "y": ALTURA_GRAFICO - altura,
+                "altura": altura,
+                "falhou": falhou,
+                "texto": f"{rotulo}: {texto}" + (", falha técnica" if falhou else ""),
+            }
+        )
+    return {
+        "barras": barras,
+        "teto": teto,
+        "tem_falha": any(b["falhou"] for b in barras),
+        "resumo": (
+            f"Linhas com problema por execução: de {min(lidas):.1f}% a "
+            f"{max(lidas):.1f}%, {lidas[-1]:.1f}% na mais recente com entregas"
+        ).replace(".", ","),
+    }
 
 
 def milhar(numero: int) -> str:
@@ -193,6 +316,11 @@ def texto_resultado(contagens: dict) -> str:
     if not db.inteiro_lido(contagens.get("falhas_tecnicas")):
         partes = partes[:2]
     return " \u00b7 ".join(parte.replace(" ", "\u00a0") for parte in partes)
+
+
+def rotulo_execucao(execucao: dict) -> str:
+    """Nome do CSV, que o banco já devolve pela exibição segura."""
+    return execucao["arquivo"] or SEM_ARQUIVO
 
 
 def resultado_curto(contagens: dict) -> tuple[str, str]:
@@ -321,7 +449,39 @@ def data_curta(texto: object) -> str:
     return f"{momento:%d/%m %H:%M} UTC"
 
 
-def criar_painel(config: ConfigAPI) -> Blueprint:
+def agora() -> datetime:
+    return datetime.now(UTC)
+
+
+def dados_do_pdf(conexao: sqlite3.Connection, run_id: str) -> DadosHistorico | None:
+    """Lê a execução e as rejeições em páginas, até o teto do PDF."""
+    execucao = db.buscar_execucao(conexao, run_id, db.MAX_LIMITE, 0)
+    if execucao is None:
+        return None
+    rejeicoes = execucao["rejeicoes"]
+    total = db.inteiro_lido(execucao["rejeicoes_registradas"])
+    while len(rejeicoes) < min(total, MAX_REJEICOES_PDF):
+        pagina = db.buscar_execucao(conexao, run_id, db.MAX_LIMITE, len(rejeicoes))
+        if pagina is None or not pagina["rejeicoes"]:
+            break
+        rejeicoes += pagina["rejeicoes"]
+    return DadosHistorico(
+        run_id=run_id,
+        arquivo=rotulo_execucao(execucao),
+        status=ROTULOS_STATUS.get(execucao["status"], STATUS_DESCONHECIDO),
+        inicio=data_por_extenso(execucao["inicio"]),
+        fim=data_por_extenso(execucao["fim"]),
+        contagens=execucao["contagens"],
+        avisos=execucao["avisos"],
+        rejeicoes=rejeicoes,
+        total_rejeicoes=total,
+    )
+
+
+def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
+    # Um PDF por vez: montar ocupa CPU, e o servidor tem poucas threads.
+    gerando_pdf = threading.Lock()
+    limite_pdf = limits.parse(config.limite_pdf)
     painel = Blueprint(
         "painel",
         __name__,
@@ -332,7 +492,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     def conexao() -> sqlite3.Connection:
         if "conexao" not in g:
-            g.conexao = db.conectar(config.banco)
+            g.conexao = db.conectar_leitura(config.banco)
         return g.conexao
 
     @painel.teardown_request
@@ -343,13 +503,14 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     @painel.app_template_filter("rotulo_status")
     def _rotulo_status(status: str) -> str:
-        return ROTULOS_STATUS.get(status, "Status desconhecido")
+        return ROTULOS_STATUS.get(status, STATUS_DESCONHECIDO)
 
     @painel.app_template_filter("classe_status")
     def _classe_status(status: str) -> str:
         return CLASSES_STATUS.get(status, "neutro")
 
     painel.add_app_template_filter(visivel, "visivel")
+    painel.add_app_template_filter(rotulo_execucao, "rotulo_execucao")
     painel.add_app_template_filter(data_por_extenso, "extenso")
     painel.add_app_template_filter(data_curta, "curta")
     painel.add_app_template_filter(milhar, "milhar")
@@ -370,14 +531,15 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
     def lista():
         pagina = numero_da_pagina()
         status = status_do_filtro()
-        # Um a mais que a página: se vier, existe a seguinte.
         execucoes = db.listar_execucoes(
-            conexao(), POR_PAGINA + 1, (pagina - 1) * POR_PAGINA, status
+            conexao(), POR_PAGINA, (pagina - 1) * POR_PAGINA, status
         )
         if pagina > 1 and not execucoes:
             abort(404)
         resumo = db.resumir_execucoes(conexao())
+        recentes = db.execucoes_recentes(conexao(), 2 * JANELA)
         por_status = db.contar_por_status(conexao())
+        total = resumo["total"] if status is None else por_status.get(status, 0)
         # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
         chips = [(None, "Todas", resumo["total"])] + [
             (chave, rotulo, por_status.get(chave, 0))
@@ -386,13 +548,21 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         return render_template(
             "lista.html",
             largura_barra=LARGURA_BARRA,
-            execucoes=execucoes[:POR_PAGINA],
+            execucoes=execucoes,
             pagina=pagina,
-            proxima=pagina + 1 if len(execucoes) > POR_PAGINA else None,
+            paginas=numero_de_paginas(total, POR_PAGINA),
+            total=total,
             comando=COMANDO_EXECUTAR,
+            comandos_demo=COMANDOS_DEMO,
             status=status,
             resumo=resumo,
-            falhas=percentual(resumo["falhas"], resumo["total"]),
+            # astimezone() sem argumento usa o fuso do sistema.
+            atualizado=agora().astimezone(),
+            metricas=metricas(recentes),
+            grafico=grafico(recentes),
+            largura_grafico=JANELA * PASSO_GRAFICO,
+            passo_grafico=PASSO_GRAFICO,
+            altura_grafico=ALTURA_GRAFICO,
             chips=chips,
         )
 
@@ -415,6 +585,9 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         pagina = numero_da_pagina()
         agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
         grupos = [com_codigo(g) for g in agrupado["grupos"]]
+        maior = max((g["total"] for g in grupos), default=0)
+        for grupo in grupos:
+            grupo["largura"] = largura_do_grupo(grupo["total"], maior)
         atual = grupo_do_filtro(grupos)
         execucao = db.buscar_execucao(
             conexao(),
@@ -426,13 +599,18 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
         )
         if execucao is None:
             abort(404)
-        total = execucao["rejeicoes_registradas"]
+        valores = [exibir_valor(r["campo"], r["valor"]) for r in execucao["rejeicoes"]]
+        for rejeicao, valor in zip(execucao["rejeicoes"], valores):
+            rejeicao["valor"] = valor
+        total = db.inteiro_lido(execucao["rejeicoes_registradas"])
         return render_template(
             "detalhe.html",
+            largura_barra=LARGURA_BARRA,
             link=link_rejeicoes,
             e=execucao,
+            oculto=VALOR_OCULTO in (execucao["arquivo"], *valores),
             pagina=pagina,
-            proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
+            paginas=numero_de_paginas(total, REJEICOES_POR_PAGINA),
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
             limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,
@@ -441,5 +619,32 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             total_rejeicoes=agrupado["total_rejeicoes"],
             outros=agrupado["total_grupos"] - len(grupos),
         )
+
+    @painel.get("/execucoes/<run_id>/pdf")
+    def pdf(run_id: str):
+        """PDF montado na hora, na memória: nenhum arquivo fica no servidor.
+
+        O limite é contado direto, e não com limiter.limit(): como decorador ou
+        como contexto, ele muda os limites que a rota já tem, e as senhas
+        erradas nela deixariam de contar no limite de 401.
+        """
+        if not RUN_ID.fullmatch(run_id):
+            abort(404)
+        dados = dados_do_pdf(conexao(), run_id)
+        if dados is None:
+            abort(404)
+        if not gerando_pdf.acquire(blocking=False):
+            abort(503)
+        try:
+            if not limiter.limiter.hit(limite_pdf, "pdf", get_remote_address()):
+                abort(429)
+            conteudo = pdf_do_historico(dados)
+        finally:
+            gerando_pdf.release()
+        resposta = Response(conteudo, mimetype="application/pdf")
+        resposta.headers["Content-Disposition"] = (
+            f'attachment; filename="relatorio-{run_id}.pdf"'
+        )
+        return resposta
 
     return painel

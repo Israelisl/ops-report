@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 # Relativo à pasta atual, como no gerador: o run_daily.sh entra na raiz do
 # projeto antes de chamar a CLI.
 DADOS = Path("data")
+ARQUIVO_CSV = "entregas.csv"
 ARQUIVO_LOG = "ops-report.log"
 ARQUIVO_TRAVA = ".executar.trava"
 MAX_BYTES_ARQUIVO_LOG = 1024 * 1024
@@ -183,7 +184,7 @@ class _Execucao:
         fim = datetime.now(UTC)
         resumo = self._resumo(falhou, fim)
         if self.api is not None:
-            relatorio = api_client.montar_relatorio(resumo, self.rejeicoes)
+            relatorio = api_client.montar_relatorio(resumo, self.rejeicoes, ARQUIVO_CSV)
             if not api_client.enviar_relatorio(self.api, relatorio):
                 self.avisar(AVISO_API)
                 resumo = self._resumo(falhou, fim)
@@ -230,7 +231,7 @@ def _fluxo(execucao: _Execucao, env: Path, dados: Path) -> str:
     execucao.api = api
     _medir_saude(execucao, limites, config, dados)
     try:
-        validacao = validar_csv(entrada / "entregas.csv")
+        validacao = validar_csv(entrada / ARQUIVO_CSV)
     except ArquivoInvalido as erro:
         print(f"CSV não processado: {erro}", file=sys.stderr)
         logger.error("CSV de entrada não processado")

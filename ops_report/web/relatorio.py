@@ -10,13 +10,14 @@ from datetime import datetime
 
 from ops_report.health import NOMES
 from ops_report.models import (
+    ARQUIVO_CSV,
     FORMATO_HORARIO_UTC,
     RUN_ID,
     STATUS_EXECUCAO,
     TAMANHO_VALOR_REJEICAO,
     texto_visivel,
 )
-from ops_report.web.db import CONTAGENS
+from ops_report.web.db import CAMPOS_HEALTH, CONTAGENS
 
 MAX_AVISOS = 50
 MAX_TEXTO = 200
@@ -29,6 +30,7 @@ ESTADOS_HEALTH = ("ok", "alerta", "falha")
 
 CAMPOS = {
     "run_id",
+    "arquivo",
     "inicio",
     "fim",
     "status",
@@ -38,15 +40,6 @@ CAMPOS = {
     "rejeicoes",
 }
 CAMPOS_REJEICAO = {"linha", "campo", "valor", "motivo"}
-CAMPOS_HEALTH = {
-    "estado",
-    "cpu",
-    "memoria",
-    "disco_livre",
-    "alertas",
-    "falha",
-    "alerta_nao_enviado",
-}
 
 
 class RelatorioInvalido(Exception):
@@ -125,8 +118,21 @@ def _rejeicao(valor: object) -> dict:
     }
 
 
+def _arquivo(valor: object) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or not ARQUIVO_CSV.fullmatch(valor):
+        raise RelatorioInvalido("arquivo inválido")
+    return valor
+
+
 def validar_relatorio(dados: object) -> dict:
-    """Devolve o relatório pronto para o banco ou levanta RelatorioInvalido."""
+    """Devolve o relatório pronto para o banco ou levanta RelatorioInvalido.
+
+    "arquivo" pode faltar: um cliente anterior ao campo continua aceito.
+    """
+    if isinstance(dados, dict):
+        dados = {"arquivo": None} | dados
     relatorio = _objeto(dados, CAMPOS, "campos do relatório inválidos")
     run_id = relatorio["run_id"]
     if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
@@ -146,6 +152,7 @@ def validar_relatorio(dados: object) -> dict:
         raise RelatorioInvalido("rejeições inválidas")
     return {
         "run_id": run_id,
+        "arquivo": _arquivo(relatorio["arquivo"]),
         "inicio": relatorio["inicio"],
         "fim": relatorio["fim"],
         "status": status,
