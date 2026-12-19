@@ -480,8 +480,7 @@ h2 {
 
 /* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
    troca o fundo, então não depende só de matiz. */
-.filtros ul,
-.grupos {
+.filtros ul {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -490,8 +489,7 @@ h2 {
   list-style: none;
 }
 
-.chip,
-.grupo {
+.chip {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -510,21 +508,18 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.chip:hover,
-a.grupo:hover {
+.chip:hover {
   border-color: var(--cor-acento);
   color: var(--cor-acento);
 }
 
-.chip[aria-current="page"],
-.grupo[aria-current="true"] {
+.chip[aria-current="page"] {
   border-color: var(--cor-acento);
   background: var(--cor-acento);
   color: var(--cor-fundo);
 }
 
-.chip[aria-current="page"] .chip-contagem,
-.grupo[aria-current="true"] .chip-contagem {
+.chip[aria-current="page"] .chip-contagem {
   color: inherit;
 }
 
@@ -575,21 +570,65 @@ a.grupo:hover {
   }
 }
 
-/* Grupo de rejeições: o texto vem do banco e pode ser longo, então quebra. */
+/* Filtro por campo: lista vertical, campo, motivo e contagem à direita. O
+   texto vem do banco e pode ser longo, então quebra. */
 .grupos {
-  margin-top: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--cor-texto);
+  list-style: none;
 }
 
 .grupo {
-  flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
-  padding: 0.375rem 0.75rem;
-  font-weight: 400;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  min-height: 44px;
+  padding: 0.5rem 0.5rem;
+  border-bottom: 1px solid var(--tabela-borda);
+  color: var(--cor-texto);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
 
-.grupo-sem-link {
-  border-style: dashed;
+.grupo .chip-contagem {
+  grid-column: 3;
+  grid-row: 1;
+  text-align: right;
+}
+
+.grupo-atual {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.grupo-motivo {
+  grid-column: 1 / -1;
+  color: var(--cor-texto-secundario);
+}
+
+a.grupo:hover,
+a.grupo:hover .grupo-motivo {
+  color: var(--cor-acento);
+}
+
+.grupo[aria-current="true"] {
+  background: var(--cor-acento);
+  color: var(--cor-fundo);
+}
+
+.grupo[aria-current="true"] .grupo-motivo,
+.grupo[aria-current="true"] .chip-contagem {
+  color: inherit;
+}
+
+.grupos li:first-child .grupo {
+  align-items: center;
 }
 
 h3 {

@@ -397,13 +397,23 @@ class TestGruposNoDetalhe(BasePainel):
         grupos = self.grupos(self.html())
         self.assertIn(
             f'<a class="grupo" href="{DETALHE}" aria-current="true">'
-            'Todos os campos <span class="chip-contagem">4</span></a>',
+            '<span class="grupo-campo">Todos os campos</span>'
+            '<span class="grupo-atual" aria-hidden="true">Selecionado</span>'
+            '<span class="chip-contagem">4</span></a>',
             grupos,
         )
         self.assertIn(
             f'<a class="grupo" href="{DETALHE}?campo=placa">'
-            '<span class="mono">placa</span> formato inválido'
-            ' <span class="chip-contagem">3</span></a>',
+            '<span class="grupo-campo mono">placa</span> '
+            '<span class="grupo-motivo">formato inválido</span> '
+            '<span class="chip-contagem">3</span></a>',
+            grupos,
+        )
+        # A seleção aparece em texto, e só no grupo atual.
+        self.assertEqual(grupos.count("Selecionado"), 1)
+        self.assertNotIn(
+            '<span class="grupo-atual" aria-hidden="true">Selecionado</span>'
+            '<span class="chip-contagem">3</span>',
             grupos,
         )
         self.assertLess(grupos.index("campo=placa"), grupos.index("campo=data"))
@@ -1134,7 +1144,7 @@ class TestAcessibilidade(BasePainel):
         self.assertRegex(
             celular, r"\.filtros ul \{[^}]*grid-template-columns: repeat\(6, 1fr\);"
         )
-        self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
+        self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
 
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
