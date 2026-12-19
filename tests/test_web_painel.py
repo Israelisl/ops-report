@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import waitress
 
 from ops_report import dono
-from ops_report.config import ConfigAPI
+from ops_report.config import BANCO_DEMO, ConfigAPI
 from ops_report.models import VALOR_OCULTO
 from ops_report.report_pdf import MAX_REJEICOES_PDF
 from ops_report.web import db, painel
@@ -183,6 +183,10 @@ class TestLista(BasePainel):
         html = resposta.get_data(as_text=True)
         self.assertIn("Nenhuma execução registrada", html)
         self.assertIn(COMANDO_EXECUTAR, html)
+        self.assertIn("python -m ops_report.web.demo", html)
+        self.assertIn("python -m ops_report.web --banco data/demo.db", html)
+        self.assertNotIn(str(BANCO_DEMO.parent.parent), html)
+        self.assertIn('<a href="/painel/">Recarregar</a>', html)
         self.assertNotIn("<table", html)
 
     def test_rotulo_de_cada_status_gravado(self):

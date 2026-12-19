@@ -77,6 +77,9 @@
 <h2>Nenhuma execução registrada</h2>
 <p>Rode a automação com a API no ar para a primeira execução aparecer aqui:</p>
 <pre class="mono"><code>{{ comando }}</code></pre>
+<p>Para ver o painel cheio sem rodar nada, pare este servidor e abra o histórico de demonstração:</p>
+<pre class="mono"><code>{{ comandos_demo }}</code></pre>
+<p class="voltar"><a href="{{ url_for('painel.lista') }}">Recarregar</a></p>
 </section>
 {% endif %}
 {% endblock %}

@@ -21,7 +21,7 @@ from flask import Blueprint, Response, abort, g, render_template, request, url_f
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 
-from ops_report.config import ConfigAPI
+from ops_report.config import BANCO_DEMO, ConfigAPI
 from ops_report.models import (
     FORMATO_HORARIO_UTC,
     RUN_ID,
@@ -73,6 +73,11 @@ CLASSES_STATUS = {
     STATUS_FALHA: "erro",
 }
 COMANDO_EXECUTAR = "python -m ops_report executar"
+# Caminho relativo: o absoluto mostraria o usuário e a pasta da máquina.
+COMANDOS_DEMO = (
+    "python -m ops_report.web.demo\n"
+    f"python -m ops_report.web --banco data/{BANCO_DEMO.name}"
+)
 # Execuções no gráfico e em cada lado da comparação.
 JANELA = 30
 # Gráfico: medidas do viewBox; o SVG estica até a largura da página.
@@ -544,6 +549,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             paginas=numero_de_paginas(total, POR_PAGINA),
             total=total,
             comando=COMANDO_EXECUTAR,
+            comandos_demo=COMANDOS_DEMO,
             status=status,
             resumo=resumo,
             metricas=metricas(recentes),
