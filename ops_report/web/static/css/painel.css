@@ -772,29 +772,104 @@ h3 {
   min-width: 44px;
 }
 
-/* Rejeições: a tabela rola dentro do próprio bloco, não a página. */
-.rolagem {
-  max-height: 70vh;
-  overflow: auto;
-  border: 1px solid var(--tabela-borda);
-  scrollbar-color: var(--cor-texto-secundario) var(--cor-fundo);
+/* Rejeições: filtros à esquerda e tabela à direita, sem rolagem interna. */
+.rejeicoes {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 2rem 3rem;
 }
 
-.rolagem .tabela {
-  min-width: 40rem;
-  border: 0;
+.rejeicoes > :only-child {
+  grid-column: 1 / -1;
 }
 
-.rolagem .tabela caption {
-  padding: 0.625rem 0.75rem;
-  border-bottom: 1px solid var(--tabela-borda);
-  background: var(--cor-fundo);
+.rejeicoes h3 {
+  margin: 0 0 0.75rem;
+  color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
-.rolagem thead th {
-  position: sticky;
-  top: 0;
-  background: var(--cor-fundo);
+.tabela-rejeicoes {
+  table-layout: fixed;
+  font-size: 0.875rem;
+}
+
+.tabela-rejeicoes td {
+  overflow-wrap: anywhere;
+}
+
+.tabela-rejeicoes th:first-child {
+  width: 4.5rem;
+}
+
+.tabela-rejeicoes th:nth-child(2) {
+  width: 10.5rem;
+}
+
+@media (max-width: 64rem) {
+  .rejeicoes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Celular: cada rejeição é um bloco, linha e campo em cima, valor e motivo. */
+@media (max-width: 40rem) {
+  .tabela-rejeicoes,
+  .tabela-rejeicoes caption,
+  .tabela-rejeicoes tbody {
+    display: block;
+  }
+
+  .tabela-rejeicoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .tabela-rejeicoes tbody {
+    border-top: 1px solid var(--cor-texto);
+  }
+
+  .tabela-rejeicoes tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.125rem 1rem;
+    padding: 0.625rem 0;
+    border-bottom: 1px solid var(--tabela-borda);
+  }
+
+  .tabela-rejeicoes td {
+    padding: 0;
+    border: 0;
+  }
+
+  .tabela-rejeicoes td.numero {
+    grid-column: 2;
+    grid-row: 1;
+    color: var(--cor-texto-secundario);
+  }
+
+  .tabela-rejeicoes td.numero::before {
+    content: "linha ";
+  }
+
+  .tabela-rejeicoes td.motivo,
+  .tabela-rejeicoes td.valor {
+    grid-column: 1 / -1;
+  }
+
+  .tabela-rejeicoes td.motivo {
+    color: var(--cor-texto-secundario);
+  }
+
+  .tabela-rejeicoes td.valor:empty {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

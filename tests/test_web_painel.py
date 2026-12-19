@@ -1084,12 +1084,16 @@ class TestAcessibilidade(BasePainel):
                 for anterior, atual in zip(niveis, niveis[1:]):
                     self.assertLessEqual(atual - anterior, 1)
 
-    def test_tabela_de_rejeicoes_rola_no_proprio_bloco(self):
+    def test_tabela_de_rejeicoes_sem_rolagem_interna(self):
         html = self.get(DETALHE).get_data(as_text=True)
-        self.assertIn('<div class="rolagem" tabindex="0" role="region"', html)
+        self.assertNotIn("rolagem", html)
+        self.assertNotIn("max-height", self.css)
         self.assertIn("<caption>", html)
         self.assertIn('<th scope="col" class="numero">Linha</th>', html)
-        self.assertIn("overflow: auto", self.css)
+        # Valor longo do CSV quebra dentro da célula, sem alargar a página.
+        self.assertRegex(
+            self.css, r"\.tabela-rejeicoes td \{[^}]*overflow-wrap: anywhere;"
+        )
 
     def test_foco_visivel_alvos_de_44px_e_movimento_reduzido(self):
         self.assertIn(":focus-visible", self.css)
@@ -1129,8 +1133,6 @@ class TestAcessibilidade(BasePainel):
     def test_layout_a_390px_sem_largura_fixa_maior_que_a_tela(self):
         regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
         for seletor, corpo in regras:
-            if ".rolagem" in seletor:
-                continue  # a tabela de rejeições rola dentro do próprio bloco
             for valor, unidade in re.findall(
                 r"(?<![-\w])(?:min-)?width:\s*([\d.]+)(rem|px)", corpo
             ):
