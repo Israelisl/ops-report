@@ -11,7 +11,9 @@ import logging
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 from flask import Blueprint, Flask, Response, abort, g, jsonify, request
 from flask_limiter import Limiter
@@ -150,9 +152,9 @@ def _numero(nome: str, padrao: int, maximo: int) -> int:
 def _rotas_v1(config: ConfigAPI) -> Blueprint:
     v1 = Blueprint("v1", __name__, url_prefix="/v1")
 
-    def conexao() -> sqlite3.Connection:
-        if "conexao" not in g:
-            g.conexao = db.conectar(config.banco)
+    def conexao(abrir: Callable[[Path], sqlite3.Connection]) -> sqlite3.Connection:
+        """Uma por requisição; teardown fecha. A rota escolhe leitura ou gravação."""
+        g.conexao = abrir(config.banco)
         return g.conexao
 
     @v1.before_request
@@ -176,7 +178,7 @@ def _rotas_v1(config: ConfigAPI) -> Blueprint:
             abort(400)
         recebido_em = f"{datetime.now(UTC):{FORMATO_HORARIO_UTC}}"
         try:
-            db.gravar_relatorio(conexao(), relatorio, recebido_em)
+            db.gravar_relatorio(conexao(db.conectar_gravacao), relatorio, recebido_em)
         except db.RunIdRepetido:
             abort(409)
         logger.info("relatório gravado: run_id=%s", relatorio["run_id"])
@@ -186,7 +188,9 @@ def _rotas_v1(config: ConfigAPI) -> Blueprint:
     def listar_relatorios():
         limite = _numero("limite", LIMITE_PADRAO, db.MAX_LIMITE)
         pagina = _numero("pagina", 1, MAX_PAGINA)
-        execucoes = db.listar_execucoes(conexao(), limite, (pagina - 1) * limite)
+        execucoes = db.listar_execucoes(
+            conexao(db.conectar_leitura), limite, (pagina - 1) * limite
+        )
         return {
             "execucoes": execucoes,
             "pagina": pagina,

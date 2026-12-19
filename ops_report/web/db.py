@@ -155,7 +155,7 @@ LIMIT ?
 
 # O que a conexão de leitura pode fazer. Lista do permitido, não do proibido:
 # ação nova do SQLite, tabela ou função fora daqui já nasce recusada.
-TABELAS_DE_LEITURA = frozenset({"runs", "rejections"})
+TABELAS_DO_HISTORICO = frozenset({"runs", "rejections"})
 FUNCOES_DE_LEITURA = frozenset({"count", "sum"})
 
 
@@ -193,10 +193,32 @@ def _autorizar_leitura(
     """Só SELECT nas tabelas do histórico, com as funções que as consultas usam."""
     permitido = (
         acao == sqlite3.SQLITE_SELECT
-        or (acao == sqlite3.SQLITE_READ and arg1 in TABELAS_DE_LEITURA)
+        or (acao == sqlite3.SQLITE_READ and arg1 in TABELAS_DO_HISTORICO)
         or (acao == sqlite3.SQLITE_FUNCTION and str(arg2).lower() in FUNCOES_DE_LEITURA)
     )
     return sqlite3.SQLITE_OK if permitido else sqlite3.SQLITE_DENY
+
+
+def _autorizar_gravacao(
+    acao: int, arg1: str | None, arg2: str | None, banco, gatilho
+) -> int:
+    """O que a leitura pode, mais inserir no histórico dentro de uma transação."""
+    if acao == sqlite3.SQLITE_TRANSACTION:
+        return sqlite3.SQLITE_OK
+    if acao == sqlite3.SQLITE_INSERT and arg1 in TABELAS_DO_HISTORICO:
+        return sqlite3.SQLITE_OK
+    return _autorizar_leitura(acao, arg1, arg2, banco, gatilho)
+
+
+def conectar_gravacao(caminho: Path) -> sqlite3.Connection:
+    """A conexão do POST da API: só acrescenta execuções, nunca altera nem apaga.
+
+    conectar() continua sem autorizador para a migração e a demonstração, que
+    criam tabelas e apagam linhas.
+    """
+    conexao = conectar(caminho)
+    conexao.set_authorizer(_autorizar_gravacao)
+    return conexao
 
 
 def conectar_leitura(caminho: Path) -> sqlite3.Connection:

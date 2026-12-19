@@ -608,6 +608,48 @@ class TestJsonAdulterado(BaseBanco):
         )
 
 
+class TestConexaoDeGravacao(BaseBanco):
+    def gravacao(self) -> sqlite3.Connection:
+        self.preparado()
+        return self.enterContext(contextlib.closing(db.conectar_gravacao(self.banco)))
+
+    def test_grava_recusa_repetido_e_desfaz_com_o_autorizador_ligado(self):
+        conexao = self.gravacao()
+        db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        with self.assertRaises(db.RunIdRepetido):
+            db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        self.assertFalse(conexao.in_transaction)
+        with contextlib.closing(db.conectar_leitura(self.banco)) as leitura:
+            [execucao] = db.listar_execucoes(leitura, 10, 0)
+        self.assertEqual(execucao["rejeicoes_registradas"], 1)
+
+    def test_autorizador_so_deixa_inserir_no_historico(self):
+        conexao = self.gravacao()
+        db.gravar_relatorio(conexao, relatorio(), "2026-12-18T10:02:00Z")
+        outro = self.pasta / "outro.db"
+        for comando in (
+            "UPDATE runs SET status = 'falha'",
+            "DELETE FROM runs",
+            "DROP TABLE runs",
+            "CREATE TABLE x (a)",
+            "CREATE TRIGGER t AFTER INSERT ON runs BEGIN DELETE FROM runs; END",
+            "ALTER TABLE runs ADD COLUMN x",
+            "INSERT INTO sqlite_sequence VALUES ('a', 1)",
+            f"ATTACH '{outro}' AS outro",
+            "DETACH main",
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA writable_schema = ON",
+            f"VACUUM INTO '{outro}'",
+            "SELECT sql FROM sqlite_master",
+            "SELECT load_extension('x')",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaises(sqlite3.DatabaseError):
+                    conexao.execute(comando).fetchall()
+        self.assertFalse(outro.exists())
+        self.assertEqual(len(db.listar_execucoes(conexao, 10, 0)), 1)
+
+
 class TestConexaoDeLeitura(BaseBanco):
     def leitura(self) -> sqlite3.Connection:
         return self.enterContext(contextlib.closing(db.conectar_leitura(self.banco)))
