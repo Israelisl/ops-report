@@ -512,6 +512,39 @@ class TestGruposNoDetalhe(BasePainel):
         self.assertLessEqual(len(selects), 2, selects)
 
 
+class TestTextoHostil(BasePainel):
+    def test_texto_hostil_aparece_como_texto_na_lista_e_no_detalhe(self):
+        casos = (
+            (XSS, "&lt;script&gt;alert(1)&lt;/script&gt;"),
+            (
+                '"><img src=x onerror=alert(1)>',
+                "&#34;&gt;&lt;img src=x onerror=alert(1)&gt;",
+            ),
+        )
+        for n, (hostil, escapado) in enumerate(casos):
+            execucao = run_id(n)
+            self.gravar(
+                relatorio(
+                    execucao, rejeicoes=[dict(rejeicao(2, hostil), motivo=hostil)]
+                )
+            )
+            # Na lista só entram run_id e horários: gravados direto no banco,
+            # como num histórico adulterado, porque a API recusa esse valor.
+            with contextlib.closing(db.conectar(self.banco)) as conexao:
+                with conexao:
+                    conexao.execute(
+                        "UPDATE runs SET inicio = ? WHERE run_id = ?",
+                        (hostil, execucao),
+                    )
+            for caminho in ("/painel/", f"/painel/execucoes/{execucao}"):
+                with self.subTest(caminho=caminho, hostil=hostil):
+                    html = self.get(caminho).get_data(as_text=True)
+                    self.assertIn(escapado, html)
+                    self.assertNotIn(hostil, html)
+                    self.assertNotIn("<script>", html)
+                    self.assertNotIn("<img", html)
+
+
 class TestLinksNaoVoltamAoTopo(BasePainel):
     """Filtro e página recarregam a tela: a âncora para direto nos dados."""
 
