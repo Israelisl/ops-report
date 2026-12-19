@@ -8,3 +8,5 @@
 377b89e4ac48e8c093015958faaf6bdbaa83e24f:tests/test_cli_executar.py:generic-api-key:34
 # Argumento de teste lido como chave (o valor marcado é o caminho do banco).
 4a71daf9e4e4df9b7f5b3c5dc5279c21d7e766d1:tests/test_cli_executar.py:generic-api-key:330
+# Argumento de teste lido como chave (o valor marcado é o caminho do banco).
+8ff31fbc1f43e2060237aa5cfe4b5d9e9ede34a8:tests/test_web_main.py:generic-api-key:38
