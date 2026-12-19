@@ -638,15 +638,19 @@ h2 {
   font-size: 0.875rem;
 }
 
-/* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
-   troca o fundo, então não depende só de matiz. */
+/* Filtro por status: grupo segmentado, com fios de 1 px compartilhados entre os
+   itens, mesmo quando quebra de linha. São links comuns; o atual tem
+   aria-current e troca o fundo, então não depende só de matiz. */
 .filtros ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 1.5rem 0;
-  padding: 0;
+  margin: 2rem 0 1.5rem;
+  padding: 0 0 0 1px;
   list-style: none;
+}
+
+.filtros li {
+  margin: 0 0 -1px -1px;
 }
 
 .chip {
@@ -688,15 +692,7 @@ h2 {
   scroll-margin-top: 1rem;
 }
 
-.filtros ul {
-  gap: 0;
-  padding: 0 0 0 1px;
-}
-
-.filtros li {
-  margin: 0 0 -1px -1px;
-}
-
+/* A borda do item ativo ou em foco fica por cima da do vizinho. */
 .chip:hover,
 .chip[aria-current="page"],
 .chip:focus-visible {
