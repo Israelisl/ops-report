@@ -658,7 +658,7 @@ class TestResumoEFiltro(BasePainel):
         self.assertIn('<dt>Execuções</dt><dd class="numero">3</dd>', resumo)
         self.assertIn('<dt>Com falha técnica</dt><dd class="numero">33,3%</dd>', resumo)
         self.assertIn('<dt>Linhas rejeitadas</dt><dd class="numero">3</dd>', resumo)
-        self.assertIn("18 de dezembro de 2026, 09:30 UTC", resumo)
+        self.assertIn("18/12 09:30 UTC", resumo)
         self.assertLess(html.index("resumo-geral"), html.index("<table"))
 
     def test_resumo_conta_todas_as_execucoes_nao_so_a_pagina(self):
@@ -972,13 +972,16 @@ class TestDatas(BasePainel):
         self.assertNotIn("<script>", html)
         self.assertIn("&lt;script&gt;", html)
 
-    def test_lista_e_detalhe_mostram_a_data_por_extenso(self):
+    def test_lista_mostra_a_data_curta_e_o_detalhe_por_extenso(self):
         self.gravar(relatorio())
-        for caminho in ("/painel/", DETALHE):
+        for caminho, data in (
+            ("/painel/", "18/12 10:00 UTC"),
+            (DETALHE, "18 de dezembro de 2026, 10:00 UTC"),
+        ):
             with self.subTest(caminho=caminho):
                 html = self.get(caminho).get_data(as_text=True)
-                self.assertIn("18 de dezembro de 2026, 10:00 UTC", html)
-                self.assertIn('datetime="2026-12-18T10:00:00Z"', html)
+                self.assertIn(f'datetime="2026-12-18T10:00:00Z">{data}</time>', html)
+        self.assertNotIn("de dezembro de", self.get().get_data(as_text=True))
 
     def test_cada_tela_tem_titulo_proprio_e_lang(self):
         self.gravar(relatorio())
