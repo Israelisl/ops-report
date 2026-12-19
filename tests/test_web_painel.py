@@ -43,6 +43,7 @@ from ops_report.web.painel import (
     data_por_extenso,
     grafico,
     larguras_barra,
+    metricas,
     milhar,
     percentual,
     resultado_curto,
@@ -1591,10 +1592,41 @@ class TestGrafico(BasePainel):
 
     def test_falha_sem_entregas_tem_marca_e_texto(self):
         desenho = grafico([self.execucao(1), self.execucao(0, 0, status="falha")])
-        self.assertTrue(desenho["tem_falha"])
+        self.assertEqual([b["falhou"] for b in desenho["barras"]], [False, True])
         self.assertIn(
             "nenhuma entrega lida, falha técnica", desenho["barras"][1]["texto"]
         )
+
+    def test_media_do_periodo_e_a_do_resumo_e_nao_a_media_das_taxas(self):
+        execucoes = [self.execucao(1, 10), self.execucao(2), self.execucao(27, 290)]
+        desenho = grafico(execucoes)
+        # 30 de 400; a média das três taxas daria 7,1%.
+        self.assertEqual(desenho["media"], {"y": 30, "texto": "média 7,5%"})
+        self.assertIn(metricas(execucoes)["problemas"], desenho["media"]["texto"])
+        self.assertEqual([b["acima"] for b in desenho["barras"]], [True, False, True])
+        self.assertTrue(desenho["resumo"].endswith("média 7,5%"))
+
+    def test_barra_igual_a_media_ou_sem_entregas_nao_fica_acima(self):
+        desenho = grafico([self.execucao(5), self.execucao(5), self.execucao(0, 0)])
+        self.assertFalse(any(b["acima"] for b in desenho["barras"]))
+
+    def test_media_de_contagem_adulterada_nao_passa_do_teto(self):
+        self.assertEqual(grafico([self.execucao(900)])["media"]["y"], 0)
+
+    def test_eixo_com_a_data_da_primeira_do_meio_e_da_ultima(self):
+        execucoes = [
+            self.execucao(1, inicio=f"2026-11-{n + 1:02}T10:00:00Z")
+            for n in range(JANELA)
+        ]
+        datas = grafico(execucoes)["datas"]
+        self.assertEqual([d["texto"] for d in datas], ["01/11", "15/11", "30/11"])
+        self.assertEqual([d["x"] for d in datas], ["0.00%", "48.33%", "100.00%"])
+        # Com poucas barras, as datas não cabem lado a lado.
+        self.assertEqual(len(grafico(execucoes[:15])["datas"]), 2)
+        self.assertEqual(len(grafico(execucoes[:7])["datas"]), 1)
+
+    def test_eixo_ignora_horario_fora_do_formato(self):
+        self.assertEqual(grafico([self.execucao(1, inicio=XSS)])["datas"], [])
 
     def test_sem_entregas_lidas_nao_ha_grafico(self):
         self.assertIsNone(grafico([]))
@@ -1608,7 +1640,12 @@ class TestGrafico(BasePainel):
     def test_svg_na_pagina_com_rotulo_e_uma_barra_por_execucao(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(JANELA + 5)))
         html = self.get().get_data(as_text=True)
+        # Todas na média: nenhuma em destaque.
         self.assertEqual(html.count('class="grafico-barra"'), JANELA)
+        self.assertEqual(html.count('class="grafico-media"'), 1)
+        self.assertIn(">média 33,3%</text>", html)
+        legenda = html.split('<ul class="grafico-legenda', 1)[1].split("</ul>")[0]
+        self.assertEqual(legenda.count("<li"), 3)
         self.assertIn(
             'role="img" aria-label="Linhas com problema por execução: de 33,3%', html
         )

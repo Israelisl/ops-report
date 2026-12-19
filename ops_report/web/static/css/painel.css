@@ -67,6 +67,9 @@
   --barra-validas: var(--cor-sucesso-texto);
   --barra-rejeitadas: var(--cor-ocre);
   --barra-falhas: var(--cor-erro-texto);
+  --grafico-acima: var(--cor-ocre);
+  --grafico-comum: var(--cor-borda);
+  --grafico-falha: var(--cor-erro-texto);
   --selo-sucesso-texto: var(--cor-sucesso-texto);
   --selo-sucesso-fundo: var(--cor-sucesso-fundo);
   --selo-neutro-texto: var(--cor-neutro-texto);
@@ -877,24 +880,27 @@ h3 {
   }
 }
 
-/* Gráfico: uma série só. O SVG estica na largura; o eixo é texto HTML, que não
-   estica. O texto de cada barra vem no <title>, sem script. */
+/* Gráfico: uma série só, com 220px de altura. O SVG das barras estica na
+   largura; os textos ficam fora dele, em HTML ou em SVG sem viewBox, para não
+   deformar. O texto de cada barra vem no <title>, sem script. */
 .grafico {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0 0.75rem;
 }
 
-.grafico svg {
+.grafico-barras {
   display: block;
   width: 100%;
-  height: 9rem;
+  height: 220px;
 }
 
+/* A folga de baixo é o lugar da falha técnica: 8 das 128 unidades do viewBox. */
 .grafico-eixo {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  padding-bottom: calc(220px * 8 / 128);
   color: var(--cor-texto-secundario);
   font-family: var(--fonte-mono);
   font-size: 0.8125rem;
@@ -902,9 +908,37 @@ h3 {
   text-align: right;
 }
 
+.grafico-rotulo,
+.grafico-datas {
+  display: block;
+  overflow: visible;
+  fill: var(--cor-texto-secundario);
+  font-family: var(--fonte-mono);
+  font-size: 0.8125rem;
+}
+
+.grafico-rotulo {
+  width: 5.25rem;
+  height: 220px;
+  fill: var(--cor-texto);
+}
+
+.grafico-datas {
+  grid-column: 2;
+  width: 100%;
+  height: 1.5rem;
+}
+
 .grafico-linha {
   stroke: var(--tabela-borda);
   vector-effect: non-scaling-stroke;
+}
+
+.grafico-media {
+  stroke: var(--cor-texto);
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 .grafico-alvo {
@@ -916,11 +950,17 @@ h3 {
 }
 
 .grafico-barra {
-  fill: var(--barra-rejeitadas);
+  fill: var(--grafico-comum);
+}
+
+.grafico-acima {
+  fill: var(--grafico-acima);
 }
 
 .grafico-falha {
-  fill: var(--barra-falhas);
+  stroke: var(--grafico-falha);
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
 }
 
 .grafico-legenda,
@@ -929,13 +969,32 @@ h3 {
   font-size: 0.875rem;
 }
 
-.grafico-marca::before {
+.grafico-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.grafico-legenda li::before {
   content: "";
   display: inline-block;
   width: 0.75rem;
-  height: 0.375rem;
-  margin: 0 0.375rem 0.125rem 0.5rem;
-  background: var(--barra-falhas);
+  height: 0.75rem;
+  margin-right: 0.5rem;
+  vertical-align: -0.0625rem;
+  background: var(--grafico-comum);
+}
+
+.grafico-legenda .legenda-acima::before {
+  background: var(--grafico-acima);
+}
+
+.grafico-legenda .legenda-falha::before {
+  height: 4px;
+  vertical-align: 0.1875rem;
+  background: var(--grafico-falha);
 }
 
 /* Erro, vazio e saída: título, régua, uma frase e o caminho de volta. */
