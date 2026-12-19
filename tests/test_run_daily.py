@@ -211,5 +211,46 @@ class TesteLimpeza(BaseRunDaily):
         self.assertEqual(resultado.returncode, 2)
 
 
+class TesteRotacaoLogCron(BaseRunDaily):
+    def setUp(self):
+        super().setUp()
+        self.logs = self.dados / "logs"
+        self.logs.mkdir(parents=True, mode=0o700)
+        self.log = self.logs / "cron.log"
+        self.girado = self.logs / "cron.log.1"
+
+    def test_log_acima_do_limite_vira_cron_log_1(self):
+        self.log.write_bytes(b"x" * (1024 * 1024 + 1))
+        resultado = self.rodar()
+        self.assertEqual(resultado.returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.girado.stat().st_size, 1024 * 1024 + 1)
+
+    def test_log_pequeno_fica_intacto(self):
+        self.log.write_text("linha\n")
+        self.rodar()
+        self.assertEqual(self.log.read_text(), "linha\n")
+        self.assertFalse(self.girado.exists())
+
+    def test_cron_log_1_que_e_link_e_trocado_sem_escrever_no_alvo(self):
+        alvo = self.base / "alvo.txt"
+        alvo.write_text("original")
+        self.girado.symlink_to(alvo)
+        self.log.write_bytes(b"x" * (1024 * 1024 + 1))
+        self.rodar()
+        self.assertEqual(alvo.read_text(), "original")
+        self.assertFalse(self.girado.is_symlink())
+
+    def test_cron_log_que_e_link_nao_gira_e_nao_muda_o_codigo(self):
+        alvo = self.base / "alvo.txt"
+        alvo.write_bytes(b"x" * (1024 * 1024 + 1))
+        self.log.symlink_to(alvo)
+        resultado = self.rodar(FALSO_CODIGO="2")
+        self.assertEqual(resultado.returncode, 2)
+        self.assertIn("rotação ignorada", resultado.stderr)
+        self.assertTrue(self.log.is_symlink())
+        self.assertFalse(self.girado.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
