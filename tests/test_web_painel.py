@@ -1028,6 +1028,34 @@ class TestErros(BasePainel):
         self.assertEqual(resposta.mimetype, "application/json")
 
 
+class TestHostEmTodaRota(BasePainel):
+    def test_host_fora_da_lista_da_400_em_toda_rota_e_metodo(self):
+        self.gravar(relatorio())
+        autorizacoes = (CERTA, {"Authorization": f"Bearer {TOKEN}"}, {})
+        rotas = list(self.app.url_map.iter_rules())
+        self.assertGreaterEqual(len(rotas), 8)
+        for rota in rotas:
+            caminho = re.sub(r"<[^>]+>", RUN, rota.rule)
+            for metodo in rota.methods:
+                for host in ("mal.test:5000", "localhost:5001", "127.0.0.1"):
+                    for headers in autorizacoes:
+                        with self.subTest(rota=caminho, metodo=metodo, host=host):
+                            resposta = self.cliente.open(
+                                caminho,
+                                method=metodo,
+                                base_url=f"http://{host}",
+                                headers=headers,
+                            )
+                            self.assertEqual(resposta.status_code, 400)
+                            self.assertEqual(
+                                resposta.headers["X-Frame-Options"], "DENY"
+                            )
+                            self.assertIn(
+                                "frame-ancestors 'none'",
+                                resposta.headers["Content-Security-Policy"],
+                            )
+
+
 class TestCabecalhos(BasePainel):
     def test_csp_restritiva_em_pagina_erro_e_estatico(self):
         for resposta in (
@@ -1058,7 +1086,7 @@ class TestCabecalhos(BasePainel):
             with self.subTest(caminho=caminho):
                 self.assertEqual(
                     self.get(caminho).headers["Content-Security-Policy"],
-                    "default-src 'none'",
+                    "default-src 'none'; frame-ancestors 'none'",
                 )
 
 

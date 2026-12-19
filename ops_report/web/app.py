@@ -52,7 +52,7 @@ CABECALHOS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 }
 # Painel: CSS, fontes, imagens e scripts só em arquivo do próprio servidor. Sem
 # 'unsafe-inline', um HTML injetado não executa nem estiliza. A API segue com
