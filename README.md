@@ -427,13 +427,13 @@ A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOK
 - O link "Sair" (`/painel/sair`) responde `401` com o mesmo desafio, e o navegador descarta a senha guardada. Essa saída não conta no limite de `401` quando a senha estava certa.
 - Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
 - No topo da lista, um resumo de todas as execuções (não só da página): total, percentual com falha técnica, linhas rejeitadas e início da última. Abaixo, um filtro por status (`?status=`), com a contagem de cada um; valor fora dos quatro status conhecidos é ignorado e mostra todas. A paginação mantém o filtro.
-- Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. A faixa lateral tem a cor do status, e o selo com ícone e texto continua. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com larguras inteiras calculadas no servidor e o texto ao lado.
-- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Cada grupo filtra a tabela pelo campo (`?campo=`), e só vale campo da própria execução, com até 64 caracteres.
-- Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, sem stack trace, caminho ou versão.
+- Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. O status é um selo com ícone e texto. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com as proporções calculadas no servidor e o texto embaixo. A lista usa a data curta (`18/12 21:46 UTC`); por extenso, só no detalhe.
+- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, e o atual é marcado como "Selecionado". Cada grupo filtra a tabela pelo campo (`?campo=`), e só vale campo da própria execução, com até 64 caracteres.
+- Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, com link de volta à lista e sem stack trace, caminho ou versão.
 - Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
 - Sem JavaScript. A CSP só permite CSS, fontes e imagens do próprio servidor, sem estilo ou script inline, e a página não pode ser embutida em outro site.
-- Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto, selos e chips; 3:1 para foco, borda, faixa de status e barra).
-- A partir de 360 px de largura, a lista vira cartões e a tabela de rejeições rola dentro do próprio bloco.
+- Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto, selos e filtros; 3:1 para foco, borda e barra).
+- Funciona a partir de 360 px de largura, sem rolagem horizontal. Até 1024 px, cada execução da lista ocupa duas linhas, mais uma quando há falha técnica; até 640 px, cada rejeição vira um bloco.
 
 ## Servidor MCP
 
