@@ -388,9 +388,119 @@ class TestDonoDoServidor(BaseServidorLocal):
                     dono, "uid_do_servidor", return_value=os.getuid()
                 ) as conferir,
             ):
-                api_client._ConexaoHTTPS(host, port=443).connect()
+                api_client._ConexaoHTTPS(
+                    host, port=443, timeout=3, prazo=time.monotonic() + 5
+                ).connect()
                 conectar.assert_called_once_with()
                 self.assertEqual(conferir.call_count, conferencias)
+
+
+def gotejar(servidor, conexao):
+    """Um byte de cabeçalho por vez, sem nunca terminar a resposta."""
+    servidor.ler_pedido(conexao)
+    conexao.sendall(b"HTTP/1.1 201 CREATED\r\nX-Lento: ")
+    for _ in range(80):
+        time.sleep(0.05)
+        conexao.sendall(b"a")
+
+
+def inundar(inicio: bytes, bloco: bytes):
+    """Repete o bloco até o cliente fechar ou até 8 MiB."""
+
+    def atender(servidor, conexao):
+        servidor.ler_pedido(conexao)
+        conexao.sendall(inicio)
+        servidor.enviados = 0
+        while servidor.enviados < 8 * 1024 * 1024:
+            conexao.sendall(bloco)
+            servidor.enviados += len(bloco)
+
+    return atender
+
+
+class TestLimitesDaConversa(BaseServidorLocal):
+    def test_servidor_que_goteja_nao_passa_do_prazo_total(self):
+        """Cada byte chega antes dos 10 s por leitura: só o prazo total corta."""
+        servidor = ServidorLocal(self, gotejar)
+        with (
+            mock.patch.object(api_client, "PRAZO_TOTAL", 0.5),
+            self.assertLogs("ops_report.api_client", "WARNING") as logs,
+        ):
+            ok, duracao = self.enviar(servidor.url)
+        self.assertFalse(ok)
+        self.assertLess(duracao, 2)
+        self.assertIn("1 tentativa(s)", logs.output[0])
+
+    def test_o_prazo_vale_para_todas_as_tentativas_juntas(self):
+        def responder_503(servidor, conexao):
+            servidor.recebido = b""
+            servidor.ler_pedido(conexao)
+            time.sleep(0.5)
+            conexao.sendall(b"HTTP/1.1 503 X\r\nContent-Length: 0\r\n\r\n")
+
+        servidor = ServidorLocal(self, responder_503)
+        with (
+            mock.patch.object(api_client, "PRAZO_TOTAL", 0.7),
+            self.assertLogs("ops_report.api_client", "WARNING"),
+        ):
+            ok, duracao = self.enviar(servidor.url)
+        self.assertFalse(ok)
+        self.assertLess(duracao, 0.95)
+
+    def test_servidor_que_nao_le_o_pedido_nao_passa_do_prazo(self):
+        servidor = ServidorLocal(self, lambda servidor, conexao: time.sleep(2))
+        relatorio = montar_relatorio(resumo(), [])
+        relatorio["avisos"] = ["x" * 900_000]
+        with (
+            mock.patch.object(api_client, "PRAZO_TOTAL", 0.5),
+            self.assertLogs("ops_report.api_client", "WARNING"),
+        ):
+            inicio = time.monotonic()
+            ok = enviar_relatorio(
+                ConfigClienteAPI(url=servidor.url, token=TOKEN),
+                relatorio,
+                esperar=lambda _: None,
+            )
+        self.assertFalse(ok)
+        self.assertLess(time.monotonic() - inicio, 1.5)
+
+    def test_resposta_sem_fim_para_no_teto_de_bytes(self):
+        for nome, inicio, bloco in (
+            ("cabeçalhos", b"HTTP/1.1 201 X\r\n", b"X-A: " + b"a" * 8000 + b"\r\n"),
+            ("100 Continue", b"", b"HTTP/1.1 100 Continue\r\n\r\n" * 300),
+        ):
+            with self.subTest(nome=nome):
+                servidor = ServidorLocal(self, inundar(inicio, bloco))
+                with self.assertLogs("ops_report.api_client", "WARNING") as logs:
+                    ok, duracao = self.enviar(servidor.url)
+                self.assertFalse(ok)
+                self.assertLess(duracao, 3)
+                self.assertIn("(ConnectionError, 1 tentativa(s))", logs.output[0])
+                servidor.recebido_ate_o_fim()
+                self.assertLess(servidor.enviados, 8 * 1024 * 1024)
+
+    def test_leitura_acima_do_teto_vira_erro_de_conexao(self):
+        nosso, deles = socket.socketpair()
+        with nosso, deles:
+            deles.sendall(b"a" * 20)
+            leitura = api_client._LeituraLimitada(nosso, time.monotonic() + 5)
+            with leitura, mock.patch.object(api_client, "MAX_BYTES_RESPOSTA", 10):
+                self.assertEqual(leitura.read(10), b"a" * 10)
+                with self.assertRaises(ConnectionError):
+                    leitura.read(1)
+
+    def test_corpo_do_redirecionamento_nao_e_lido(self):
+        """O requests leria o corpo de um 3xx inteiro, mesmo sem segui-lo."""
+        inicio = (
+            b"HTTP/1.1 302 X\r\nLocation: /outro\r\nContent-Length: 99999999\r\n\r\n"
+        )
+        servidor = ServidorLocal(self, inundar(inicio, b"a" * 65536))
+        with self.assertLogs("ops_report.api_client", "WARNING") as logs:
+            ok, _ = self.enviar(servidor.url)
+        self.assertFalse(ok)
+        self.assertIn("(302, 1 tentativa(s))", logs.output[0])
+        servidor.recebido_ate_o_fim()
+        self.assertLess(servidor.enviados, 8 * 1024 * 1024)
 
 
 if __name__ == "__main__":

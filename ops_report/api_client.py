@@ -10,6 +10,9 @@ outro lado não for do usuário do programa, nada é enviado.
 """
 
 import dataclasses
+import functools
+import http.client
+import io
 import json
 import logging
 import os
@@ -32,9 +35,14 @@ MAX_BYTES_CORPO = 1024 * 1024
 TIMEOUT = (3, 10)
 TENTATIVAS = 3
 ESPERAS = (1.0, 2.0)
-# Não começa outra tentativa depois disto; uma tentativa sozinha dura até
-# 3 s de conexão mais 10 s por leitura.
+# Vale para o envio inteiro, com todas as tentativas e esperas. O TIMEOUT é só
+# por operação: um servidor que goteja um byte por vez nunca o estoura.
 PRAZO_TOTAL = 30.0
+# A resposta da API tem menos de 1 KiB; só status e cabeçalhos são lidos.
+MAX_BYTES_RESPOSTA = 64 * 1024
+# Bem menor que o teto: o padrão do Python (128 KiB) o passaria numa leitura.
+BLOCO_LEITURA = 8 * 1024
+BLOCO_ENVIO = 16 * 1024
 # Ignora HTTP_PROXY, HTTPS_PROXY e ALL_PROXY do ambiente: o token só vai
 # para o endereço da API_URL.
 SEM_PROXY = {"http": None, "https": None, "all": None}
@@ -51,8 +59,54 @@ class ServidorDeOutroDono(Exception):
     """
 
 
-def _conferir_dono(conexao: socket.socket) -> None:
-    limite = time.monotonic() + ESPERA_DONO
+def _ate_o_prazo(timeout: float, prazo: float) -> float:
+    """Timeout da próxima operação, sem passar do prazo total."""
+    restante = prazo - time.monotonic()
+    if restante <= 0:
+        raise TimeoutError("prazo total da API esgotado")
+    return min(timeout, restante)
+
+
+class _LeituraLimitada(io.RawIOBase):
+    """Leitura do socket com prazo total e teto de bytes.
+
+    O http.client limita cada linha e o número de cabeçalhos, mas não o tempo
+    nem as respostas 100 Continue seguidas. Prazo e teto viram OSError, que o
+    requests converte em erro de rede.
+    """
+
+    def __init__(self, conexao: socket.socket, prazo: float) -> None:
+        super().__init__()
+        self._conexao = conexao
+        self._bruto = conexao.makefile("rb", buffering=0)
+        self._prazo = prazo
+        self._lidos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, destino) -> int | None:
+        self._conexao.settimeout(_ate_o_prazo(TIMEOUT[1], self._prazo))
+        lidos = self._bruto.readinto(destino)
+        self._lidos += lidos or 0
+        if self._lidos > MAX_BYTES_RESPOSTA:
+            raise ConnectionError("resposta da API acima do limite de bytes")
+        return lidos
+
+    def close(self) -> None:
+        self._bruto.close()
+        super().close()
+
+
+class _Resposta(http.client.HTTPResponse):
+    def __init__(self, conexao: socket.socket, *args, prazo: float, **kwargs) -> None:
+        super().__init__(conexao, *args, **kwargs)
+        self.fp.close()
+        self.fp = io.BufferedReader(_LeituraLimitada(conexao, prazo), BLOCO_LEITURA)
+
+
+def _conferir_dono(conexao: socket.socket, prazo: float) -> None:
+    limite = min(time.monotonic() + ESPERA_DONO, prazo)
     uid = dono.uid_do_servidor(conexao)
     while uid is None and time.monotonic() < limite:
         time.sleep(INTERVALO_DONO)
@@ -61,30 +115,61 @@ def _conferir_dono(conexao: socket.socket) -> None:
         raise ServidorDeOutroDono
 
 
-class _ConexaoHTTP(HTTPConnection):
+class _Limitada:
+    """Prazo total na conexão, no envio e na leitura, e teto na resposta."""
+
+    def __init__(self, *args, prazo: float, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._prazo = prazo
+        self.response_class = functools.partial(_Resposta, prazo=prazo)
+
+    def connect(self) -> None:
+        self.timeout = _ate_o_prazo(self.timeout, self._prazo)
+        super().connect()
+
+    def send(self, dados: bytes) -> None:
+        # Em blocos de um registro TLS: no TLS o timeout vale por registro.
+        if self.sock is None:
+            self.connect()
+        for inicio in range(0, len(dados), BLOCO_ENVIO):
+            self.sock.settimeout(_ate_o_prazo(TIMEOUT[1], self._prazo))
+            super().send(dados[inicio : inicio + BLOCO_ENVIO])
+
+
+class _ConexaoHTTP(_Limitada, HTTPConnection):
     """Confere no connect, então vale para o socket que leva o pedido."""
 
     def connect(self) -> None:
         super().connect()
         # http só existe no loopback (config._url_api): confere sempre.
-        _conferir_dono(self.sock)
+        _conferir_dono(self.sock, self._prazo)
 
 
-class _ConexaoHTTPS(HTTPSConnection):
+class _ConexaoHTTPS(_Limitada, HTTPSConnection):
     def connect(self) -> None:
         super().connect()
         # Fora do loopback quem identifica o servidor é o certificado.
         if e_loopback(self.host):
-            _conferir_dono(self.sock)
+            _conferir_dono(self.sock, self._prazo)
 
 
 class _Adaptador(requests.adapters.HTTPAdapter):
     """Faz o requests abrir as conexões com as classes acima."""
 
+    def __init__(self, prazo: float) -> None:
+        super().__init__()
+        self._prazo = prazo
+
     def get_connection_with_tls_context(self, *args, **kwargs):
         pool = super().get_connection_with_tls_context(*args, **kwargs)
-        pool.ConnectionCls = _ConexaoHTTPS if pool.scheme == "https" else _ConexaoHTTP
+        classe = _ConexaoHTTPS if pool.scheme == "https" else _ConexaoHTTP
+        pool.ConnectionCls = functools.partial(classe, prazo=self._prazo)
         return pool
+
+
+class _Sessao(requests.Session):
+    def get_redirect_target(self, resp: requests.Response) -> None:
+        """Nunca há destino: com um, o requests leria o corpo inteiro do 3xx."""
 
 
 class _Bearer(requests.auth.AuthBase):
@@ -122,12 +207,12 @@ def codificar(relatorio: dict) -> bytes:
     return corpo
 
 
-def _tentar(config: ConfigClienteAPI, corpo: bytes) -> int | str:
+def _tentar(config: ConfigClienteAPI, corpo: bytes, prazo: float) -> int | str:
     """Código HTTP da resposta ou o nome do tipo do erro."""
     try:
-        with requests.Session() as sessao:
-            sessao.mount("http://", _Adaptador())
-            sessao.mount("https://", _Adaptador())
+        with _Sessao() as sessao:
+            sessao.mount("http://", _Adaptador(prazo))
+            sessao.mount("https://", _Adaptador(prazo))
             with sessao.post(
                 f"{config.url}/v1/reports",
                 data=corpo,
@@ -163,15 +248,15 @@ def enviar_relatorio(
     400, 401, 413, 429, redirecionamento e conexão recusada não repetem.
     """
     corpo = codificar(relatorio)
-    inicio = time.monotonic()
+    prazo = time.monotonic() + PRAZO_TOTAL
     tentativas = 0
     resultado: int | str = "nenhuma tentativa"
     while tentativas < TENTATIVAS:
         if tentativas:
             esperar(ESPERAS[tentativas - 1])
         tentativas += 1
-        resultado = _tentar(config, corpo)
-        if not _transitorio(resultado) or time.monotonic() - inicio > PRAZO_TOTAL:
+        resultado = _tentar(config, corpo, prazo)
+        if not _transitorio(resultado) or time.monotonic() >= prazo:
             break
     if resultado in REGISTRADO:
         logger.info("API: relatório registrado (código %s)", resultado)
