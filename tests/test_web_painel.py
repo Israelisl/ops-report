@@ -722,6 +722,45 @@ class TestEstatico(BasePainel):
                 self.assertNotIn(b"root:", resposta.data)
 
 
+class TestTema(BasePainel):
+    def test_botao_nasce_escondido_em_toda_pagina(self):
+        for caminho in ("/painel/", "/painel/nada", "/painel/sair"):
+            with self.subTest(caminho=caminho):
+                html = self.get(caminho).get_data(as_text=True)
+                grupo = re.search(r'<div class="tema"[^>]*>', html).group()
+                self.assertTrue(grupo.endswith(" hidden>"), grupo)
+                self.assertEqual(
+                    re.findall(r'data-opcao-tema="([a-z]+)"', html),
+                    ["claro", "escuro", "sistema"],
+                )
+
+    def test_script_vem_antes_do_css_e_do_corpo_sem_defer(self):
+        html = self.get().get_data(as_text=True)
+        script = '<script src="/painel/static/js/tema.js"></script>'
+        self.assertEqual(html.count("<script"), 1)
+        self.assertLess(html.index(script), html.index("painel.css"))
+        resposta = self.get("/painel/static/js/tema.js")
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "text/javascript")
+        self.assertEqual(
+            self.get("/painel/static/js/tema.js", headers={}).status_code, 401
+        )
+
+    def test_css_nao_mostra_o_botao_escondido(self):
+        # Um display na regra geral venceria o atributo hidden.
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertIn(".tema:not([hidden]) {", css)
+        self.assertNotRegex(css, r"\n\.tema \{")
+
+    def test_localstorage_so_dentro_de_try_e_tema_so_por_atributo(self):
+        js = self.get("/painel/static/js/tema.js").get_data(as_text=True)
+        usos = re.findall(r"localStorage\.\w+\(", js)
+        protegidos = re.findall(r"try \{\s*[^{}]*localStorage\.\w+\([^{}]*\} catch", js)
+        self.assertEqual(len(usos), 2)
+        self.assertEqual(len(protegidos), len(usos))
+        self.assertIn('raiz.setAttribute("data-tema", tema)', js)
+
+
 class TestApresentacao(BasePainel):
     def test_lista_diz_o_que_a_automacao_faz_com_e_sem_historico(self):
         frase = (

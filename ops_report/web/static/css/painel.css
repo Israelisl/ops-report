@@ -83,6 +83,16 @@
   --recuo: max(var(--margem), calc((100% - var(--largura-conteudo)) / 2 + var(--margem)));
 }
 
+/* Tema escolhido no cabeçalho; sem o atributo, vale o do sistema. Só muda o
+   color-scheme: o light-dark() dos tokens acompanha. */
+:root[data-tema="claro"] {
+  color-scheme: light;
+}
+
+:root[data-tema="escuro"] {
+  color-scheme: dark;
+}
+
 /* Fontes locais (SIL OFL 1.1, ver fonts/OFL-*.txt); poucos pesos. */
 @font-face {
   font-family: "Instrument Serif";
@@ -159,6 +169,58 @@ a:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1.5rem;
+}
+
+/* Botão de tema: três opções coladas. Nasce com hidden e só o script libera,
+   por isso o display fica fora da regra geral. */
+.tema:not([hidden]) {
+  display: flex;
+  margin-left: auto;
+}
+
+.tema button {
+  min-height: 44px;
+  margin-left: -1px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--chip-borda);
+  border-radius: 0;
+  background: var(--cor-fundo);
+  color: var(--cor-texto);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.tema button:hover {
+  background: var(--cor-linha-hover);
+}
+
+.tema button[aria-pressed="true"] {
+  border-color: var(--cor-texto);
+  background: var(--cor-texto);
+  color: var(--cor-fundo);
+}
+
+.tema button:hover,
+.tema button[aria-pressed="true"],
+.tema button:focus-visible {
+  position: relative;
+}
+
+.tema button:focus-visible {
+  z-index: 1;
+}
+
+/* Celular: nome e tema na primeira linha, menu inteiro na segunda. */
+@media (max-width: 40rem) {
+  .topo {
+    align-items: center;
+  }
+
+  .topo nav {
+    order: 1;
+    width: 100%;
+  }
 }
 
 /* Página atual: régua no lugar do sublinhado, além do aria-current. */

@@ -8,6 +8,7 @@
 <link rel="preload" href="{{ url_for('painel.static', filename='fonts/DMSans-Regular.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{ url_for('painel.static', filename='fonts/DMSans-Medium.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{ url_for('painel.static', filename='fonts/DMMono-Regular-Latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+<script src="{{ url_for('painel.static', filename='js/tema.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('painel.static', filename='css/painel.css') }}">
 <link rel="icon" href="{{ url_for('painel.static', filename='favicon.svg') }}" type="image/svg+xml">
 </head>
@@ -19,6 +20,11 @@
 <a href="{{ url_for('painel.lista') }}"{% if atual == "lista" %} aria-current="page"{% endif %}>Execuções</a>
 <a href="{{ url_for('painel.sair') }}"{% if atual == "sair" %} aria-current="page"{% endif %}>Sair</a>
 </nav>
+<div class="tema" id="tema" role="group" aria-label="Tema" hidden>
+<button type="button" data-opcao-tema="claro" aria-pressed="false">Claro</button>
+<button type="button" data-opcao-tema="escuro" aria-pressed="false">Escuro</button>
+<button type="button" data-opcao-tema="sistema" aria-pressed="true">Sistema</button>
+</div>
 </header>
 <main id="conteudo">
 {% block conteudo %}{% endblock %}
