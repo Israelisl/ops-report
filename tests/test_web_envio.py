@@ -1,11 +1,25 @@
+import contextlib
 import hashlib
+import http.client
 import io
 import re
+import socket
+import sqlite3
+import tempfile
+import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from ops_report.web import envio
+import waitress
+
+from ops_report.config import ConfigAPI
+from ops_report.models import VALOR_OCULTO
+from ops_report.validation import COLUNAS, MAX_REGISTROS
+from ops_report.web import db, envio
+from ops_report.web.__main__ import AJUSTES
+from ops_report.web.app import MAX_CORPO, create_app
 from ops_report.web.envio import (
     FORMULARIO_INVALIDO,
     GRANDE_DEMAIS,
@@ -20,8 +34,9 @@ from ops_report.web.envio import (
     ler_formulario,
     token_valido,
 )
-from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL
+from tests.test_config import SEGREDO_PAINEL, SENHA_PAINEL, TOKEN
 from tests.test_web_app import CABECALHOS
+from tests.test_web_db import relatorio, run_id
 from tests.test_web_painel import CERTA, BasePainel
 
 SEPARADOR = "----separador"
@@ -249,7 +264,47 @@ CSP_DO_ENVIO = (
 )
 
 
+EXEMPLOS = Path(__file__).resolve().parent.parent / "exemplos"
+CABECALHO_CSV = ",".join(COLUNAS)
+BOA = (
+    "1,2026-12-01,ABC1D23,Ana Souza,Campinas,Santos,100000001,1000.00,250.00,pendente,"
+)
+CSV = f"{CABECALHO_CSV}\n{BOA}\n".encode()
+HOSTIL = "<script>alert(1)</script>"
+
+
+def conteudo_do_banco(banco: Path) -> list[str]:
+    with contextlib.closing(db.conectar(banco)) as conexao:
+        return list(conexao.iterdump())
+
+
+def cabecalhos(**mudancas) -> dict:
+    """Os que o navegador manda; None tira o cabeçalho."""
+    todos = CERTA | {
+        "Origin": ORIGEM,
+        "Sec-Fetch-Site": "same-origin",
+        "Content-Type": TIPO,
+    }
+    todos |= {nome.replace("_", "-"): valor for nome, valor in mudancas.items()}
+    return {nome: valor for nome, valor in todos.items() if valor is not None}
+
+
 class BaseEnvio(BasePainel):
+    limites = BasePainel.limites | {"limite_envio": "1000 per minute"}
+
+    def enviar(self, conteudo=CSV, nome="entregas.csv", token=None, **mudancas):
+        token = gerar_token(SEGREDO_PAINEL, time.time()) if token is None else token
+        return self.cliente.post(
+            ENVIAR,
+            data=formulario(conteudo, token, nome),
+            headers=cabecalhos(**mudancas),
+            base_url=ORIGEM,
+        )
+
+    def total(self) -> int:
+        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+            return db.resumir_execucoes(conexao)["total"]
+
     def abrir(self, **kwargs):
         kwargs = {"headers": CERTA, "base_url": ORIGEM} | kwargs
         return self.cliente.get(ENVIAR, **kwargs)
@@ -293,6 +348,297 @@ class TestPaginaDeEnvio(BaseEnvio):
 
     def test_todas_as_paginas_tem_o_link(self):
         self.assertIn(f'href="{ENVIAR}"', self.get().get_data(as_text=True))
+
+
+class TestReceberCsv(BaseEnvio):
+    def test_exemplos_criam_execucao_que_aparece_com_o_nome_do_arquivo(self):
+        for numero, caminho in enumerate(sorted(EXEMPLOS.glob("*.csv")), 1):
+            with self.subTest(caminho.name):
+                resposta = self.enviar(caminho.read_bytes(), caminho.name)
+                self.assertEqual(resposta.status_code, 303)
+                detalhe = self.get(resposta.headers["Location"])
+                self.assertEqual(detalhe.status_code, 200)
+                self.assertIn(caminho.name, detalhe.get_data(as_text=True))
+                self.assertIn(caminho.name, self.get().get_data(as_text=True))
+                self.assertEqual(self.total(), numero)
+
+    def test_contagens_e_status_seguem_as_regras_da_cli(self):
+        linhas = [BOA, "2,x", BOA.replace("1,", "3,", 1).replace("Ana", "A\0"), BOA]
+        self.enviar("\n".join([CABECALHO_CSV, *linhas]).encode())
+        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+            [execucao] = db.listar_execucoes(conexao, 10, 0)
+        self.assertEqual(execucao["status"], "concluido_com_rejeicoes")
+        esperadas = {"entregas": 4, "validas": 1, "rejeitadas": 2, "falhas_tecnicas": 1}
+        self.assertEqual(execucao["contagens"], execucao["contagens"] | esperadas)
+
+    def test_reenvio_com_bom_e_crlf_aponta_a_execucao_original(self):
+        original = self.enviar().headers["Location"]
+        for conteudo in (CSV, b"\xef\xbb\xbf" + CSV.replace(b"\n", b"\r\n")):
+            resposta = self.enviar(conteudo, "outro-nome.csv")
+            self.assertEqual(resposta.status_code, 409)
+            html = resposta.get_data(as_text=True)
+            self.assertIn(envio.CONTEUDO_REPETIDO, html)
+            self.assertIn(f'href="{original}"', html)
+        self.assertEqual(self.total(), 1)
+        self.assertEqual(self.enviar(CSV.replace(b"Ana", b"Eva")).status_code, 303)
+
+    def test_original_adulterado_no_banco_nao_vira_link(self):
+        erro = db.ConteudoRepetido(f'"{HOSTIL}')
+        with mock.patch.object(db, "gravar_envio", side_effect=erro):
+            resposta = self.enviar()
+        self.assertEqual(resposta.status_code, 409)
+        html = resposta.get_data(as_text=True)
+        self.assertIn(envio.CONTEUDO_REPETIDO, html)
+        self.assertNotIn("Abrir a execução original", html)
+
+    def test_arquivo_hostil_e_recusado_sem_mostrar_o_conteudo(self):
+        for nome, conteudo, trecho in (
+            ("coluna", CSV.replace(b"placa", HOSTIL.encode()), "coluna esperada placa"),
+            ("repetida", CSV.replace(b"data", b"id"), "coluna esperada data"),
+            ("a mais", CSV.replace(b"comprovante", b"comprovante,x", 1), "linha 1"),
+            ("vazio", b"", "coluna esperada id"),
+            ("binário", bytes(range(256)) * 10, "linha 1"),
+            ("registros", CSV + b"x\n" * MAX_REGISTROS, "acima de 5000 registros"),
+        ):
+            with self.subTest(nome):
+                resposta = self.enviar(conteudo)
+                self.assertEqual(resposta.status_code, 400)
+                html = resposta.get_data(as_text=True)
+                self.assertIn("CSV recusado:", html)
+                self.assertIn(trecho, html)
+                self.assertNotIn("alert(1)", html)
+        self.assertEqual(self.total(), 0)
+
+    def test_linha_hostil_vira_rejeicao_com_o_conteudo_oculto(self):
+        conteudo = CSV.replace(b"Ana Souza", HOSTIL.encode())
+        detalhe = self.get(self.enviar(conteudo).headers["Location"])
+        html = detalhe.get_data(as_text=True)
+        self.assertIn(VALOR_OCULTO, html)
+        self.assertNotIn("alert(1)", html)
+
+    def test_nome_fora_do_formato_e_recusado_sem_ser_repetido(self):
+        for nome in (HOSTIL, "../x.csv", "a b.csv", "x.txt", "", "a" * 61 + ".csv"):
+            with self.subTest(nome=nome):
+                resposta = self.enviar(nome=nome)
+                self.assertEqual(resposta.status_code, 400)
+                html = resposta.get_data(as_text=True)
+                self.assertIn(envio.NOME_INVALIDO, html)
+                self.assertNotIn("alert(1)", html)
+        self.assertEqual(self.total(), 0)
+
+    def test_recusa_de_csrf_da_403_e_o_banco_nao_muda(self):
+        self.enviar()
+        antes = conteudo_do_banco(self.banco)
+        agora = time.time()
+        novo = CSV.replace(b"Ana", b"Eva")
+        for nome, mudancas in {
+            "sem token": {"token": ""},
+            "expirado": {
+                "token": gerar_token(SEGREDO_PAINEL, agora - VALIDADE_TOKEN - 5)
+            },
+            "de outra ação": {"token": gerar_token(SEGREDO_PAINEL, agora, "outra")},
+            "sem Origin": {"Origin": None},
+            "origem externa": {"Origin": "https://site.test"},
+            "origem null": {"Origin": "null"},
+            "outro site": {"Sec_Fetch_Site": "cross-site"},
+        }.items():
+            with self.subTest(nome):
+                resposta = self.enviar(novo, **mudancas)
+                self.assertPaginaGenerica(resposta, 403)
+                self.assertNotIn("<form", resposta.get_data(as_text=True))
+                self.assertIn("form-action 'none'", resposta.headers[CSP])
+        self.assertEqual(conteudo_do_banco(self.banco), antes)
+
+    def test_get_com_os_dados_do_formulario_nao_grava(self):
+        antes = conteudo_do_banco(self.banco)
+        token = gerar_token(SEGREDO_PAINEL, time.time())
+        resposta = self.cliente.get(
+            f"{ENVIAR}?token={token}",
+            data=formulario(CSV, token),
+            headers=cabecalhos(),
+            base_url=ORIGEM,
+        )
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(conteudo_do_banco(self.banco), antes)
+
+    def test_outra_origem_e_recusada_antes_de_ler_o_corpo(self):
+        with mock.patch.object(envio, "ler_formulario", side_effect=AssertionError):
+            self.assertEqual(self.enviar(Origin="null").status_code, 403)
+
+    def test_sem_a_senha_da_401_sem_ler_o_corpo(self):
+        with mock.patch.object(envio, "ler_formulario", side_effect=AssertionError):
+            self.assertPaginaGenerica(self.enviar(Authorization=None), 401)
+
+    def test_no_teto_recusa_e_diz_como_recriar_a_demonstracao(self):
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            db.substituir_historico(
+                conexao, [relatorio(run_id(n)) for n in range(db.MAX_EXECUCOES_ENVIO)]
+            )
+        resposta = self.enviar()
+        self.assertEqual(resposta.status_code, 409)
+        self.assertIn("python -m ops_report.web.demo", resposta.get_data(as_text=True))
+        self.assertEqual(self.total(), 200)
+
+    def test_erro_do_banco_que_nao_e_ocupado_da_500_generico(self):
+        falha = sqlite3.OperationalError("disk I/O error em /home/x/ops.db")
+        with mock.patch.object(db, "gravar_envio", side_effect=falha):
+            self.assertPaginaGenerica(self.enviar(), 500)
+        # O Lock foi solto: o próximo envio passa.
+        self.assertEqual(self.enviar().status_code, 303)
+
+    def test_log_do_envio_nao_leva_nome_conteudo_nem_token(self):
+        token = gerar_token(SEGREDO_PAINEL, time.time())
+        with self.assertLogs("ops_report.web", "INFO") as logs:
+            self.enviar(token=token)
+            self.enviar(nome=f"{HOSTIL}.csv", token=token)
+            self.enviar(CSV.replace(b"placa", HOSTIL.encode()), token=token)
+        texto = "\n".join(logs.output)
+        self.assertIn("envio gravado: run_id=", texto)
+        self.assertIn("envio recusado: código 400", texto)
+        for segredo in ("alert(1)", token, SEGREDO_PAINEL, SENHA_PAINEL):
+            self.assertNotIn(segredo, texto)
+
+    def test_outros_metodos_dao_405(self):
+        for metodo in ("put", "delete", "patch"):
+            with self.subTest(metodo=metodo):
+                resposta = getattr(self.cliente, metodo)(ENVIAR, headers=CERTA)
+                self.assertPaginaGenerica(resposta, 405)
+
+
+class TestEnvioNoServidorReal(unittest.TestCase):
+    """waitress de verdade, com os AJUSTES da partida: socket, corpo e threads."""
+
+    def setUp(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with socket.socket() as livre:
+            livre.bind(("127.0.0.1", 0))
+            self.porta = livre.getsockname()[1]
+        self.banco = pasta / "data" / "ops.db"
+        self.config = ConfigAPI(
+            token=TOKEN,
+            banco=self.banco,
+            senha_painel=SENHA_PAINEL,
+            segredo_painel=SEGREDO_PAINEL,
+            porta=self.porta,
+            limite_envio="1000 per minute",
+        )
+        servidor = waitress.create_server(
+            create_app(self.config), host="127.0.0.1", port=self.porta, **AJUSTES
+        )
+        threading.Thread(target=servidor.run, daemon=True).start()
+        self.addCleanup(servidor.close)
+
+    def pedir(self, caminho: str, dados: bytes, headers: dict, chunked: bool = False):
+        """(código, cabeçalhos, corpo); em chunked, sem Content-Length."""
+        conexao = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        bloco = 32 * 1024
+        corpo_enviado = (
+            (dados[i : i + bloco] for i in range(0, len(dados), bloco))
+            if chunked
+            else dados
+        )
+        if chunked:
+            headers = headers | {"Transfer-Encoding": "chunked"}
+        with contextlib.closing(conexao):
+            # O servidor pode responder 413 e fechar antes de ler o corpo todo.
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                conexao.request(
+                    "POST", caminho, corpo_enviado, headers, encode_chunked=chunked
+                )
+            resposta = conexao.getresponse()
+            return resposta.status, resposta.headers, resposta.read()
+
+    def enviar(self, conteudo: bytes = CSV, chunked: bool = False):
+        token = gerar_token(SEGREDO_PAINEL, time.time())
+        headers = cabecalhos(Origin=self.config.origem)
+        return self.pedir(ENVIAR, formulario(conteudo, token), headers, chunked)
+
+    def total(self) -> int:
+        with contextlib.closing(db.conectar_leitura(self.banco)) as conexao:
+            return db.resumir_execucoes(conexao)["total"]
+
+    def test_csv_de_1_mib_passa_e_um_byte_a_mais_da_413_tambem_em_chunked(self):
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                # Conteúdo diferente em cada volta, completado com linhas vazias.
+                base = CSV.replace(b"Ana", b"Eva") if chunked else CSV
+                no_teto = base.ljust(MAX_CSV, b"\n")
+                self.assertEqual(self.enviar(no_teto + b"\n", chunked)[0], 413)
+                self.assertEqual(self.enviar(no_teto, chunked)[0], 303)
+        self.assertEqual(self.total(), 2)
+
+    def test_corpo_acima_do_teto_do_servidor_da_413(self):
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                codigo, _, corpo_lido = self.enviar(b"x" * (2 * MAX_CSV), chunked)
+                self.assertEqual(codigo, 413)
+                self.assertNotIn(b"Traceback", corpo_lido)
+        self.assertEqual(self.total(), 0)
+
+    def test_teto_da_api_continua_em_1_mib(self):
+        headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+            "Host": f"127.0.0.1:{self.porta}",
+        }
+        for tamanho, codigo in ((MAX_CORPO, 400), (MAX_CORPO + 1, 413)):
+            for chunked in (False, True):
+                with self.subTest(tamanho=tamanho, chunked=chunked):
+                    resposta = self.pedir(
+                        "/v1/reports", b" " * tamanho, headers, chunked
+                    )
+                    self.assertEqual(resposta[0], codigo)
+
+    def test_quatro_envios_simultaneos_deixam_uma_execucao(self):
+        largada, codigos = threading.Barrier(4), []
+
+        def um():
+            largada.wait(5)
+            codigos.append(self.enviar()[0])
+
+        threads = [threading.Thread(target=um) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        self.assertEqual(codigos.count(303), 1, codigos)
+        self.assertLessEqual(set(codigos), {303, 409, 503})
+        self.assertEqual(len(codigos), 4)
+        self.assertEqual(self.total(), 1)
+
+    def test_envio_preso_nao_ocupa_as_outras_threads(self):
+        dentro, soltar, codigos = threading.Event(), threading.Event(), []
+        self.addCleanup(soltar.set)
+        original = envio.montar_execucao
+
+        def preso(nome, conteudo):
+            dentro.set()
+            soltar.wait(10)
+            return original(nome, conteudo)
+
+        with mock.patch.object(envio, "montar_execucao", preso):
+            primeiro = threading.Thread(target=lambda: codigos.append(self.enviar()[0]))
+            primeiro.start()
+            self.assertTrue(dentro.wait(5))
+            codigo, _, html = self.enviar(CSV.replace(b"Ana", b"Eva"))
+            self.assertEqual(codigo, 503)
+            self.assertIn(envio.ENVIO_EM_ANDAMENTO, html.decode())
+            soltar.set()
+            primeiro.join(10)
+        self.assertEqual(codigos, [303])
+
+    def test_banco_ocupado_por_outra_gravacao_da_503_e_depois_passa(self):
+        with contextlib.closing(db.conectar(self.banco)) as outra:
+            outra.execute("BEGIN IMMEDIATE")
+            comeco = time.monotonic()
+            codigo, _, html = self.enviar()
+            demora = time.monotonic() - comeco
+            outra.execute("ROLLBACK")
+        self.assertEqual(codigo, 503)
+        self.assertIn(envio.BANCO_OCUPADO, html.decode())
+        self.assertNotIn("locked", html.decode())
+        self.assertLess(demora, 4)
+        self.assertEqual(self.enviar()[0], 303)
 
 
 if __name__ == "__main__":

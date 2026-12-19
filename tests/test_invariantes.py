@@ -1684,9 +1684,9 @@ class TestePainelSoLe(unittest.TestCase):
 
 
 class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
-    """Sem rota de escrita, CSRF não se aplica ao painel (ver AGENTS.md)."""
+    """Só o envio de CSV aceita POST, e ele tem proteção própria contra CSRF."""
 
-    def test_rotas_do_painel_so_aceitam_get_head_e_options(self):
+    def test_rotas_do_painel_so_aceitam_leitura_menos_o_envio(self):
         from tests.test_web_painel import BasePainel
 
         base = BasePainel()
@@ -1703,7 +1703,7 @@ class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
                 "/painel/static/<path:filename>",
             },
         )
-        self.assertEqual(rotas_que_gravam(base.app), [])
+        self.assertEqual(rotas_que_gravam(base.app), ["/painel/enviar: POST"])
 
     def test_rota_que_grava_e_acusada(self):
         from flask import Flask

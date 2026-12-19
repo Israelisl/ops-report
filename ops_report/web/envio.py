@@ -5,13 +5,18 @@ bytes, de partes e de tamanho de cada campo, e nenhum arquivo temporário.
 """
 
 import codecs
+import contextlib
 import hashlib
 import hmac
 import io
+import logging
 import re
+import sqlite3
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from flask import Blueprint, Response, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -19,8 +24,27 @@ from werkzeug.formparser import MultiPartParser
 from werkzeug.http import parse_options_header
 from werkzeug.wsgi import get_content_length, get_input_stream
 
-from ops_report.config import ConfigAPI
-from ops_report.validation import COLUNAS, MAX_REGISTROS
+from ops_report.api_client import montar_relatorio
+from ops_report.config import BANCO_DEMO, ConfigAPI
+from ops_report.models import (
+    ARQUIVO_CSV,
+    FORMATO_HORARIO_UTC,
+    RUN_ID,
+    Contagens,
+    ResumoExecucao,
+    novo_run_id,
+    status_da_execucao,
+)
+from ops_report.validation import (
+    COLUNAS,
+    MAX_REGISTROS,
+    ArquivoInvalido,
+    validar_conteudo,
+)
+from ops_report.web import db
+from ops_report.web.relatorio import validar_relatorio
+
+logger = logging.getLogger(__name__)
 
 MAX_CSV = 1024 * 1024
 # O corpo traz o CSV dentro de um envelope multipart (separadores, cabeçalhos
@@ -42,15 +66,38 @@ FORMATO_TOKEN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})")
 
 GRANDE_DEMAIS = "O arquivo passa de 1 MiB, ou o formulário tem partes demais."
 FORMULARIO_INVALIDO = "Formulário inválido. Escolha um único arquivo CSV."
+NOME_INVALIDO = (
+    "Nome de arquivo não aceito. Use até 60 letras sem acento, números, hífen ou "
+    "sublinhado, com final .csv."
+)
+PEDIDO_RECUSADO = (
+    "Envio recusado: o formulário expirou ou não é deste painel. "
+    "Abra Enviar CSV e tente de novo."
+)
+CONTEUDO_REPETIDO = "Este arquivo já foi enviado, e nada foi gravado de novo."
+HISTORICO_CHEIO = (
+    f"O histórico chegou ao teto de {db.MAX_EXECUCOES_ENVIO} execuções para envio "
+    "pelo painel, e nada foi gravado. No histórico de demonstração, pare o "
+    f"servidor e recrie o banco data/{BANCO_DEMO.name} com "
+    "python -m ops_report.web.demo."
+)
+ENVIO_EM_ANDAMENTO = "Já há um envio em processamento. Tente de novo em instantes."
+BANCO_OCUPADO = (
+    "O histórico está em uso por outra gravação. Tente de novo em instantes."
+)
 
 
 class EnvioRecusado(Exception):
-    """Recusa com código HTTP e mensagem fixa, sem nada do que foi enviado."""
+    """Recusa com código HTTP e mensagem fixa, sem nada do que foi enviado.
 
-    def __init__(self, codigo: int, mensagem: str) -> None:
+    original é o run_id da execução que já tem o mesmo conteúdo.
+    """
+
+    def __init__(self, codigo: int, mensagem: str, original: str | None = None) -> None:
         super().__init__(mensagem)
         self.codigo = codigo
         self.mensagem = mensagem
+        self.original = original
 
 
 def _assinatura(segredo: str, acao: str, emitido: str) -> str:
@@ -141,10 +188,64 @@ def hash_do_conteudo(conteudo: bytes) -> str:
     return hashlib.sha256(conteudo.rstrip(b"\n")).hexdigest()
 
 
+def _agora() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def montar_execucao(nome: str, conteudo: bytes) -> dict:
+    """Valida o CSV e monta o mesmo relatório que a CLI manda para a API."""
+    if not ARQUIVO_CSV.fullmatch(nome):
+        raise EnvioRecusado(400, NOME_INVALIDO)
+    inicio = _agora()
+    try:
+        validacao = validar_conteudo(conteudo)
+    except ArquivoInvalido as erro:
+        # motivo é constante e coluna é do contrato: nada aqui veio do arquivo.
+        onde = f", linha {erro.linha}" if erro.linha else ""
+        onde += f", coluna esperada {erro.coluna}" if erro.coluna else ""
+        raise EnvioRecusado(400, f"CSV recusado: {erro.motivo}{onde}.") from None
+    rejeitadas, falhas = validacao.linhas_rejeitadas, len(validacao.falhas)
+    contagens = Contagens(
+        entregas=len(validacao.validas) + rejeitadas + falhas,
+        validas=len(validacao.validas),
+        rejeitadas=rejeitadas,
+        falhas_tecnicas=falhas,
+    )
+    resumo = ResumoExecucao(
+        run_id=novo_run_id(),
+        inicio=inicio,
+        fim=max(inicio, _agora()),
+        contagens=contagens,
+        status=status_da_execucao(False, contagens.ocorrencias, ()),
+    )
+    return validar_relatorio(montar_relatorio(resumo, validacao.rejeicoes, nome))
+
+
+def gravar_execucao(config: ConfigAPI, execucao: dict, hash_conteudo: str) -> None:
+    """Grava numa transação curta; recusa do banco vira mensagem fixa."""
+    recebido_em = f"{_agora():{FORMATO_HORARIO_UTC}}"
+    try:
+        conexao = db.conectar_gravacao(config.banco, db.BUSY_TIMEOUT_ENVIO_MS)
+        with contextlib.closing(conexao):
+            db.gravar_envio(conexao, execucao, recebido_em, hash_conteudo)
+    except db.ConteudoRepetido as erro:
+        original = erro.run_id if RUN_ID.fullmatch(str(erro.run_id)) else None
+        raise EnvioRecusado(409, CONTEUDO_REPETIDO, original) from None
+    except db.HistoricoCheio:
+        raise EnvioRecusado(409, HISTORICO_CHEIO) from None
+    except sqlite3.OperationalError as erro:
+        if db.banco_ocupado(erro):
+            raise EnvioRecusado(503, BANCO_OCUPADO) from None
+        raise
+
+
 def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
     """Põe /enviar no painel, atrás da senha e dos limites que ele já tem."""
+    # Só limita o custo: um CSV por vez ocupa CPU. Quem garante que não há
+    # repetido nem estouro do teto é a transação, que vale entre processos.
+    processando = threading.Lock()
 
-    def pagina() -> Response:
+    def pagina(recusa: EnvioRecusado | None = None) -> Response:
         """Página do formulário, com um token novo.
 
         g.formulario_de_envio faz o app liberar o envio do formulário nesta
@@ -157,9 +258,28 @@ def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
                 token=gerar_token(config.segredo_painel, time.time()),
                 colunas=COLUNAS,
                 max_registros=MAX_REGISTROS,
+                mensagem=recusa.mensagem if recusa else None,
+                original=recusa.original if recusa else None,
             ),
+            status=recusa.codigo if recusa else 200,
             mimetype="text/html",
         )
+
+    def processar() -> str:
+        """Do mais barato ao mais caro: a origem vem antes de ler o corpo."""
+        if not da_propria_pagina(request.headers, config.origem):
+            raise EnvioRecusado(403, PEDIDO_RECUSADO)
+        if not processando.acquire(blocking=False):
+            raise EnvioRecusado(503, ENVIO_EM_ANDAMENTO)
+        try:
+            lido = ler_formulario(request.environ)
+            if not token_valido(lido.token, config.segredo_painel, time.time()):
+                raise EnvioRecusado(403, PEDIDO_RECUSADO)
+            execucao = montar_execucao(lido.nome, lido.conteudo)
+            gravar_execucao(config, execucao, hash_do_conteudo(lido.conteudo))
+        finally:
+            processando.release()
+        return execucao["run_id"]
 
     @painel.get("/enviar")
     def enviar():
@@ -168,3 +288,21 @@ def registrar_envio(painel: Blueprint, config: ConfigAPI) -> None:
         if f"http://{request.host}" != config.origem:
             return redirect(config.origem + url_for("painel.enviar"))
         return pagina()
+
+    @painel.post("/enviar")
+    def receber_csv():
+        try:
+            run_id = processar()
+        except EnvioRecusado as recusa:
+            codigo = recusa.codigo
+            logger.warning("envio recusado: código %d", codigo)
+            if codigo == 403:
+                # Sem formulário: o pedido pode não ter vindo deste painel.
+                html = render_template(
+                    "erro.html", codigo=403, mensagem=recusa.mensagem
+                )
+                return Response(html, status=403, mimetype="text/html")
+            return pagina(recusa)
+        logger.info("envio gravado: run_id=%s", run_id)
+        # 303: recarregar a página de destino não envia o arquivo de novo.
+        return redirect(url_for("painel.detalhe", run_id=run_id), 303)
