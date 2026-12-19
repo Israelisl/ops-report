@@ -282,6 +282,14 @@ class TestDetalhe(BasePainel):
         self.assertIn('<th scope="col">Motivo</th>', html)
         self.assertNotIn("Lista limitada", html)
 
+    def test_run_id_em_linha_propria_no_titulo(self):
+        self.gravar(relatorio())
+        self.assertIn(
+            '<h1 class="titulo-detalhe">Execução'
+            f' <span class="mono run-id">{RUN}</span></h1>',
+            self.html(),
+        )
+
     def test_lista_aponta_para_o_detalhe(self):
         self.gravar(relatorio())
         self.assertIn(f'href="{DETALHE}"', self.get().get_data(as_text=True))

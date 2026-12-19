@@ -201,6 +201,28 @@ h1::after {
   background: var(--cor-texto);
 }
 
+/* run_id em linha própria, no maior tamanho que cabe inteiro em 360 px. */
+.run-id {
+  display: block;
+  margin-top: 0.5rem;
+  font-size: clamp(1.25rem, 5.6vw, 1.75rem);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.titulo-detalhe::after {
+  width: 38%;
+}
+
+p.status {
+  margin: 0 0 2rem;
+}
+
+.voltar {
+  margin: 0 0 0.5rem;
+}
+
 h2 {
   margin: 2.5rem 0 0.75rem;
   font-size: 1.125rem;
@@ -393,7 +415,7 @@ h2 {
 
 .resumo {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  grid-template-columns: repeat(4, 1fr);
   margin: 0;
   border-top: 1px solid var(--tabela-borda);
   border-left: 1px solid var(--tabela-borda);
@@ -424,6 +446,17 @@ h2 {
 /* Data por extenso no detalhe: menor que os números, em até duas linhas. */
 .resumo dd.data {
   font-size: 0.9375rem;
+}
+
+/* Oito itens: 4 por 2, e 2 por 4 no celular, sem linha incompleta. */
+@media (max-width: 40rem) {
+  .resumo {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .resumo div {
+    padding: 0.625rem 0.75rem;
+  }
 }
 
 .avisos {
@@ -799,7 +832,7 @@ h3 {
 
   .tabela-execucoes .selo {
     gap: 0.25rem;
-    padding: 0 0.1875rem;
+    padding: 0 0.125rem;
     font-size: inherit;
   }
 
