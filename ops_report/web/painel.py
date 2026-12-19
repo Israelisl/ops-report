@@ -376,6 +376,8 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             tools=textos.TOOLS,
             recurso=textos.RECURSO,
             prompt=textos.PROMPT,
+            pasta=textos.PASTA_EXEMPLO,
+            configuracao=textos.CONFIGURACAO,
             consultas=textos.consultas(conexao()),
             comando=COMANDO_EXECUTAR,
         )

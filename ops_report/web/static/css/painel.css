@@ -748,11 +748,13 @@ h3 {
   font-size: 1.125rem;
 }
 
-.vazio code {
+.vazio code,
+.bloco-codigo code {
   font-family: inherit;
 }
 
-.vazio pre {
+.vazio pre,
+.bloco-codigo {
   padding: 1rem;
   border: 1px solid var(--cor-borda);
   background: var(--cor-fundo);
@@ -1191,6 +1193,23 @@ h3 {
 
 .consultas ul li > * {
   min-width: 0;
+}
+
+.passos {
+  max-width: 44rem;
+  margin: 0 0 1.25rem;
+  padding-left: 1.75rem;
+}
+
+.passos li + li {
+  margin-top: 0.5rem;
+}
+
+.bloco-codigo {
+  margin: 0 0 1.25rem;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 64rem) {
