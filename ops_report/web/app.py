@@ -51,11 +51,12 @@ CABECALHOS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'",
 }
-# Painel: CSS, fontes e imagens só do próprio servidor; nenhum script, nem
-# inline. Sem 'unsafe-inline', um HTML injetado não executa nem estiliza.
+# Painel: CSS, fontes, imagens e scripts só em arquivo do próprio servidor. Sem
+# 'unsafe-inline', um HTML injetado não executa nem estiliza. A API segue com
+# default-src 'none', que também proíbe script.
 CSP_PAINEL = (
     "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
-    "script-src 'none'; object-src 'none'; base-uri 'none'; "
+    "script-src 'self'; object-src 'none'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'none'"
 )
 

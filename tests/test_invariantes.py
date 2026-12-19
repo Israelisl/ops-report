@@ -642,8 +642,14 @@ def violacoes_template(caminho: str, texto: str) -> list[str]:
     return achados
 
 
-# A CSP do painel não tem 'unsafe-inline' nem script: estilo e código inline
-# quebrariam a página e dariam motivo para afrouxá-la. Tudo vem de 'self'.
+# A CSP do painel não tem 'unsafe-inline': estilo e código inline quebrariam a
+# página e dariam motivo para afrouxá-la. Tudo vem de 'self'.
+# Única forma aceita de <script>: vazio, com src de static/js, no template
+# (url_for) ou já renderizado.
+SCRIPT_LOCAL = re.compile(
+    r"<script src=\"(?:\{\{ url_for\('painel\.static', filename='js/[a-z]+\.js'\) \}\}"
+    r'|/painel/static/js/[a-z]+\.js)"></script>'
+)
 REGRAS_DE_INTERFACE = (
     (re.compile(r"<\s*style\b", re.IGNORECASE), "<style>"),
     (re.compile(r"<\s*script\b", re.IGNORECASE), "<script>"),
@@ -661,6 +667,31 @@ REGRAS_DE_INTERFACE = (
 # Namespace obrigatório do SVG; é identificador, o navegador não o busca.
 NAMESPACE_SVG = re.compile(r'\sxmlns(?::[a-z]+)?="http://www\.w3\.org/[^"]*"')
 EXTENSOES_DE_INTERFACE = (".html", ".svg", ".css")
+PASTA_JS = "web/static/js"
+# Dado entra na página só por textContent; nada monta HTML nem código com texto.
+# Vale até em comentário e em acesso por colchetes: a palavra basta.
+REGRAS_DE_JS = (
+    (re.compile(r"\b(?:inner|outer)HTML\b"), "innerHTML/outerHTML"),
+    (re.compile(r"\binsertAdjacentHTML\b"), "insertAdjacentHTML"),
+    (
+        re.compile(
+            r"\b(?:setHTML(?:Unsafe)?|parseHTMLUnsafe|createContextualFragment"
+            r"|DOMParser|srcdoc)\b"
+        ),
+        "HTML a partir de texto",
+    ),
+    (re.compile(r"\beval\b"), "eval"),
+    (re.compile(r"\bFunction\s*\("), "new Function"),
+    (re.compile(r"\bdocument\s*\.\s*write(?:ln)?\b"), "document.write"),
+    # O primeiro argumento precisa ser função escrita ali: texto e variável não.
+    (
+        re.compile(r"\bset(?:Timeout|Interval)\b(?!\s*\(\s*(?:\(|function\b|async\b))"),
+        "setTimeout/setInterval com texto",
+    ),
+    (re.compile(r"\.\s*style\b|\bcssText\b|[\"'`]style[\"'`]"), "estilo inline"),
+    (re.compile(r"https?://|[\"'`]//"), "URL externa"),
+    (re.compile(r"\bimport\b|\bimportScripts\b"), "import"),
+)
 
 
 def violacoes_interface(caminho: str, texto: str) -> list[str]:
@@ -668,6 +699,8 @@ def violacoes_interface(caminho: str, texto: str) -> list[str]:
     achados = violacoes_template(caminho, texto) if caminho.endswith(".html") else []
     for numero, linha in enumerate(texto.splitlines(), 1):
         linha = NAMESPACE_SVG.sub("", linha)
+        if caminho.endswith(".html"):
+            linha = SCRIPT_LOCAL.sub("", linha)
         for padrao, regra in REGRAS_DE_INTERFACE:
             if padrao.search(linha):
                 achados.append(f"{caminho}:{numero}: {regra}")
@@ -681,6 +714,30 @@ def violacoes_da_interface(pacote: Path) -> list[str]:
         if caminho.suffix in EXTENSOES_DE_INTERFACE:
             nome = caminho.relative_to(pacote).as_posix()
             achados += violacoes_interface(nome, caminho.read_text("utf-8"))
+    return achados
+
+
+def violacoes_js(caminho: str, texto: str) -> list[str]:
+    """Busca no texto inteiro: a chamada pode estar quebrada em várias linhas."""
+    return [
+        f"{caminho}:{texto.count(chr(10), 0, achado.start()) + 1}: {regra}"
+        for padrao, regra in REGRAS_DE_JS
+        for achado in padrao.finditer(texto)
+    ]
+
+
+def violacoes_do_js(pacote: Path) -> list[str]:
+    """Script só em static/js, com extensão .js e sem nenhuma API proibida."""
+    achados = []
+    for caminho in sorted(pacote.rglob("*")):
+        if not caminho.is_file():
+            continue
+        nome = caminho.relative_to(pacote).as_posix()
+        na_pasta = nome.startswith(f"{PASTA_JS}/")
+        if na_pasta != (caminho.suffix in (".js", ".mjs", ".cjs")):
+            achados.append(f"{nome}: script fora de {PASTA_JS} ou arquivo estranho lá")
+        elif na_pasta:
+            achados += violacoes_js(nome, caminho.read_text("utf-8"))
     return achados
 
 
@@ -866,6 +923,10 @@ class TesteInvariantesDoCodigo(unittest.TestCase):
 
     def test_templates_do_pacote_respeitam_as_regras(self):
         achados = violacoes_da_interface(PACOTE)
+        self.assertEqual(achados, [], "\n" + "\n".join(achados))
+
+    def test_js_do_pacote_nao_usa_api_proibida(self):
+        achados = violacoes_do_js(PACOTE)
         self.assertEqual(achados, [], "\n" + "\n".join(achados))
 
     def test_regras_de_template_alcancam_subpastas(self):
@@ -1425,6 +1486,73 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
             with self.subTest(caminho=caminho, texto=texto):
                 self.assertEqual(violacoes_interface(caminho, texto), [])
 
+    def test_s_script_aceito_so_como_arquivo_proprio_e_vazio(self):
+        local = "{{ url_for('painel.static', filename='js/tema.js') }}"
+        for texto in (
+            f'<script src="{local}"></script>',
+            '<script src="/painel/static/js/tema.js"></script>',
+        ):
+            self.assertEqual(violacoes_interface("base.html", texto), [])
+        for texto in (
+            f'<script src="{local}">alert(1)</script>',
+            f'<script src="{local}" onload="x()"></script>',
+            '<script src="https://cdn.exemplo/x.js"></script>',
+            '<script src="//cdn.exemplo/x.js"></script>',
+            '<script src="{{ dado }}"></script>',
+            '<script src="/painel/static/js/../../x.js"></script>',
+            "<script type='module'>x()</script>",
+        ):
+            with self.subTest(texto=texto):
+                self.assertTrue(violacoes_interface("base.html", texto))
+        svg = '<script src="/painel/static/js/tema.js"></script>'
+        self.assertTrue(violacoes_interface("icone.svg", svg))
+
+    def test_s_js_com_api_proibida_e_acusado(self):
+        for texto in (
+            "p.innerHTML = dado;",
+            'p["innerHTML"] = dado;',
+            "p.outerHTML = dado;",
+            "p.insertAdjacentHTML('beforeend', dado);",
+            "p.setHTMLUnsafe(dado);",
+            "new DOMParser().parseFromString(dado, 'text/html');",
+            "eval(dado);",
+            "window.eval (dado);",
+            "new Function(dado)();",
+            "new Function (dado)();",
+            "document.write(dado);",
+            "document\n  .writeln(dado);",
+            "setTimeout('x()', 10);",
+            "setTimeout(`x()`, 10);",
+            "setInterval(\n  dado, 10);",
+            "const depois = setTimeout;",
+            "p.style.color = 'red';",
+            "p.setAttribute('style', dado);",
+            "fetch('https://exemplo/x');",
+            "import('/x.js');",
+        ):
+            with self.subTest(texto=texto):
+                self.assertTrue(violacoes_js("x.js", texto))
+        for texto in (
+            "p.textContent = dado;",
+            "setTimeout(() => { p.textContent = dado; }, 10);",
+            "setInterval(function () { f(); }, 10);",
+            "p.addEventListener('click', function () { f(); });",
+            "raiz.setAttribute('data-tema', tema);",
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(violacoes_js("x.js", texto), [])
+
+    def test_s_varredura_de_js_cobre_a_pasta_e_acusa_script_fora_dela(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            web = Path(pasta) / "web"
+            (web / "static" / "js").mkdir(parents=True)
+            (web / "static" / "js" / "a.js").write_text("x();\neval(y);\n")
+            (web / "static" / "js" / "b.txt").write_text("x")
+            (web / "solto.js").write_text("x();\n")
+            achados = violacoes_do_js(Path(pasta))
+        self.assertEqual(len(achados), 3, achados)
+        self.assertIn("web/static/js/a.js:2: eval", achados)
+
     def test_s2_varredura_inclui_svg_e_css(self):
         with tempfile.TemporaryDirectory() as pasta:
             static = Path(pasta) / "web" / "static"
@@ -1458,7 +1586,7 @@ class TesteRegrasFalhamQuandoVioladas(unittest.TestCase):
 # CSP do painel escrita por extenso: mudar a política exige mudar este teste.
 CSP_PAINEL_FIXA = (
     "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
-    "script-src 'none'; object-src 'none'; base-uri 'none'; "
+    "script-src 'self'; object-src 'none'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'none'"
 )
 HOSTIS = (
@@ -1473,7 +1601,8 @@ class TestePainelRenderizado(unittest.TestCase):
     """As regras de interface valem também para o HTML que sai, com dado hostil.
 
     Texto escapado não tem "<", então só as tags (onde ficam os atributos)
-    são conferidas: um "style=" escapado dentro do texto é inofensivo.
+    são conferidas: um "style=" escapado dentro do texto é inofensivo. Os
+    <script src> de static/js saem antes; qualquer outro é acusado.
     """
 
     def setUp(self):
@@ -1510,11 +1639,11 @@ class TestePainelRenderizado(unittest.TestCase):
             "/painel/nada",
         )
 
-    def test_html_renderizado_sem_script_estilo_inline_nem_on(self):
+    def test_html_renderizado_sem_script_inline_ou_externo_estilo_nem_on(self):
         for caminho in self.paginas():
             with self.subTest(caminho=caminho):
                 resposta = self.base.cliente.get(caminho, headers=self.certa)
-                html = resposta.get_data(as_text=True)
+                html = SCRIPT_LOCAL.sub("", resposta.get_data(as_text=True))
                 self.assertNotIn("<script", html.lower())
                 tags = "\n".join(TAG_HTML.findall(html))
                 achados = [

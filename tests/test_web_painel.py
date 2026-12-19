@@ -608,7 +608,7 @@ class TestCabecalhos(BasePainel):
                     "style-src 'self'",
                     "font-src 'self'",
                     "img-src 'self'",
-                    "script-src 'none'",
+                    "script-src 'self'",
                     "frame-ancestors 'none'",
                 ):
                     self.assertIn(diretiva, csp)
@@ -617,11 +617,14 @@ class TestCabecalhos(BasePainel):
                 self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
                 self.assertEqual(resposta.headers["X-Frame-Options"], "DENY")
 
-    def test_api_mantem_a_csp_dela(self):
-        resposta = self.cliente.get("/health")
-        self.assertEqual(
-            resposta.headers["Content-Security-Policy"], "default-src 'none'"
-        )
+    def test_fora_do_painel_nenhum_script_e_permitido(self):
+        # default-src 'none' vale também para script: a API não libera nenhum.
+        for caminho in ("/health", "/v1/reports", "/v1/nada", "/nada", "/painelx"):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(
+                    self.get(caminho).headers["Content-Security-Policy"],
+                    "default-src 'none'",
+                )
 
 
 PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
