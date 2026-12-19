@@ -263,5 +263,46 @@ class TestSomenteLeitura(BaseServidor):
         self.assertFalse(self.banco.exists())
 
 
+class TestResourceEPrompt(BaseServidor):
+    async def ler_ultima(self) -> dict:
+        async with Client(self.servidor) as cliente:
+            uris = [str(r.uri) for r in (await cliente.list_resources()).resources]
+            self.assertEqual(uris, [mcp_server.URI_ULTIMA])
+            lido = await cliente.read_resource(mcp_server.URI_ULTIMA)
+        conteudo = lido.contents[0]
+        self.assertEqual(conteudo.mime_type, "application/json")
+        resposta = json.loads(conteudo.text)
+        self.assertEqual(resposta["aviso"], mcp_server.AVISO_NAO_CONFIAVEL)
+        return resposta["dados"]
+
+    async def test_ultima_execucao_e_a_mais_recente_gravada(self):
+        self.gravar(RUN_A)
+        self.gravar(RUN_B, avisos=["aviso\u202e"])
+        execucao = (await self.ler_ultima())["execucao"]
+        self.assertEqual(execucao["run_id"], RUN_B)
+        self.assertEqual(execucao["avisos"], ["aviso\\u202e"])
+
+    async def test_sem_execucao_gravada_devolve_nulo(self):
+        self.assertIsNone((await self.ler_ultima())["execucao"])
+
+    async def test_falha_do_banco_no_resource_e_generica(self):
+        self.banco.unlink()
+        with self.assertLogs("ops_report.mcp_server", "WARNING"):
+            async with Client(self.servidor) as cliente:
+                with self.assertRaises(Exception) as contexto:
+                    await cliente.read_resource(mcp_server.URI_ULTIMA)
+        self.assertNotIn(str(self.banco.parent), str(contexto.exception))
+
+    async def test_prompt_resumo_diario_orienta_as_tools_e_o_aviso(self):
+        async with Client(self.servidor) as cliente:
+            nomes = [p.name for p in (await cliente.list_prompts()).prompts]
+            prompt = await cliente.get_prompt("resumo_diario")
+        self.assertEqual(nomes, ["resumo_diario"])
+        texto = prompt.messages[0].content.text
+        for trecho in ("listar_execucoes", "detalhe_execucao", "não confiável"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, texto)
+
+
 if __name__ == "__main__":
     unittest.main()
