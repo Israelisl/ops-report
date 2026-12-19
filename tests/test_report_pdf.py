@@ -656,5 +656,101 @@ class TesteDestinoDoPdf(unittest.TestCase):
         self.assertTrue(caminho.read_bytes().startswith(b"%PDF"))
 
 
+def historico(**mudancas) -> report_pdf.DadosHistorico:
+    dados = {
+        "run_id": RUN_ID,
+        "status": "Com rejeições",
+        "inicio": "17 de dezembro de 2026, 06:00 UTC",
+        "fim": "17 de dezembro de 2026, 06:01 UTC",
+        "contagens": {
+            "entregas": 30,
+            "validas": 28,
+            "rejeitadas": 2,
+            "falhas_tecnicas": 0,
+            "fotos_processadas": 20,
+            "fotos_rejeitadas": 1,
+        },
+        "avisos": ["e-mail não enviado"],
+        "rejeicoes": [
+            {
+                "linha": 4,
+                "campo": "data",
+                "valor": "2099-12-31",
+                "motivo": "data futura",
+            }
+        ],
+        "total_rejeicoes": 1,
+    }
+    return report_pdf.DadosHistorico(**(dados | mudancas))
+
+
+def linha_hostil(payload: str) -> dict:
+    return {"linha": payload, "campo": payload, "valor": payload, "motivo": payload}
+
+
+class TestePdfDoHistorico(unittest.TestCase):
+    def texto(self, **mudancas) -> str:
+        conteudo = report_pdf.pdf_do_historico(historico(**mudancas))
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+        self.assertTrue(conteudo.rstrip().endswith(b"%%EOF"))
+        return texto_do_pdf(conteudo)
+
+    def test_mostra_o_que_o_banco_guarda_e_diz_o_que_falta(self):
+        texto = self.texto()
+        for esperado in (
+            RUN_ID,
+            "Com rejeições",
+            "06:00 UTC",
+            "Fotos processadas",
+            "e-mail não enviado",
+            "2099-12-31",
+            "data futura",
+            "não guarda peso e frete totais",
+        ):
+            with self.subTest(esperado=esperado):
+                self.assertIn(esperado, texto)
+
+    def test_nada_e_gravado_em_disco(self):
+        with (
+            mock.patch.object(report_pdf, "gravacao_atomica", side_effect=OSError),
+            mock.patch.object(report_pdf, "abrir_pasta", side_effect=OSError),
+        ):
+            self.texto()
+
+    def test_marcacao_em_todo_texto_gera_pdf_valido(self):
+        for hostil in (
+            "<b>x</b>",
+            "</para><b>",
+            "a & b < c > d",
+            '<img src="file:///etc/passwd"/>',
+            "\u202e\x00\ud800",
+        ):
+            with self.subTest(hostil=ascii(hostil)):
+                texto = self.texto(
+                    status=hostil,
+                    inicio=hostil,
+                    fim=hostil,
+                    avisos=[hostil],
+                    contagens=dict.fromkeys(historico().contagens, hostil),
+                    rejeicoes=[linha_hostil(hostil)],
+                )
+                self.assertIn(VALOR_OCULTO, texto)
+
+    def test_tetos_de_linhas_avisos_e_texto(self):
+        with limite_de_tempo(30):
+            texto = self.texto(
+                avisos=["a" * 100_000] * 500,
+                rejeicoes=[linha_hostil("\U000e0001" * 5000)] * 2000,
+                total_rejeicoes=2000,
+            )
+        self.assertNotIn("a" * 201, texto)
+        omitidas = 2000 - report_pdf.MAX_REJEICOES_PDF
+        self.assertIn(f"Mais {omitidas} rejeições fora do PDF.", texto)
+
+    def test_run_id_fora_do_padrao_e_recusado(self):
+        with self.assertRaises(ValueError):
+            report_pdf.pdf_do_historico(historico(run_id="../x"))
+
+
 if __name__ == "__main__":
     unittest.main()

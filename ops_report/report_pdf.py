@@ -43,9 +43,27 @@ MAX_LINHAS_LOG = 100
 MAX_BYTES_MINIATURA = 1024 * 1024
 # O resumo do log já vem limitado a 21 tipos; o teto aqui não depende disso.
 MAX_TIPOS_PDF = 21
+# Textos do histórico: mesmos tetos que a API aplica ao gravar.
+MAX_AVISOS_PDF = 50
+MAX_TEXTO_HISTORICO = 200
+MAX_NOME_HISTORICO = 64
 MARGEM = 2 * cm
+LARGURAS_REJEICOES = [1.6 * cm, 3.6 * cm, 6.6 * cm, 5.2 * cm]
 LADO_MINIATURA = 3.5 * cm
 MINIATURAS_POR_LINHA = 4
+
+INDICADORES_HISTORICO = (
+    ("entregas", "Entregas no arquivo"),
+    ("validas", "Válidas"),
+    ("rejeitadas", "Rejeitadas"),
+    ("falhas_tecnicas", "Falhas técnicas"),
+    ("fotos_processadas", "Fotos processadas"),
+    ("fotos_rejeitadas", "Fotos rejeitadas"),
+)
+NOTA_HISTORICO = (
+    "Gerado a partir do histórico, que não guarda peso e frete totais, resumo do "
+    "log nem fotos. O relatório completo é o anexo do e-mail da execução."
+)
 
 ESTILOS = getSampleStyleSheet()
 ESTILO_TABELA = TableStyle(
@@ -195,7 +213,7 @@ def _secao_rejeicoes(dados: DadosRelatorio) -> list:
         [_p(r.linha), _p(r.campo), _p(exibir_valor(r.campo, r.valor)), _p(r.motivo)]
         for r in dados.rejeicoes
     ]
-    story.append(_tabela(linhas, [1.6 * cm, 3.6 * cm, 6.6 * cm, 5.2 * cm]))
+    story.append(_tabela(linhas, LARGURAS_REJEICOES))
     if dados.rejeicoes_omitidas:
         story.append(_p(f"Mais {dados.rejeicoes_omitidas} rejeições fora do PDF."))
     return story
@@ -277,6 +295,97 @@ def montar_story(dados: DadosRelatorio) -> list:
     ]
 
 
+@dataclass(frozen=True)
+class DadosHistorico:
+    """O que o banco guarda de uma execução, com status e horários já em texto."""
+
+    run_id: str
+    status: str
+    inicio: str
+    fim: str
+    contagens: dict
+    avisos: list[str]
+    rejeicoes: list[dict]
+    total_rejeicoes: int
+
+
+def _cortado(texto: object, teto: int = MAX_TEXTO_HISTORICO) -> str:
+    """Teto antes da troca dos invisíveis, para não converter o que será cortado,
+    e depois dela: uma célula maior que a página derrubaria a geração."""
+    return texto_visivel(str(texto)[:teto])[:teto]
+
+
+def _story_do_historico(dados: DadosHistorico) -> list:
+    linhas = [["Indicador", "Valor"]]
+    linhas += [
+        [rotulo, _p(_cortado(dados.contagens[nome]))]
+        for nome, rotulo in INDICADORES_HISTORICO
+    ]
+    story = [
+        _p("Relatório de entregas", "Title"),
+        _p(f"Execução {dados.run_id}"),
+        _p(_cortado(f"Status: {dados.status}")),
+        _p(_cortado(f"Início: {dados.inicio}")),
+        _p(_cortado(f"Fim: {dados.fim}")),
+        _p(NOTA_HISTORICO),
+        _p("Totais", "Heading2"),
+        _tabela(linhas, [8 * cm, 6 * cm]),
+    ]
+    if dados.avisos:
+        story.append(_p("Avisos", "Heading2"))
+        story += [_p(_cortado(a)) for a in dados.avisos[:MAX_AVISOS_PDF]]
+    story.append(_p("Rejeições", "Heading2"))
+    rejeicoes = dados.rejeicoes[:MAX_REJEICOES_PDF]
+    if not rejeicoes:
+        return story + [_p("Nenhuma rejeição.")]
+    tabela = [[_p("Linha"), _p("Campo"), _p("Valor"), _p("Motivo")]]
+    tabela += [
+        [
+            _p(_cortado(r["linha"], MAX_NOME_HISTORICO)),
+            _p(_cortado(r["campo"], MAX_NOME_HISTORICO)),
+            _p(exibir_valor(r["campo"], r["valor"]) or "(vazio)"),
+            _p(_cortado(r["motivo"])),
+        ]
+        for r in rejeicoes
+    ]
+    story.append(_tabela(tabela, LARGURAS_REJEICOES))
+    if (omitidas := dados.total_rejeicoes - len(rejeicoes)) > 0:
+        story.append(_p(f"Mais {omitidas} rejeições fora do PDF."))
+    return story
+
+
+def pdf_do_historico(dados: DadosHistorico) -> bytes:
+    """PDF de uma execução só com o que está no banco, montado na memória.
+
+    Nada vai para o disco: não há arquivo para limpar nem caminho para atacar.
+    """
+    if not RUN_ID.fullmatch(dados.run_id):
+        raise ValueError("run_id fora do padrão")
+    saida = io.BytesIO()
+    _construir(saida, dados.run_id, _story_do_historico(dados))
+    return saida.getvalue()
+
+
+def _construir(arquivo, run_id: str, story: list) -> None:
+    def rodape(canvas, documento):
+        canvas.setFont("Helvetica", 8)
+        canvas.drawRightString(
+            A4[0] - MARGEM, MARGEM / 2, f"{run_id} · página {documento.page}"
+        )
+
+    documento = SimpleDocTemplate(
+        arquivo,
+        pagesize=A4,
+        leftMargin=MARGEM,
+        rightMargin=MARGEM,
+        topMargin=MARGEM,
+        bottomMargin=MARGEM,
+        title=f"Relatório {run_id}",
+        author="ops-report",
+    )
+    documento.build(story, onFirstPage=rodape, onLaterPages=rodape)
+
+
 def destino_pdf(pasta: Path, nome: str) -> Path:
     """Devolve o caminho final do PDF, dentro da pasta.
 
@@ -301,12 +410,6 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
     """
     caminho = destino_pdf(pasta, nome_arquivo(dados.run_id, dados.data))
 
-    def rodape(canvas, documento):
-        canvas.setFont("Helvetica", 8)
-        canvas.drawRightString(
-            A4[0] - MARGEM, MARGEM / 2, f"{dados.run_id} · página {documento.page}"
-        )
-
     with contextlib.ExitStack() as pilha:
         try:
             descritor = pilha.enter_context(abrir_pasta(caminho.parent))
@@ -316,25 +419,13 @@ def gerar_pdf(dados: DadosRelatorio, pasta: Path) -> Path:
             raise ValueError(
                 f"pasta de relatórios não pôde ser aberta: {type(erro).__name__}"
             ) from None
-        _gravar_pdf(descritor, caminho.name, dados, rodape)
+        _gravar_pdf(descritor, caminho.name, dados)
     return caminho
 
 
-def _gravar_pdf(pasta: int, nome: str, dados: DadosRelatorio, rodape) -> None:
+def _gravar_pdf(pasta: int, nome: str, dados: DadosRelatorio) -> None:
     try:
         with gravacao_atomica(pasta, nome) as arquivo:
-            documento = SimpleDocTemplate(
-                arquivo,
-                pagesize=A4,
-                leftMargin=MARGEM,
-                rightMargin=MARGEM,
-                topMargin=MARGEM,
-                bottomMargin=MARGEM,
-                title=f"Relatório {dados.run_id}",
-                author="ops-report",
-            )
-            documento.build(
-                montar_story(dados), onFirstPage=rodape, onLaterPages=rodape
-            )
+            _construir(arquivo, dados.run_id, montar_story(dados))
     except FileExistsError:
         raise ValueError("arquivo temporário do PDF já existe") from None
