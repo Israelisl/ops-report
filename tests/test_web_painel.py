@@ -640,6 +640,19 @@ class TestEstatico(BasePainel):
                 self.assertEqual(resposta.mimetype, "font/woff2")
                 self.assertEqual(resposta.data[:4], b"wOF2")
 
+    def test_toda_pagina_pede_as_fontes_antes_do_css(self):
+        # Sem isso, o texto aparece na fonte reserva e troca a cada página.
+        for caminho in ("/painel/", "/painel/nada", "/painel/sair"):
+            html = self.get(caminho).get_data(as_text=True)
+            for arquivo in SHA256_FONTES:
+                with self.subTest(caminho=caminho, arquivo=arquivo):
+                    link = (
+                        f'<link rel="preload" href="/painel/static/fonts/{arquivo}"'
+                        ' as="font" type="font/woff2" crossorigin>'
+                    )
+                    self.assertIn(link, html)
+                    self.assertLess(html.index(link), html.index("painel.css"))
+
     def test_estatico_tambem_exige_senha(self):
         self.assertEqual(
             self.get("/painel/static/favicon.svg", headers={}).status_code, 401
