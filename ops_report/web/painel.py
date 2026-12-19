@@ -376,8 +376,6 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             tools=textos.TOOLS,
             recurso=textos.RECURSO,
             prompt=textos.PROMPT,
-            consultas=textos.consultas(conexao()),
-            comando=COMANDO_EXECUTAR,
         )
 
     @painel.get("/sair")

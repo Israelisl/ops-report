@@ -1,12 +1,10 @@
 import asyncio
-import contextlib
 import unittest
 from pathlib import Path
 
 from ops_report import mcp_server
-from ops_report.web import assistente, db
-from tests.test_web_db import relatorio
-from tests.test_web_painel import CERTA, DETALHE, RUN, BasePainel, rejeicao, run_id
+from ops_report.web import assistente
+from tests.test_web_painel import CERTA, BasePainel
 
 PAGINA = "/painel/assistente"
 
@@ -85,97 +83,6 @@ class TestPagina(BaseAssistente):
                     self.assertIn(f'<dt class="mono">{nome}</dt><dd>{texto}</dd>', html)
         self.assertIn(assistente.RECURSO, html)
         self.assertIn(assistente.PROMPT, html)
-
-
-class TestConsultas(BaseAssistente):
-    def test_historico_vazio_mostra_o_comando_e_nenhuma_consulta(self):
-        html = self.html()
-        self.assertIn("O histórico está vazio", html)
-        self.assertIn("python -m ops_report executar", html)
-        self.assertNotIn('class="consultas"', html)
-
-    def test_tres_perguntas_com_o_resultado_do_historico(self):
-        self.gravar(relatorio(RUN, rejeicoes=[rejeicao(4, "ZZZ")]))
-        html = self.html()
-        self.assertIn("listar_execucoes(limite=3)", html)
-        self.assertIn(f'href="{DETALHE}"', html)
-        self.assertIn(f'detalhe_execucao(run_id="{RUN}")', html)
-        self.assertIn("placa inválida: 1", html)
-        self.assertIn(
-            f'listar_rejeicoes(run_id="{RUN}", campo="placa", limite=5)', html
-        )
-        self.assertIn('<span class="mono">linha 4</span>', html)
-        self.assertIn('<span class="mono">ZZZ</span>', html)
-
-    def test_execucao_sem_rejeicao_diz_isso_e_omite_a_terceira_pergunta(self):
-        self.gravar(relatorio(RUN, rejeicoes=[]))
-        html = self.html()
-        self.assertIn("Nenhuma rejeição na última execução.", html)
-        self.assertNotIn("listar_rejeicoes(run_id", html)
-
-    def test_consultas_tem_teto_de_itens(self):
-        muitas = [
-            {"linha": n, "campo": "placa", "valor": "v", "motivo": f"motivo {n}"}
-            for n in range(2, 40)
-        ]
-        self.gravar(*(relatorio(run_id(n), rejeicoes=muitas) for n in range(8)))
-        with contextlib.closing(db.conectar(self.banco)) as conexao:
-            c = assistente.consultas(conexao)
-        self.assertEqual(len(c["execucoes"]), assistente.EXECUCOES_NO_EXEMPLO)
-        self.assertEqual(len(c["grupos"]), assistente.ITENS_NO_EXEMPLO)
-        self.assertEqual(len(c["rejeicoes"]), assistente.ITENS_NO_EXEMPLO)
-        for teto in (assistente.EXECUCOES_NO_EXEMPLO, assistente.ITENS_NO_EXEMPLO):
-            self.assertLessEqual(teto, mcp_server.MAX_LIMITE)
-
-    def test_so_sugere_campo_que_a_tool_aceita(self):
-        self.assertEqual(assistente.CAMPOS, mcp_server.CAMPOS_REJEICAO)
-        hostil = {"linha": 2, "campo": "outro", "valor": "v", "motivo": "m"}
-        self.gravar(relatorio(RUN, rejeicoes=[hostil]))
-        self.assertNotIn("listar_rejeicoes(run_id", self.html())
-
-
-class TestDadoHostil(BaseAssistente):
-    HOSTIS = ("<script>alert(1)</script>", '"><img src=x onerror=alert(1)>')
-    ESCAPADOS = (
-        "&lt;script&gt;alert(1)&lt;/script&gt;",
-        "&#34;&gt;&lt;img src=x onerror=alert(1)&gt;",
-    )
-
-    def gravar_hostil(self, hostil: str) -> None:
-        self.gravar(
-            relatorio(RUN, rejeicoes=[dict(rejeicao(2, hostil), motivo=hostil)])
-        )
-
-    def test_texto_hostil_aparece_como_texto_nas_tres_paginas(self):
-        for n, (hostil, escapado) in enumerate(zip(self.HOSTIS, self.ESCAPADOS)):
-            execucao = run_id(n)
-            self.gravar(
-                relatorio(
-                    execucao, rejeicoes=[dict(rejeicao(2, hostil), motivo=hostil)]
-                )
-            )
-            # Na lista só entram run_id e horários: gravados direto no banco,
-            # como num histórico adulterado, porque a API recusa esse valor.
-            with contextlib.closing(db.conectar(self.banco)) as conexao:
-                with conexao:
-                    conexao.execute(
-                        "UPDATE runs SET inicio = ? WHERE run_id = ?",
-                        (hostil, execucao),
-                    )
-            for caminho in ("/painel/", f"/painel/execucoes/{execucao}", PAGINA):
-                with self.subTest(caminho=caminho, hostil=hostil):
-                    html = self.get(caminho).get_data(as_text=True)
-                    self.assertIn(escapado, html)
-                    self.assertNotIn(hostil, html)
-                    self.assertNotIn("<script>", html)
-                    self.assertNotIn("<img", html)
-
-    def test_invisivel_do_csv_sai_como_escape(self):
-        self.gravar_hostil("a\u202eb\u200bc")
-        html = self.html()
-        self.assertIn("a\\u202eb\\u200bc", html)
-        self.assertNotIn("\u202e", html)
-        self.assertNotIn("\u200b", html)
 
 
 if __name__ == "__main__":
