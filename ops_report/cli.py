@@ -370,7 +370,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     geracao.add_argument("--seed", type=int, default=SEED)
     geracao.add_argument("--proporcao-erros", type=float, default=PROPORCAO_ERROS)
-    geracao.add_argument("--maliciosos", action="store_true")
+    geracao.add_argument(
+        "--hostil",
+        action="store_true",
+        help="acrescenta linhas com ataques simulados, para testar as defesas",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as saida:
@@ -383,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
 def _gerar(args: argparse.Namespace) -> int:
     destino = DADOS / "input"
     try:
-        gerar(destino, args.seed, args.proporcao_erros, args.maliciosos)
+        gerar(destino, args.seed, args.proporcao_erros, args.hostil)
     except ValueError as erro:
         print(f"dados não gerados: {erro}", file=sys.stderr)
         return 1

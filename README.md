@@ -129,7 +129,7 @@ python -m ops_report gerar
 |---|---|---|
 | `--seed N` | `42` | A mesma seed gera sempre os mesmos arquivos |
 | `--proporcao-erros P` | `0.1` | Fração das entregas com um erro proposital (de `0` até menos de `1`) |
-| `--maliciosos` | desligado | Acrescenta 5 entregas com entradas hostis, usadas para testar as defesas |
+| `--hostil` | desligado | Acrescenta 5 entregas com ataques simulados, para testar as defesas; sem a opção, os dados só têm erros comuns de preenchimento |
 
 A cada execução, `data/input/` é substituída por inteiro: o conjunto novo é montado numa pasta ao lado e só entra no lugar no fim. Se a geração falhar, o conjunto anterior fica intacto. Arquivos colocados à mão em `data/input/` são apagados na geração seguinte. Se o processo for encerrado à força, as pastas temporárias `.input.antiga-*` e `.input.nova-*` ficam para trás e a próxima geração as apaga; se isso acontecer no instante da troca, `data/input/` pode ficar ausente até lá. Duas gerações ao mesmo tempo não são permitidas: a segunda sai com erro, sem apagar nada.
 
@@ -545,7 +545,7 @@ Seis passos para três cenários.
 
 ### Entrada maliciosa nos dados
 
-1. **Preparação:** teste as defesas com `python -m ops_report gerar --maliciosos` e depois `python -m ops_report executar`.
+1. **Preparação:** teste as defesas com `python -m ops_report gerar --hostil` e depois `python -m ops_report executar`.
 2. **Detecção:** a linha vira rejeição, a execução termina com código `2` e o log mostra o valor escapado: `grep rejeitada data/logs/ops-report.log`.
 3. **Análise:** veja linha, campo e motivo no PDF, no painel ou na tool `listar_rejeicoes`.
 4. **Contenção:** nenhuma ação na execução; a linha não entra nos totais nem nas fotos (`test_payloads_maliciosos_viram_rejeicao_por_formato`).

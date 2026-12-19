@@ -20,6 +20,7 @@ from PIL import Image
 
 from ops_report import arquivos, cli, generator
 from ops_report.models import STATUS_PERMITIDOS, Entrega
+from ops_report.validation import checar_campo
 from tests.apoio import umask
 
 PLACA = re.compile(r"[A-Z]{3}[0-9][A-Z0-9][0-9]{2}")
@@ -91,7 +92,7 @@ class TesteErros(unittest.TestCase):
     def test_cada_linha_alterada_tem_exatamente_um_tipo_de_erro(self):
         nfs_base = {e.id: e.nf for e in self.base}
         tipos = Counter()
-        for entrega in self.alteradas(0.06):
+        for entrega in self.alteradas(0.07):
             erros = {
                 "placa": not PLACA.fullmatch(entrega.placa),
                 "peso": entrega.peso_kg < 0,
@@ -100,13 +101,23 @@ class TesteErros(unittest.TestCase):
                 "data": entrega.data > date(2090, 1, 1),
                 "status": entrega.status not in STATUS_PERMITIDOS,
                 "foto": entrega.status == "entregue" and not entrega.foto_comprovante,
+                "motorista": entrega.motorista not in generator.MOTORISTAS,
             }
             presentes = [nome for nome, presente in erros.items() if presente]
             self.assertEqual(len(presentes), 1, entrega)
             tipos.update(presentes)
         self.assertEqual(
-            tipos, dict.fromkeys(("placa", "peso", "nf", "data", "status", "foto"), 2)
+            tipos,
+            dict.fromkeys(
+                ("placa", "peso", "nf", "data", "status", "foto", "motorista"), 2
+            ),
         )
+
+    def test_motorista_com_erro_e_nome_verossimil_e_recusado_na_validacao(self):
+        for nome in generator.MOTORISTAS_INVALIDOS:
+            with self.subTest(nome=nome):
+                self.assertRegex(nome, r"^[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9 /]+$")
+                self.assertEqual(checar_campo("motorista", nome), "formato inválido")
 
 
 class TesteLog(unittest.TestCase):
