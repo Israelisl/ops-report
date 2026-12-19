@@ -514,6 +514,12 @@ h2 {
   color: inherit;
 }
 
+/* Alvo dos links de filtro e de página: para com uma folga em cima. */
+#filtros,
+#tabela-rejeicoes {
+  scroll-margin-top: 1rem;
+}
+
 .filtros ul {
   gap: 0;
   padding: 0 0 0 1px;
