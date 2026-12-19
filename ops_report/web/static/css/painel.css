@@ -208,6 +208,14 @@ h1::after {
   white-space: nowrap;
 }
 
+/* Frase de abertura, logo abaixo do título. */
+.apresentacao {
+  max-width: 44rem;
+  margin: 0 0 2rem;
+  font-size: 1.125rem;
+  text-wrap: pretty;
+}
+
 .titulo-detalhe::after {
   width: 38%;
 }

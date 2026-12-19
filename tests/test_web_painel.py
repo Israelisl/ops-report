@@ -719,6 +719,19 @@ class TestEstatico(BasePainel):
                 self.assertNotIn(b"root:", resposta.data)
 
 
+class TestApresentacao(BasePainel):
+    def test_lista_diz_o_que_a_automacao_faz_com_e_sem_historico(self):
+        frase = (
+            "Todo dia, o ops-report valida as entregas, gera o relatório em PDF, "
+            "envia por e-mail e registra o resultado aqui."
+        )
+        vazio = self.get().get_data(as_text=True)
+        self.gravar(relatorio())
+        for html in (vazio, self.get().get_data(as_text=True)):
+            self.assertEqual(html.count(frase), 1)
+            self.assertLess(html.index("<h1>"), html.index(frase))
+
+
 class TestResumoEFiltro(BasePainel):
     def gravar_status(self, *status: str) -> None:
         self.gravar(*(relatorio(run_id(n), status=s) for n, s in enumerate(status)))
