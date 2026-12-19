@@ -805,7 +805,7 @@ class TestLinhaDaLista(BasePainel):
     def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
         self.assertIn(
             '<svg class="barra" width="120" height="8" viewBox="0 0 120 8"'
-            ' role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
+            ' preserveAspectRatio="none" role="img" aria-label="Proporção: 2 válidas, 1 rejeitada,'
             ' 0 falhas técnicas">',
             self.corpo,
         )
@@ -834,6 +834,7 @@ class TestLinhaDaLista(BasePainel):
             ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
             "box-shadow: inset 4px 0 0 var(--faixa);",
             ".barra-validas {\n  fill: var(--barra-validas);",
+            ".resultado-texto {\n  white-space: nowrap;",
         ):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
@@ -1091,7 +1092,6 @@ class TestAcessibilidade(BasePainel):
         )
         self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
-        self.assertRegex(self.css, r"\.resultado-conteudo \{[^}]*flex-wrap: wrap;")
 
     def test_corpo_com_16px_ou_mais_e_numeros_tabulares(self):
         self.assertIn("font-size: 100%", self.css)

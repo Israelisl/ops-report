@@ -41,7 +41,7 @@
 <td class="data" data-rotulo="Início"><time datetime="{{ e.inicio }}">{{ e.inicio|curta }}</time></td>
 <td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero" data-rotulo="Entregas">{{ e.contagens.entregas }}</td>
-<td class="resultado" data-rotulo="Resultado"><span class="resultado-conteudo"><svg class="barra" width="{{ largura_barra }}" height="8" viewBox="0 0 {{ largura_barra }} 8" role="img" aria-label="{{ e.contagens|rotulo_barra }}"><rect class="barra-fundo" width="{{ largura_barra }}" height="8"/><rect class="barra-validas" x="0" width="{{ l.validas }}" height="8"/><rect class="barra-rejeitadas" x="{{ l.validas }}" width="{{ l.rejeitadas }}" height="8"/><rect class="barra-falhas" x="{{ l.validas + l.rejeitadas }}" width="{{ l.falhas }}" height="8"/></svg><span class="resultado-texto">{{ e.contagens|texto_resultado }}</span></span></td>
+<td class="resultado" data-rotulo="Resultado"><span class="resultado-conteudo"><svg class="barra" width="{{ largura_barra }}" height="8" viewBox="0 0 {{ largura_barra }} 8" preserveAspectRatio="none" role="img" aria-label="{{ e.contagens|rotulo_barra }}"><rect class="barra-fundo" width="{{ largura_barra }}" height="8"/><rect class="barra-validas" x="0" width="{{ l.validas }}" height="8"/><rect class="barra-rejeitadas" x="{{ l.validas }}" width="{{ l.rejeitadas }}" height="8"/><rect class="barra-falhas" x="{{ l.validas + l.rejeitadas }}" width="{{ l.falhas }}" height="8"/></svg><span class="resultado-texto">{{ e.contagens|texto_resultado }}</span></span></td>
 </tr>
 {% endfor %}
 </tbody>
