@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% set atual = "assistente" %}
+{% block titulo %}Assistente{% endblock %}
+{% block conteudo %}
+<h1>Assistente</h1>
+<p class="apresentacao">Um assistente de IA pode consultar este histórico e responder em português. A ligação entre os dois é o servidor MCP do projeto.</p>
+<section class="secao" aria-labelledby="titulo-mcp">
+<h2 id="titulo-mcp">O que é o MCP</h2>
+<div class="texto-curto">
+<p>MCP (Model Context Protocol) é um protocolo aberto que liga um assistente de IA a uma fonte de dados. O assistente pede, o servidor consulta o histórico e devolve o resultado.</p>
+<p>O servidor daqui só lê: nenhuma tool grava, altera ou apaga. O assistente roda fora do painel, no programa que você escolher. Se o modelo dele estiver na nuvem, os dados consultados vão para lá.</p>
+</div>
+</section>
+<section class="secao" aria-labelledby="titulo-tools">
+<h2 id="titulo-tools">O que ele pode consultar</h2>
+<ul class="tools">
+{% for tool in tools %}
+<li>
+<h3 class="mono">{{ tool.nome }}</h3>
+<p>{{ tool.descricao }}</p>
+<dl>
+{% for nome, texto in tool.parametros %}
+<div><dt class="mono">{{ nome }}</dt><dd>{{ texto }}</dd></div>
+{% endfor %}
+</dl>
+</li>
+{% endfor %}
+</ul>
+<p class="texto-curto">Há também o resource <code class="mono">{{ recurso }}</code>, com a execução mais recente, e o prompt <code class="mono">{{ prompt }}</code>, um roteiro pronto para resumi-la.</p>
+</section>
+<section class="secao" aria-labelledby="titulo-consultas">
+<h2 id="titulo-consultas">Perguntas de exemplo</h2>
+{% if consultas %}
+{% set c = consultas %}
+<div>
+<p class="texto-curto">Cada pergunta, a tool que a responde e o que há no histórico agora. O assistente recebe os mesmos dados em JSON.</p>
+<ol class="consultas">
+<li>
+<h3>Como foram as últimas execuções?</h3>
+<p class="mono chamada">listar_execucoes(limite={{ c.limite }})</p>
+<ul>
+{% for e in c.execucoes %}
+<li><a class="mono" href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id|visivel }}</a> <span>{{ e.status|rotulo_status }}, {{ e.contagens|texto_resultado }}</span></li>
+{% endfor %}
+</ul>
+</li>
+<li>
+<h3>O que mais foi rejeitado na última execução?</h3>
+<p class="mono chamada">detalhe_execucao(run_id="{{ c.run_id|visivel }}")</p>
+{% if c.grupos %}
+<ul class="pares">
+{% for g in c.grupos %}
+<li><span class="mono">{{ g.campo|visivel }}</span> <span>{{ g.motivo|visivel }}: {{ g.total|milhar }}</span></li>
+{% endfor %}
+</ul>
+{% else %}
+<p>Nenhuma rejeição na última execução.</p>
+{% endif %}
+</li>
+{% if c.rejeicoes %}
+<li>
+<h3>Quais linhas do CSV tiveram problema no campo {{ c.campo|visivel }}?</h3>
+<p class="mono chamada">listar_rejeicoes(run_id="{{ c.run_id|visivel }}", campo="{{ c.campo|visivel }}", limite={{ c.itens }})</p>
+<ul class="pares">
+{% for r in c.rejeicoes %}
+<li><span class="mono">linha {{ r.linha|visivel }}</span> <span>{{ r.motivo|visivel }}{% if r.valor %}: <span class="mono">{{ r.valor|visivel }}</span>{% endif %}</span></li>
+{% endfor %}
+</ul>
+</li>
+{% endif %}
+</ol>
+</div>
+{% else %}
+<div class="vazio">
+<p class="texto-curto">O histórico está vazio, então ainda não há o que perguntar. Rode a automação com a API no ar:</p>
+<pre class="mono"><code>{{ comando }}</code></pre>
+</div>
+{% endif %}
+</section>
+<section class="secao" aria-labelledby="titulo-conectar">
+<h2 id="titulo-conectar">Como conectar</h2>
+<div>
+<ol class="passos">
+<li>Use um programa que aceite servidores MCP por stdio. É ele que inicia o servidor, na mesma máquina do histórico.</li>
+<li>Copie este bloco para a configuração MCP do programa. O nome e o lugar do arquivo mudam de um para outro.</li>
+<li>Troque <code class="mono">{{ pasta }}</code> pela pasta do projeto na sua máquina.</li>
+<li>Reinicie o programa e pergunte: “Como foi a última execução?”</li>
+</ol>
+<pre class="mono bloco-codigo"><code>{{ configuracao }}</code></pre>
+<p class="texto-curto">O servidor lê o banco direto: funciona com o painel desligado e não pede senha nem token.</p>
+</div>
+</section>
+{% endblock %}

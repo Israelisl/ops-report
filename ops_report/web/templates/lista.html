@@ -3,6 +3,7 @@
 {% block titulo %}Execuções{% if status %}, {{ status|rotulo_status }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
 {% block conteudo %}
 <h1>Execuções</h1>
+<p class="apresentacao">Todo dia, o ops-report valida as entregas, gera o relatório em PDF, envia por e-mail e registra o resultado aqui.</p>
 {% if resumo.total %}
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">Resumo de todas as execuções</h2>

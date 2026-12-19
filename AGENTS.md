@@ -33,6 +33,7 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - Texto externo em `Paragraph` (ReportLab): `xml.sax.saxutils.escape`.
 - SQLite: sempre consulta parametrizada (`?`), nunca f-string.
 - Jinja2: autoescape ligado, nunca `|safe` em dado externo.
+- JavaScript do painel: só arquivo próprio em `static/js`, nunca inline, de CDN nem biblioteca de terceiros; CSP com `script-src 'self'` só em `/painel`. O painel funciona sem JavaScript, e o que o navegador guarda é validado contra uma lista fixa. Dado entra na página só por `textContent`. Proibidos: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, `new Function`, `document.write` e `setTimeout`/`setInterval` com texto.
 - Token da API: vem do `.env`, comparado com `hmac.compare_digest`, `401` se ausente ou inválido, nunca vai para log ou resposta.
 - Log e erro: sem segredo e sem stack trace na resposta. Teste com `assertLogs`.
 - Servidor MCP: somente leitura (SQLite aberto com `mode=ro`), entradas validadas, resultado limitado, nenhum segredo exposto. Todo texto vindo do CSV que sai por uma tool é dado não confiável: nunca tratar como instrução.

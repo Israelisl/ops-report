@@ -1,4 +1,7 @@
-"""Confere o contraste das cores do painel nos temas claro e escuro.
+"""Confere o contraste das cores do painel nos três caminhos de tema.
+
+Claro e Escuro vêm do botão (data-tema no <html>, que fixa o color-scheme);
+Sistema segue o navegador e por isso é conferido nas duas cores.
 
 Lê os tokens de painel.css: primitivos (--nome: #RRGGBB) e semânticos
 (--cor-*: light-dark(var(--claro), var(--escuro))). Cada par de PARES precisa
@@ -65,6 +68,12 @@ PARES = (
         )
     ),
 )
+# Caminho de tema -> (seletor, color-scheme exigido, cores que ele pode mostrar).
+CAMINHOS = {
+    "sistema": (":root", "light dark", ("claro", "escuro")),
+    "claro": (':root[data-tema="claro"]', "light", ("claro",)),
+    "escuro": (':root[data-tema="escuro"]', "dark", ("escuro",)),
+}
 # Faixas de matiz reservadas aos estados: o acento nunca cai nelas.
 VERMELHO = (340.0, 20.0)
 AMBAR = (20.0, 65.0)
@@ -78,6 +87,8 @@ SEMANTICO = re.compile(
 )
 COMPONENTE = re.compile(r"--([a-z0-9-]+)\s*:\s*var\(--([a-z0-9-]+)\)\s*;")
 USO_DE_TOKEN = re.compile(r"var\(--([a-z0-9-]+)\)")
+BLOCO = re.compile(r"([^{};]+)\{([^{}]*)\}")
+ESQUEMA = re.compile(r"(?<![\w-])color-scheme\s*:\s*([a-z ]+?)\s*;")
 VALOR = re.compile(r":\s*([^;{}]+);")
 COR_LITERAL = re.compile(
     r"#[0-9A-Fa-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(",
@@ -91,6 +102,7 @@ class TokensInvalidos(Exception):
 
 @dataclass(frozen=True)
 class Resultado:
+    caminho: str
     tema: str
     frente: str
     fundo: str
@@ -175,14 +187,38 @@ def temas(css: str) -> dict[str, dict[str, str]]:
     return resultado
 
 
+def caminhos(css: str) -> list[tuple[str, str]]:
+    """Pares (caminho, cores) depois de conferir o color-scheme de cada um.
+
+    O bloco de Claro e de Escuro só pode fixar o color-scheme: um token
+    redefinido ali escaparia da conferência.
+    """
+    blocos = {
+        " ".join(seletor.split()): declaracoes
+        for seletor, declaracoes in BLOCO.findall(COMENTARIO.sub("", css))
+    }
+    resultado = []
+    for caminho, (seletor, esquema, cores) in CAMINHOS.items():
+        declaracoes = blocos.get(seletor, "")
+        if ESQUEMA.findall(declaracoes) != [esquema]:
+            raise TokensInvalidos(f"{seletor} precisa de color-scheme: {esquema}")
+        if caminho != "sistema" and ESQUEMA.sub("", declaracoes).strip():
+            raise TokensInvalidos(f"{seletor} só pode ter color-scheme")
+        resultado += [(caminho, cor) for cor in cores]
+    return resultado
+
+
 def conferir(css: str, pares=PARES) -> list[Resultado]:
     resultados = []
-    for tema, cores in temas(css).items():
+    cores_do_tema = temas(css)
+    for caminho, tema in caminhos(css):
+        cores = cores_do_tema[tema]
         for frente, fundo, minimo, uso in pares:
             if frente not in cores or fundo not in cores:
                 raise TokensInvalidos(f"par sem token: --{frente} sobre --{fundo}")
             resultados.append(
                 Resultado(
+                    caminho,
                     tema,
                     frente,
                     fundo,
@@ -224,7 +260,7 @@ def main(argv: list[str]) -> int:
     for r in resultados:
         marca = "ok " if r.passou else "FALHA"
         print(
-            f"{marca} {r.tema:<6} {r.razao:5.2f}:1 (mín. {r.minimo}) "
+            f"{marca} {r.caminho:<7} {r.tema:<6} {r.razao:5.2f}:1 (mín. {r.minimo}) "
             f"--{r.frente} sobre --{r.fundo} [{r.uso}]"
         )
     for tema, tokens in cores.items():

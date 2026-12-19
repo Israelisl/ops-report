@@ -8,6 +8,7 @@ from scripts import contraste
 
 TOKENS_BONS = """
 :root {
+  color-scheme: light dark;
   --claro: #FFFFFF;
   --escuro: #000000;
   --azul: #0E6F86;
@@ -15,6 +16,8 @@ TOKENS_BONS = """
   --cor-texto: light-dark(var(--escuro), var(--claro));
   --botao-texto: var(--cor-texto);
 }
+:root[data-tema="claro"] { color-scheme: light; }
+:root[data-tema="escuro"] { color-scheme: dark; }
 body { color: var(--cor-texto); background: var(--cor-fundo); }
 .botao { color: var(--botao-texto); }
 """
@@ -47,12 +50,24 @@ class TestTemas(unittest.TestCase):
 
 
 class TestPainel(unittest.TestCase):
-    def test_todos_os_pares_do_painel_passam_nos_dois_temas(self):
+    def test_todos_os_pares_do_painel_passam_nos_tres_caminhos(self):
         resultados = contraste.conferir(contraste.ler_css(contraste.CSS_PAINEL))
         reprovados = [r for r in resultados if not r.passou]
         self.assertEqual(reprovados, [])
-        temas = {r.tema for r in resultados}
-        self.assertEqual(temas, {"claro", "escuro"})
+        por_caminho = {}
+        for r in resultados:
+            chave = (r.caminho, r.tema)
+            por_caminho.setdefault(chave, set()).add((r.frente, r.fundo))
+        todos = {(frente, fundo) for frente, fundo, _, _ in contraste.PARES}
+        self.assertEqual(
+            por_caminho,
+            {
+                ("sistema", "claro"): todos,
+                ("sistema", "escuro"): todos,
+                ("claro", "claro"): todos,
+                ("escuro", "escuro"): todos,
+            },
+        )
 
     def test_os_quatro_selos_de_status_entram_na_conferencia(self):
         resultados = contraste.conferir(contraste.ler_css(contraste.CSS_PAINEL))
@@ -95,6 +110,19 @@ class TestPainel(unittest.TestCase):
 
 
 class TestRegrasFalham(unittest.TestCase):
+    def test_caminho_de_tema_ausente_trocado_ou_com_token_e_erro(self):
+        claro = ':root[data-tema="claro"] { color-scheme: light; }'
+        self.assertIn(claro, TOKENS_BONS)
+        for css in (
+            TOKENS_BONS.replace(claro, ""),
+            TOKENS_BONS.replace(claro, claro.replace("light", "dark")),
+            TOKENS_BONS.replace(claro, claro.replace(";", "; --claro: #777777;")),
+            TOKENS_BONS.replace("color-scheme: light dark;", ""),
+        ):
+            with self.subTest(css=css):
+                with self.assertRaises(contraste.TokensInvalidos):
+                    contraste.conferir(css, ())
+
     def test_par_abaixo_do_minimo_reprova(self):
         css = TOKENS_BONS.replace("--escuro: #000000", "--escuro: #EEEEEE")
         pares = (("cor-texto", "cor-fundo", 4.5, "texto"),)
