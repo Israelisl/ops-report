@@ -5,7 +5,6 @@ a memória dele. tests/test_web_assistente.py compara nomes e parâmetros com o
 servidor real. Os exemplos usam as mesmas consultas de db que as tools.
 """
 
-import json
 import sqlite3
 
 from ops_report.validation import COLUNAS
@@ -34,21 +33,6 @@ TOOLS = (
 )
 RECURSO = "ops-report://ultima-execucao"
 PROMPT = "resumo_diario"
-# Caminho de exemplo, nunca o desta máquina: a página não revela a pasta real.
-PASTA_EXEMPLO = "/caminho/do/ops-report"
-CONFIGURACAO = json.dumps(
-    {
-        "mcpServers": {
-            "ops-report": {
-                "type": "stdio",
-                "command": f"{PASTA_EXEMPLO}/.venv/bin/python",
-                "args": ["-m", "ops_report.mcp_server"],
-                "cwd": PASTA_EXEMPLO,
-            }
-        }
-    },
-    indent=2,
-)
 # Tetos dos exemplos, dentro do limite de 1 a 50 das tools.
 EXECUCOES_NO_EXEMPLO = 3
 ITENS_NO_EXEMPLO = 5

@@ -77,17 +77,4 @@
 </div>
 {% endif %}
 </section>
-<section class="secao" aria-labelledby="titulo-conectar">
-<h2 id="titulo-conectar">Como conectar</h2>
-<div>
-<ol class="passos">
-<li>Use um programa que aceite servidores MCP por stdio. É ele que inicia o servidor, na mesma máquina do histórico.</li>
-<li>Copie este bloco para a configuração MCP do programa. O nome e o lugar do arquivo mudam de um para outro.</li>
-<li>Troque <code class="mono">{{ pasta }}</code> pela pasta do projeto na sua máquina.</li>
-<li>Reinicie o programa e pergunte: “Como foi a última execução?”</li>
-</ol>
-<pre class="mono bloco-codigo"><code>{{ configuracao }}</code></pre>
-<p class="texto-curto">O servidor lê o banco direto: funciona com o painel desligado e não pede senha nem token.</p>
-</div>
-</section>
 {% endblock %}

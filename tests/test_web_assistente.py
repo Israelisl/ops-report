@@ -1,8 +1,5 @@
 import asyncio
 import contextlib
-import html as html_lib
-import json
-import re
 import unittest
 from pathlib import Path
 
@@ -68,7 +65,9 @@ class TestPagina(BaseAssistente):
         self.assertPaginaGenerica(self.get(PAGINA, headers={}), 401)
         for metodo in ("post", "put", "patch", "delete"):
             with self.subTest(metodo=metodo):
-                resposta = getattr(self.cliente, metodo)(PAGINA, headers=CERTA, data={})
+                resposta = getattr(self.cliente, metodo)(
+                    PAGINA, headers=CERTA, data={}
+                )
                 self.assertEqual(resposta.status_code, 405)
 
     def test_menu_marca_a_pagina_atual(self):
@@ -133,32 +132,6 @@ class TestConsultas(BaseAssistente):
         hostil = {"linha": 2, "campo": "outro", "valor": "v", "motivo": "m"}
         self.gravar(relatorio(RUN, rejeicoes=[hostil]))
         self.assertNotIn("listar_rejeicoes(run_id", self.html())
-
-
-class TestConexao(BaseAssistente):
-    def test_configuracao_e_json_com_caminho_generico(self):
-        html = self.html()
-        bloco = re.search(
-            r'<pre class="mono bloco-codigo"><code>(.*?)</code>', html, re.S
-        )
-        servidor = json.loads(html_lib.unescape(bloco.group(1)))["mcpServers"][
-            "ops-report"
-        ]
-        self.assertEqual(servidor["args"], ["-m", "ops_report.mcp_server"])
-        self.assertEqual(servidor["cwd"], "/caminho/do/ops-report")
-        self.assertTrue(servidor["command"].startswith(servidor["cwd"] + "/"))
-
-    def test_nao_revela_caminho_usuario_nem_segredo(self):
-        html = self.html()
-        pasta_real = str(Path(mcp_server.__file__).resolve().parent.parent)
-        for segredo in (
-            pasta_real,
-            str(Path.home()),
-            str(self.banco),
-            self.config.token,
-            self.config.senha_painel,
-        ):
-            self.assertNotIn(segredo, html)
 
 
 class TestDadoHostil(BaseAssistente):
