@@ -27,7 +27,7 @@
 <caption>Execuções{% if status %} com status {{ status|rotulo_status }}{% endif %}, da mais recente para a mais antiga. Página {{ pagina }}.</caption>
 <thead>
 <tr>
-<th scope="col">Execução</th>
+<th scope="col">Arquivo</th>
 <th scope="col">Início</th>
 <th scope="col">Status</th>
 <th scope="col" class="numero">Entregas</th>
@@ -39,7 +39,7 @@
 {% set l = e.contagens|larguras %}
 {% set curto, falhas_curto = e.contagens|resultado_curto %}
 <tr>
-<th scope="row" class="mono"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a><span class="abrir" aria-hidden="true">Abrir →</span></th>
+<th scope="row" class="mono"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}" aria-label="{{ e|rotulo_execucao }}, {{ e.inicio|curta }}">{{ e|rotulo_execucao }}</a><span class="abrir" aria-hidden="true">Abrir →</span></th>
 <td class="data"><time datetime="{{ e.inicio }}">{{ e.inicio|curta }}</time></td>
 <td class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero">{{ e.contagens.entregas }}<span class="unidade">{% if e.contagens.entregas == 1 %} entrega{% else %} entregas{% endif %}</span></td>

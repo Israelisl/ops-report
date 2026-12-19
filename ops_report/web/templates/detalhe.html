@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% block titulo %}Execução {{ e.run_id }}{% endblock %}
+{% block titulo %}{{ e|rotulo_execucao }}, {{ e.inicio|curta }}{% endblock %}
 {% block conteudo %}
 <p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
-<h1 class="titulo-detalhe">Execução <span class="mono run-id">{{ e.run_id }}</span></h1>
+<h1 class="titulo-detalhe">{{ e|rotulo_execucao }}</h1>
+<p class="identificador secundario">Execução <span class="mono">{{ e.run_id }}</span></p>
 <p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span> <a class="baixar" href="{{ url_for('painel.pdf', run_id=e.run_id) }}" download>Baixar PDF</a></p>
 
 <section aria-labelledby="titulo-resumo">
@@ -33,6 +34,9 @@
 <h2 id="titulo-rejeicoes">Rejeições</h2>
 {% if limitada %}
 <p class="aviso-limite">Lista limitada a {{ max_rejeicoes }} rejeições.</p>
+{% endif %}
+{% if oculto %}
+<p class="nota-oculto secundario">“(conteúdo oculto)” marca texto livre ou valor fora do formato do campo. O original está na linha indicada do CSV.</p>
 {% endif %}
 <div class="rejeicoes">
 {% if grupos %}
@@ -66,7 +70,7 @@
 <tr>
 <td class="numero">{{ r.linha }}</td>
 <td class="mono">{{ r.campo|visivel }}</td>
-<td class="mono valor">{% set valor = exibir(r.campo, r.valor) %}{% if valor %}{{ valor }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
+<td class="mono valor">{% if r.valor %}{{ r.valor }}{% else %}<span class="sem-valor">(vazio)</span>{% endif %}</td>
 <td class="motivo">{{ r.motivo|visivel }}</td>
 </tr>
 {% endfor %}

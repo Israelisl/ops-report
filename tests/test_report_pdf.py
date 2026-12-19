@@ -659,6 +659,7 @@ class TesteDestinoDoPdf(unittest.TestCase):
 def historico(**mudancas) -> report_pdf.DadosHistorico:
     dados = {
         "run_id": RUN_ID,
+        "arquivo": "entregas.csv",
         "status": "Com rejeições",
         "inicio": "17 de dezembro de 2026, 06:00 UTC",
         "fim": "17 de dezembro de 2026, 06:01 UTC",
@@ -699,6 +700,7 @@ class TestePdfDoHistorico(unittest.TestCase):
         texto = self.texto()
         for esperado in (
             RUN_ID,
+            "Arquivo: entregas.csv",
             "Com rejeições",
             "06:00 UTC",
             "Fotos processadas",
@@ -727,6 +729,7 @@ class TestePdfDoHistorico(unittest.TestCase):
         ):
             with self.subTest(hostil=ascii(hostil)):
                 texto = self.texto(
+                    arquivo=hostil,
                     status=hostil,
                     inicio=hostil,
                     fim=hostil,

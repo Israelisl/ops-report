@@ -300,6 +300,7 @@ class DadosHistorico:
     """O que o banco guarda de uma execução, com status e horários já em texto."""
 
     run_id: str
+    arquivo: str
     status: str
     inicio: str
     fim: str
@@ -324,6 +325,7 @@ def _story_do_historico(dados: DadosHistorico) -> list:
     story = [
         _p("Relatório de entregas", "Title"),
         _p(f"Execução {dados.run_id}"),
+        _p(_cortado(f"Arquivo: {dados.arquivo}")),
         _p(_cortado(f"Status: {dados.status}")),
         _p(_cortado(f"Início: {dados.inicio}")),
         _p(_cortado(f"Fim: {dados.fim}")),

@@ -29,6 +29,7 @@ from ops_report.models import (
     STATUS_CONCLUIDO,
     STATUS_FALHA,
     STATUS_REJEICOES,
+    VALOR_OCULTO,
     exibir_valor,
     texto_visivel,
 )
@@ -63,6 +64,7 @@ ROTULOS_STATUS = {
     STATUS_FALHA: "Falha técnica",
 }
 STATUS_DESCONHECIDO = "Status desconhecido"
+SEM_ARQUIVO = "Arquivo não informado"
 # Classe do selo: verde, neutro (ícone de informação), âmbar e vermelho.
 CLASSES_STATUS = {
     STATUS_CONCLUIDO: "sucesso",
@@ -205,6 +207,11 @@ def texto_resultado(contagens: dict) -> str:
     return " \u00b7 ".join(parte.replace(" ", "\u00a0") for parte in partes)
 
 
+def rotulo_execucao(execucao: dict) -> str:
+    """Nome do CSV, que o banco já devolve pela exibição segura."""
+    return execucao["arquivo"] or SEM_ARQUIVO
+
+
 def resultado_curto(contagens: dict) -> tuple[str, str]:
     """Texto da lista compacta: válidas e rejeitadas, e as falhas à parte.
 
@@ -345,6 +352,7 @@ def dados_do_pdf(conexao: sqlite3.Connection, run_id: str) -> DadosHistorico | N
         rejeicoes += pagina["rejeicoes"]
     return DadosHistorico(
         run_id=run_id,
+        arquivo=rotulo_execucao(execucao),
         status=ROTULOS_STATUS.get(execucao["status"], STATUS_DESCONHECIDO),
         inicio=data_por_extenso(execucao["inicio"]),
         fim=data_por_extenso(execucao["fim"]),
@@ -387,6 +395,7 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         return CLASSES_STATUS.get(status, "neutro")
 
     painel.add_app_template_filter(visivel, "visivel")
+    painel.add_app_template_filter(rotulo_execucao, "rotulo_execucao")
     painel.add_app_template_filter(data_por_extenso, "extenso")
     painel.add_app_template_filter(data_curta, "curta")
     painel.add_app_template_filter(milhar, "milhar")
@@ -463,12 +472,15 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         )
         if execucao is None:
             abort(404)
+        valores = [exibir_valor(r["campo"], r["valor"]) for r in execucao["rejeicoes"]]
+        for rejeicao, valor in zip(execucao["rejeicoes"], valores):
+            rejeicao["valor"] = valor
         total = execucao["rejeicoes_registradas"]
         return render_template(
             "detalhe.html",
             link=link_rejeicoes,
-            exibir=exibir_valor,
             e=execucao,
+            oculto=VALOR_OCULTO in (execucao["arquivo"], *valores),
             pagina=pagina,
             proxima=pagina + 1 if pagina * REJEICOES_POR_PAGINA < total else None,
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.

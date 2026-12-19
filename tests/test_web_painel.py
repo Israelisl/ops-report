@@ -33,6 +33,7 @@ from ops_report.web.painel import (
     MAX_EXIBIDO,
     POR_PAGINA,
     REJEICOES_POR_PAGINA,
+    SEM_ARQUIVO,
     LARGURA_BARRA,
     USUARIO,
     data_curta,
@@ -167,9 +168,9 @@ class TestLista(BasePainel):
         resposta = self.get()
         self.assertEqual(resposta.status_code, 200)
         html = resposta.get_data(as_text=True)
-        self.assertIn("20261218T100000Z-0123abcd", html)
+        self.assertIn(">entregas.csv</a>", html)
         self.assertIn("Com rejeições", html)
-        self.assertIn('<th scope="col">Execução</th>', html)
+        self.assertIn('<th scope="col">Arquivo</th>', html)
         self.assertIn("<caption>", html)
         self.assertNotIn("Nenhuma execução", html)
 
@@ -289,12 +290,41 @@ class TestDetalhe(BasePainel):
         self.assertIn('<th scope="col">Motivo</th>', html)
         self.assertNotIn("Lista limitada", html)
 
-    def test_run_id_em_linha_propria_no_titulo(self):
-        self.gravar(relatorio())
+    def test_titulo_e_o_nome_do_arquivo_e_run_id_fica_numa_linha_discreta(self):
+        self.gravar(relatorio(arquivo="entregas-2026-12-18.csv"))
+        html = self.html()
+        self.assertIn('<h1 class="titulo-detalhe">entregas-2026-12-18.csv</h1>', html)
         self.assertIn(
-            '<h1 class="titulo-detalhe">Execução'
-            f' <span class="mono run-id">{RUN}</span></h1>',
-            self.html(),
+            '<p class="identificador secundario">Execução'
+            f' <span class="mono">{RUN}</span></p>',
+            html,
+        )
+
+    def test_sem_nome_de_arquivo_o_rotulo_diz_isso(self):
+        self.gravar(relatorio(arquivo=None))
+        for caminho in ("/painel/", DETALHE):
+            self.assertIn(SEM_ARQUIVO, self.html(caminho))
+
+    def test_nome_de_arquivo_hostil_fica_oculto_em_toda_tela(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.execute("UPDATE runs SET arquivo = '<b>x</b>\u202e.csv'")
+        for caminho in ("/painel/", DETALHE):
+            with self.subTest(caminho=caminho):
+                html = self.html(caminho)
+                self.assertIn(VALOR_OCULTO, html)
+                self.assertNotIn("&lt;b&gt;", html)
+                self.assertNotIn("202e", html)
+
+    def test_nota_so_aparece_quando_ha_conteudo_oculto(self):
+        self.gravar(
+            relatorio(rejeicoes=[rejeicao(2, "ABC1234")]),
+            relatorio(run_id(1), rejeicoes=[rejeicao(2, "ABC12")]),
+        )
+        self.assertNotIn("nota-oculto", self.html())
+        self.assertIn(
+            "O original está na linha indicada do CSV.",
+            self.html(f"/painel/execucoes/{run_id(1)}"),
         )
 
     def test_lista_aponta_para_o_detalhe(self):
@@ -1397,11 +1427,12 @@ class TestLinhaDaLista(BasePainel):
         self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
         self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
 
-    def test_run_id_e_o_unico_link_da_linha(self):
+    def test_nome_do_arquivo_e_o_unico_link_da_linha(self):
         for linha in self.corpo.split("</tr>")[:-1]:
             self.assertEqual(linha.count("<a "), 1, linha)
         self.assertIn(
-            f'<a href="/painel/execucoes/{RUN}">{RUN}</a>'
+            f'<a href="/painel/execucoes/{RUN}"'
+            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>'
             '<span class="abrir" aria-hidden="true">Abrir →</span>',
             self.corpo,
         )
@@ -1621,7 +1652,7 @@ class TestDatas(BasePainel):
         self.gravar(relatorio())
         for caminho, titulo in (
             ("/painel/", "<title>Execuções · ops-report</title>"),
-            (DETALHE, f"<title>Execução {RUN} · ops-report</title>"),
+            (DETALHE, "<title>entregas.csv, 18/12 10:00 UTC · ops-report</title>"),
             ("/painel/nada", "<title>Erro 404 · ops-report</title>"),
         ):
             with self.subTest(caminho=caminho):

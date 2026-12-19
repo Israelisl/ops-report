@@ -272,14 +272,22 @@ h1::after {
   background: var(--cor-texto);
 }
 
-/* run_id em linha própria, no maior tamanho que cabe inteiro em 360 px. */
-.run-id {
-  display: block;
-  margin-top: 0.5rem;
-  font-size: clamp(1.25rem, 5.6vw, 1.75rem);
-  letter-spacing: -0.03em;
-  line-height: 1.2;
-  white-space: nowrap;
+/* Detalhe: o nome do arquivo é o título; o run_id, uma linha discreta. */
+.titulo-detalhe {
+  margin-bottom: 0.75rem;
+  font-size: clamp(2rem, 6vw, 3.5rem);
+}
+
+.identificador {
+  margin: 0 0 1.5rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.nota-oculto {
+  max-width: 44rem;
+  margin: 0 0 1.5rem;
+  font-size: 0.875rem;
 }
 
 /* Frase de abertura, logo abaixo do título. */
@@ -295,7 +303,11 @@ h1::after {
 }
 
 p.status {
-  margin: 0 0 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 1.5rem;
 }
 
 .voltar {
@@ -397,7 +409,7 @@ h2 {
 }
 
 /* Lista: a linha inteira abre o detalhe, mas o único link continua sendo o
-   run_id (teclado e leitor de tela); o ::after dele cobre a linha. */
+   nome do arquivo (teclado e leitor de tela); o ::after dele cobre a linha. */
 .tabela-execucoes tbody tr {
   position: relative;
 }
@@ -861,6 +873,7 @@ h3 {
 .topo nav a,
 .paginacao a,
 .voltar a,
+.baixar,
 .pular,
 .tabela-execucoes th a {
   display: inline-flex;
