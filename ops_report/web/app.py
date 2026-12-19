@@ -39,6 +39,7 @@ MENSAGENS = {
     415: "use Content-Type: application/json",
     429: "limite de requisições excedido",
     500: "erro interno",
+    503: "serviço ocupado",
 }
 LIMITE_PADRAO = 20
 MAX_PAGINA = 100_000
@@ -274,7 +275,7 @@ def create_app(config: ConfigAPI) -> Flask:
     )(v1)
     app.register_blueprint(v1)
     if config.senha_painel is not None:
-        painel = criar_painel(config)
+        painel = criar_painel(config, limiter)
         limiter.limit(
             config.limite_401_painel,
             deduct_when=conta_no_limite_de_401,

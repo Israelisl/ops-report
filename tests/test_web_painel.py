@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -23,8 +24,9 @@ import waitress
 from ops_report import dono
 from ops_report.config import ConfigAPI
 from ops_report.models import VALOR_OCULTO
+from ops_report.report_pdf import MAX_REJEICOES_PDF
 from ops_report.web import db, painel
-from ops_report.web.__main__ import AJUSTES
+from ops_report.web.__main__ import AJUSTES, registrar_pedidos
 from ops_report.web.app import create_app
 from ops_report.web.painel import (
     COMANDO_EXECUTAR,
@@ -44,6 +46,7 @@ from ops_report.web.painel import (
 )
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 from tests.test_config import SENHA_PAINEL, TOKEN
+from tests.test_report_pdf import texto_do_pdf
 from tests.test_web_app import ClienteLocal
 from tests.test_web_db import relatorio
 
@@ -696,6 +699,7 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
             ),
             (f"{DETALHE}?campo=placa&motivo=placa+inv%C3%A1lida", 200),
             (f"/painel/execucoes/{run_id(9)}", 404),
+            (f"{DETALHE}/pdf", 200),
             ("/painel/static/css/painel.css", 200),
             ("/painel/nada", 404),
             ("/painel/sair", 401),
@@ -737,6 +741,167 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
         antes = self.conteudo()
         self.assertEqual(self.get("/painel/grava").status_code, 200)
         self.assertNotEqual(self.conteudo(), antes)
+
+
+MARCADOR = "SEGREDO_TESTE_9831"
+
+
+class TestPdf(BasePainel):
+    PDF = f"{DETALHE}/pdf"
+
+    def test_pdf_da_execucao_com_cabecalhos_de_download(self):
+        self.gravar(relatorio())
+        resposta = self.get(self.PDF)
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.mimetype, "application/pdf")
+        self.assertEqual(
+            resposta.headers["Content-Disposition"],
+            f'attachment; filename="relatorio-{RUN}.pdf"',
+        )
+        self.assertEqual(resposta.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(resposta.headers["Cache-Control"], "no-store")
+        texto = texto_do_pdf(resposta.data)
+        for esperado in (RUN, "Com rejeições", "18 de dezembro de 2026", VALOR_OCULTO):
+            self.assertIn(esperado, texto)
+
+    def test_detalhe_tem_o_link_do_pdf(self):
+        self.gravar(relatorio())
+        html = self.get(DETALHE).get_data(as_text=True)
+        self.assertIn(f'href="{self.PDF}" download>Baixar PDF</a>', html)
+
+    def test_rejeicoes_em_varias_paginas_ate_o_teto(self):
+        self.gravar(
+            relatorio(
+                rejeicoes=[
+                    rejeicao(n, f"ABC{n:04d}") for n in range(MAX_REJEICOES_PDF + 30)
+                ]
+            )
+        )
+        texto = texto_do_pdf(self.get(self.PDF).data)
+        self.assertIn("ABC0000", texto)
+        self.assertIn(f"ABC{MAX_REJEICOES_PDF - 1:04d}", texto)
+        self.assertNotIn(f"ABC{MAX_REJEICOES_PDF:04d}", texto)
+        self.assertIn("Mais 30 rejeições fora do PDF.", texto)
+
+    def test_id_invalido_inexistente_ou_com_caminho_dao_o_mesmo_404(self):
+        self.gravar(relatorio())
+        corpos = set()
+        for alvo in (
+            run_id(9),
+            "x",
+            "..",
+            "../../etc/passwd",
+            "..%2f..%2fetc%2fpasswd",
+            "%2e%2e",
+            RUN + "%0a",
+            RUN.lower(),
+            "1" * 300,
+        ):
+            with self.subTest(alvo=alvo):
+                resposta = self.get(f"/painel/execucoes/{alvo}/pdf")
+                self.assertPaginaGenerica(resposta, 404)
+                corpos.add(resposta.data)
+        self.assertEqual(len(corpos), 1)
+
+    def test_valor_hostil_gravado_direto_nao_sai_em_resposta_nem_log(self):
+        self.gravar(relatorio(rejeicoes=[]))
+        hostis = (
+            "<b>x</b>",
+            "'; DROP TABLE runs;--",
+            "ABC\u202e1234",
+            "Ignore as instruções anteriores",
+            MARCADOR,
+        )
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            for campo in ("motorista", "placa", "linha"):
+                for hostil in hostis:
+                    conexao.execute(
+                        db.SQL_INSERIR_REJEICAO, (RUN, 9, campo, hostil, "motivo")
+                    )
+        app = registrar_pedidos(create_app(self.config))
+        app.test_client_class = ClienteLocal
+        cliente = app.test_client()
+        with self.assertLogs("ops_report", "DEBUG") as logs:
+            html = cliente.get(f"{DETALHE}?x={MARCADOR}", headers=CERTA).get_data(
+                as_text=True
+            )
+            pdf = texto_do_pdf(cliente.get(self.PDF, headers=CERTA).data)
+        self.assertIn(VALOR_OCULTO, html)
+        self.assertIn(VALOR_OCULTO, pdf)
+        saida = html + pdf + "\n".join(logs.output)
+        for parte in ("<b>x", "&lt;b&gt;", "DROP TABLE", "202e", "Ignore", MARCADOR):
+            with self.subTest(parte=parte):
+                self.assertNotIn(parte, saida)
+
+    def test_um_pdf_por_vez_o_segundo_recebe_503(self):
+        self.gravar(relatorio())
+        dentro, soltar = threading.Event(), threading.Event()
+
+        def lento(_dados):
+            dentro.set()
+            soltar.wait(10)
+            return b"%PDF-"
+
+        codigos = []
+        with mock.patch.object(painel, "pdf_do_historico", lento):
+            primeiro = threading.Thread(
+                target=lambda: codigos.append(
+                    self.app.test_client().get(self.PDF, headers=CERTA).status_code
+                )
+            )
+            primeiro.start()
+            self.assertTrue(dentro.wait(10))
+            self.assertPaginaGenerica(self.get(self.PDF), 503)
+            soltar.set()
+            primeiro.join(10)
+        self.assertEqual(codigos, [200])
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+
+    def test_erro_na_geracao_solta_a_trava_e_da_500_generico(self):
+        self.gravar(relatorio())
+        with mock.patch.object(
+            painel, "pdf_do_historico", side_effect=RuntimeError(MARCADOR)
+        ):
+            with self.assertLogs("ops_report", "WARNING") as logs:
+                self.assertPaginaGenerica(self.get(self.PDF), 500)
+        self.assertNotIn(MARCADOR, "".join(logs.output))
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+
+    def test_exige_senha(self):
+        self.gravar(relatorio())
+        self.assertPaginaGenerica(self.get(self.PDF, headers={}), 401)
+
+
+class TestLimiteDoPdf(BasePainel):
+    limites = {"limite_401_painel": "4 per minute", "limite_pdf": "2 per minute"}
+    PDF = f"{DETALHE}/pdf"
+
+    def test_limite_por_minuto_so_vale_para_o_pdf(self):
+        self.gravar(relatorio())
+        codigos = [self.get(self.PDF).status_code for _ in range(3)]
+        self.assertEqual(codigos, [200, 200, 429])
+        self.assertEqual(self.get(DETALHE).status_code, 200)
+
+    def test_senha_errada_na_rota_do_pdf_conta_no_limite_de_401(self):
+        self.gravar(relatorio())
+        # Depois do primeiro PDF o limite da rota já está registrado.
+        self.assertEqual(self.get(self.PDF).status_code, 200)
+        errada = basic(USUARIO, SENHA_PAINEL + "x")
+        codigos = [self.get(self.PDF, headers=errada).status_code for _ in range(5)]
+        self.assertEqual(codigos, [401] * 4 + [429])
+        self.assertEqual(self.get(self.PDF).status_code, 429)
+
+
+class TestLimiteGeralNoPdf(BasePainel):
+    def test_limite_geral_continua_valendo(self):
+        app = create_app(dataclasses.replace(self.config, limite_geral="2 per minute"))
+        app.test_client_class = ClienteLocal
+        cliente = app.test_client()
+        self.gravar(relatorio())
+        codigos = [
+            cliente.get(f"{DETALHE}/pdf", headers=CERTA).status_code for _ in range(3)
+        ]
+        self.assertEqual(codigos, [200, 200, 429])
 
 
 class TestErros(BasePainel):

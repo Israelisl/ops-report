@@ -11,11 +11,15 @@ import binascii
 import hashlib
 import hmac
 import logging
-from datetime import datetime
 import re
 import sqlite3
+import threading
+from datetime import datetime
 
+import limits
 from flask import Blueprint, Response, abort, g, render_template, request, url_for
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
 from ops_report.config import ConfigAPI
 from ops_report.models import (
@@ -28,6 +32,7 @@ from ops_report.models import (
     exibir_valor,
     texto_visivel,
 )
+from ops_report.report_pdf import MAX_REJEICOES_PDF, DadosHistorico, pdf_do_historico
 from ops_report.web import db
 from ops_report.web.relatorio import MAX_CAMPO, MAX_REJEICOES, MAX_TEXTO
 
@@ -44,6 +49,7 @@ MENSAGENS = {
     405: "Método não permitido",
     429: "Muitas tentativas. Aguarde um minuto e tente de novo.",
     500: "Erro interno",
+    503: "Já há um PDF em geração. Tente de novo em instantes.",
 }
 POR_PAGINA = 20
 MAX_PAGINA = 100_000
@@ -56,6 +62,7 @@ ROTULOS_STATUS = {
     STATUS_REJEICOES: "Com rejeições",
     STATUS_FALHA: "Falha técnica",
 }
+STATUS_DESCONHECIDO = "Status desconhecido"
 # Classe do selo: verde, neutro (ícone de informação), âmbar e vermelho.
 CLASSES_STATUS = {
     STATUS_CONCLUIDO: "sucesso",
@@ -324,7 +331,34 @@ def data_curta(texto: object) -> str:
     return f"{momento:%d/%m %H:%M} UTC"
 
 
-def criar_painel(config: ConfigAPI) -> Blueprint:
+def dados_do_pdf(conexao: sqlite3.Connection, run_id: str) -> DadosHistorico | None:
+    """Lê a execução e as rejeições em páginas, até o teto do PDF."""
+    execucao = db.buscar_execucao(conexao, run_id, db.MAX_LIMITE, 0)
+    if execucao is None:
+        return None
+    rejeicoes = execucao["rejeicoes"]
+    total = db.inteiro_lido(execucao["rejeicoes_registradas"])
+    while len(rejeicoes) < min(total, MAX_REJEICOES_PDF):
+        pagina = db.buscar_execucao(conexao, run_id, db.MAX_LIMITE, len(rejeicoes))
+        if pagina is None or not pagina["rejeicoes"]:
+            break
+        rejeicoes += pagina["rejeicoes"]
+    return DadosHistorico(
+        run_id=run_id,
+        status=ROTULOS_STATUS.get(execucao["status"], STATUS_DESCONHECIDO),
+        inicio=data_por_extenso(execucao["inicio"]),
+        fim=data_por_extenso(execucao["fim"]),
+        contagens=execucao["contagens"],
+        avisos=execucao["avisos"],
+        rejeicoes=rejeicoes,
+        total_rejeicoes=total,
+    )
+
+
+def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
+    # Um PDF por vez: montar ocupa CPU, e o servidor tem poucas threads.
+    gerando_pdf = threading.Lock()
+    limite_pdf = limits.parse(config.limite_pdf)
     painel = Blueprint(
         "painel",
         __name__,
@@ -346,7 +380,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     @painel.app_template_filter("rotulo_status")
     def _rotulo_status(status: str) -> str:
-        return ROTULOS_STATUS.get(status, "Status desconhecido")
+        return ROTULOS_STATUS.get(status, STATUS_DESCONHECIDO)
 
     @painel.app_template_filter("classe_status")
     def _classe_status(status: str) -> str:
@@ -445,5 +479,32 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             total_rejeicoes=agrupado["total_rejeicoes"],
             outros=agrupado["total_grupos"] - len(grupos),
         )
+
+    @painel.get("/execucoes/<run_id>/pdf")
+    def pdf(run_id: str):
+        """PDF montado na hora, na memória: nenhum arquivo fica no servidor.
+
+        O limite é contado direto, e não com limiter.limit(): como decorador ou
+        como contexto, ele muda os limites que a rota já tem, e as senhas
+        erradas nela deixariam de contar no limite de 401.
+        """
+        if not RUN_ID.fullmatch(run_id):
+            abort(404)
+        dados = dados_do_pdf(conexao(), run_id)
+        if dados is None:
+            abort(404)
+        if not gerando_pdf.acquire(blocking=False):
+            abort(503)
+        try:
+            if not limiter.limiter.hit(limite_pdf, "pdf", get_remote_address()):
+                abort(429)
+            conteudo = pdf_do_historico(dados)
+        finally:
+            gerando_pdf.release()
+        resposta = Response(conteudo, mimetype="application/pdf")
+        resposta.headers["Content-Disposition"] = (
+            f'attachment; filename="relatorio-{run_id}.pdf"'
+        )
+        return resposta
 
     return painel

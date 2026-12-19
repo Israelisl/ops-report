@@ -3,7 +3,7 @@
 {% block conteudo %}
 <p class="voltar"><a href="{{ url_for('painel.lista') }}">Voltar às execuções</a></p>
 <h1 class="titulo-detalhe">Execução <span class="mono run-id">{{ e.run_id }}</span></h1>
-<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></p>
+<p class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span> <a class="baixar" href="{{ url_for('painel.pdf', run_id=e.run_id) }}" download>Baixar PDF</a></p>
 
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">Resumo</h2>

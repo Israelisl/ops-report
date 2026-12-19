@@ -33,6 +33,7 @@ LIMITE_401_PADRAO = "10 per minute"
 # Menor que o da API: o navegador repete a senha do painel a cada pedido,
 # então quem erra é uma pessoa digitando ou alguém tentando adivinhar.
 LIMITE_401_PAINEL_PADRAO = "5 per minute"
+LIMITE_PDF_PADRAO = "10 per minute"
 PORTA_API_PADRAO = 5000
 API_URL_PADRAO = "http://127.0.0.1:5000"
 MAX_URL = 2048
@@ -96,6 +97,7 @@ class ConfigAPI:
     limite_geral: str = LIMITE_GERAL_PADRAO
     limite_401: str = LIMITE_401_PADRAO
     limite_401_painel: str = LIMITE_401_PAINEL_PADRAO
+    limite_pdf: str = LIMITE_PDF_PADRAO
     porta: int = PORTA_API_PADRAO
     # Sem senha, o painel fica desligado; a API segue de pé.
     senha_painel: str | None = field(default=None, repr=False)
