@@ -396,14 +396,14 @@ class TestGruposNoDetalhe(BasePainel):
         self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 3))
         grupos = self.grupos(self.html())
         self.assertIn(
-            f'<a class="grupo" href="{DETALHE}" aria-current="true">'
+            f'<a class="grupo" href="{DETALHE}#tabela-rejeicoes" aria-current="true">'
             '<span class="grupo-campo">Todos os campos</span>'
             '<span class="grupo-atual" aria-hidden="true">Selecionado</span>'
             '<span class="chip-contagem">4</span></a>',
             grupos,
         )
         self.assertIn(
-            f'<a class="grupo" href="{DETALHE}?campo=placa">'
+            f'<a class="grupo" href="{DETALHE}?campo=placa#tabela-rejeicoes">'
             '<span class="grupo-campo mono">placa</span> '
             '<span class="grupo-motivo">formato inválido</span> '
             '<span class="chip-contagem">3</span></a>',
@@ -425,8 +425,10 @@ class TestGruposNoDetalhe(BasePainel):
         self.assertEqual(tabela.count("<tr>"), 2)
         self.assertNotIn("data futura", tabela)
         self.assertIn("2 rejeições no campo placa", html)
-        self.assertIn(f'href="{DETALHE}?campo=placa" aria-current="true"', html)
-        self.assertNotIn(f'href="{DETALHE}" aria-current', html)
+        self.assertIn(
+            f'href="{DETALHE}?campo=placa#tabela-rejeicoes" aria-current="true"', html
+        )
+        self.assertNotIn(f'href="{DETALHE}#tabela-rejeicoes" aria-current', html)
 
     def test_campo_fora_da_execucao_e_ignorado_e_nao_volta_no_html(self):
         self.rejeicoes(("placa", "formato inválido", 2))
@@ -445,7 +447,9 @@ class TestGruposNoDetalhe(BasePainel):
                 html = self.html(campo=valor)
                 tabela = html.split("<tbody>", 1)[1].split("</tbody>")[0]
                 self.assertEqual(tabela.count("<tr>"), 2)
-                self.assertIn(f'href="{DETALHE}" aria-current="true"', html)
+                self.assertIn(
+                    f'href="{DETALHE}#tabela-rejeicoes" aria-current="true"', html
+                )
                 if valor not in ("", "placa "):
                     self.assertNotIn(valor, html)
                 self.assertNotIn("<script>alert", html)
@@ -506,6 +510,36 @@ class TestGruposNoDetalhe(BasePainel):
             self.html(campo="data")
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
+
+
+class TestLinksNaoVoltamAoTopo(BasePainel):
+    """Filtro e página recarregam a tela: a âncora para direto nos dados."""
+
+    def links(self, html: str, inicio: str) -> list[str]:
+        trecho = html.split(inicio, 1)[1].split("</nav>")[0].split("</ul>")[0]
+        return re.findall(r'href="([^"]+)"', trecho)
+
+    def test_filtros_e_paginas_da_lista_param_nos_filtros(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(POR_PAGINA * 2 + 1)))
+        html = self.get("/painel/?pagina=2").get_data(as_text=True)
+        self.assertEqual(html.count('id="filtros"'), 1)
+        links = self.links(html, '<nav class="filtros"')
+        links += self.links(html, '<nav class="paginacao"')
+        self.assertEqual(len(links), 7)
+        for link in links:
+            with self.subTest(link=link):
+                self.assertTrue(link.endswith("#filtros"))
+
+    def test_filtros_e_paginas_do_detalhe_param_na_tabela(self):
+        self.gravar(relatorio(rejeicoes=[rejeicao(n) for n in range(250)]))
+        html = self.get(f"{DETALHE}?pagina=2").get_data(as_text=True)
+        self.assertEqual(html.count('id="tabela-rejeicoes"'), 1)
+        links = self.links(html, '<ul class="grupos"')
+        links += self.links(html, '<nav class="paginacao"')
+        self.assertEqual(len(links), 4)
+        for link in links:
+            with self.subTest(link=link):
+                self.assertTrue(link.endswith("#tabela-rejeicoes"))
 
 
 class TestErros(BasePainel):
@@ -721,17 +755,17 @@ class TestResumoEFiltro(BasePainel):
         filtros = html.split('<nav class="filtros"', 1)[1].split("</nav>")[0]
         self.assertIn('aria-label="Filtrar por status"', filtros)
         self.assertIn(
-            '<a class="chip" href="/painel/" aria-current="page">Todas'
+            '<a class="chip" href="/painel/#filtros" aria-current="page">Todas'
             ' <span class="chip-contagem">3</span></a>',
             filtros,
         )
         self.assertIn(
-            '<a class="chip" href="/painel/?status=falha">Falha técnica'
+            '<a class="chip" href="/painel/?status=falha#filtros">Falha técnica'
             ' <span class="chip-contagem">2</span></a>',
             filtros,
         )
         self.assertIn(
-            '<a class="chip" href="/painel/?status=concluido_com_avisos">'
+            '<a class="chip" href="/painel/?status=concluido_com_avisos#filtros">'
             'Concluído com avisos <span class="chip-contagem">0</span></a>',
             filtros,
         )
@@ -743,7 +777,8 @@ class TestResumoEFiltro(BasePainel):
         self.assertIn(run_id(0), html)
         self.assertNotIn(run_id(1), html.split("<table", 1)[1])
         self.assertIn(
-            '<a class="chip" href="/painel/?status=falha" aria-current="page">', html
+            '<a class="chip" href="/painel/?status=falha#filtros" aria-current="page">',
+            html,
         )
         self.assertIn("com status Falha técnica", html)
 

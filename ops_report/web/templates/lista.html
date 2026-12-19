@@ -13,10 +13,10 @@
 <div><dt>Última execução</dt><dd class="data"><time datetime="{{ resumo.ultima }}">{{ resumo.ultima|curta }}</time></dd></div>
 </dl>
 </section>
-<nav class="filtros" aria-label="Filtrar por status">
+<nav class="filtros" id="filtros" aria-label="Filtrar por status">
 <ul>
 {% for chave, rotulo, quantidade in chips %}
-<li><a class="chip" href="{{ url_for('painel.lista', status=chave) }}"{% if chave == status %} aria-current="page"{% endif %}>{{ rotulo }} <span class="chip-contagem">{{ quantidade|milhar }}</span></a></li>
+<li><a class="chip" href="{{ url_for('painel.lista', status=chave, _anchor='filtros') }}"{% if chave == status %} aria-current="page"{% endif %}>{{ rotulo }} <span class="chip-contagem">{{ quantidade|milhar }}</span></a></li>
 {% endfor %}
 </ul>
 </nav>
@@ -48,8 +48,8 @@
 </tbody>
 </table>
 <nav class="paginacao" aria-label="Páginas">
-{% if pagina > 1 %}<a href="{{ url_for('painel.lista', status=status, pagina=pagina - 1) }}" rel="prev">Página anterior</a>{% endif %}
-{% if proxima %}<a href="{{ url_for('painel.lista', status=status, pagina=proxima) }}" rel="next">Próxima página</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ url_for('painel.lista', status=status, pagina=pagina - 1, _anchor='filtros') }}" rel="prev">Página anterior</a>{% endif %}
+{% if proxima %}<a href="{{ url_for('painel.lista', status=status, pagina=proxima, _anchor='filtros') }}" rel="next">Próxima página</a>{% endif %}
 </nav>
 {% elif status %}
 <p class="texto-curto">Nenhuma execução com o status {{ status|rotulo_status }}.</p>
