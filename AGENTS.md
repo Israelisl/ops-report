@@ -5,7 +5,8 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 ## Comandos
 
 - Testes: `python -m unittest discover -s tests -v`
-- Segurança: `bandit -r ops_report -ll` e `pip-audit -r requirements.txt`
+- Instalação: `pip install --require-hashes -r requirements.txt -r requirements-dev.txt`
+- Segurança: `bandit -r ops_report -ll`, `pip-audit -r requirements.txt` e `pip-audit -r requirements-dev.txt`
 - Formato: `ruff format .`
 - Executar: `python -m ops_report gerar` e `python -m ops_report executar`
 - API: `python -m ops_report.web` (escuta em `127.0.0.1:5000`)
@@ -15,7 +16,7 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 
 - Python 3.14, venv em `.venv`, só `unittest` (sem pytest), biblioteca padrão onde der.
 - Só Linux: o código depende de `dir_fd`, `O_DIRECTORY`, `O_NOFOLLOW`, `fcntl.flock` e `psutil.disk_usage` com descritor de pasta, que não existem ou se comportam de outro jeito em outros sistemas.
-- Dependência nova: instalar a mais recente e fixar a versão exata (`pip freeze`).
+- Dependência nova: instalar a mais recente e fixar versão exata e hash: o nome entra no `.in`, e o `pip-compile --generate-hashes` gera o `.txt` (comando no topo de cada um).
 - Módulos planos em `ops_report/`, um arquivo por responsabilidade, só criado quando tiver código.
 - O núcleo nunca importa `web` nem `mcp_server`. A CLI roda completa sem Flask.
 - Sem abstrações para o futuro (classes base, factories, repositórios genéricos).
@@ -41,7 +42,7 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 
 - Entradas não confiáveis: CSV, imagens, resposta do servidor SMTP, corpo e cabeçalhos da API, argumentos das tools do MCP e texto lido de volta do banco.
 - Entradas do operador (confiáveis, validadas para falhar cedo): `.env` e argumentos da linha de comando.
-- Atores no escopo: quem controla o conteúdo dessas entradas; processo ou usuário com menos privilégio que o programa que alcance as pastas do projeto, a API em `127.0.0.1` ou a rede até o SMTP; dependência comprometida (versões fixas, `pip-audit` e Dependabot; verificação por hash planejada).
+- Atores no escopo: quem controla o conteúdo dessas entradas; processo ou usuário com menos privilégio que o programa que alcance as pastas do projeto, a API em `127.0.0.1` ou a rede até o SMTP; dependência comprometida (versões fixas com verificação por hash, `pip-audit` e Dependabot).
 - Saídas com controle: PDF, e-mail, log, resumo e estado da execução, resposta da API, painel e retorno do MCP.
 - Superfície nova (API, banco, painel, MCP) começa com um mini modelo: quem alcança, o que entra, o que sai e o que acontece se o token vazar.
 

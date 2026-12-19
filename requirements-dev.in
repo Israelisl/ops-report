@@ -1,0 +1,4 @@
+-c requirements.txt
+bandit
+pip-audit
+ruff

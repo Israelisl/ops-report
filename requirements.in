@@ -1,0 +1,8 @@
+Flask
+Flask-Limiter
+mcp
+pillow
+psutil
+reportlab
+requests
+waitress

@@ -12,9 +12,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# A regra da main exige os jobs pelo nome: ao renomear um, ajuste a regra.
 jobs:
   testes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,9 +27,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          # O cache guarda só o download; o hash é conferido em toda instalação.
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
       - name: Instalar dependências
-        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 
       - name: Testes
         run: python -m unittest discover -s tests -v
@@ -36,14 +40,36 @@ jobs:
       - name: Formato
         run: ruff format --check .
 
+  seguranca:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar ferramentas
+        run: python -m pip install --require-hashes -r requirements-dev.txt
+
       - name: Bandit
         run: bandit -r ops_report -ll
 
-      - name: pip-audit
+      - name: pip-audit (produção)
         run: pip-audit -r requirements.txt --strict
 
+      - name: pip-audit (desenvolvimento)
+        run: pip-audit -r requirements-dev.txt --strict
+
+  # Separado do job de segurança: o GITHUB_TOKEN só existe aqui, onde nenhum
+  # pacote do PyPI é instalado.
   segredos:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,3 +82,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Mesma versão usada para conferir localmente (padrão desta Action).
           GITLEAKS_VERSION: "8.24.3"
+
+  ansible:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Os mesmos pacotes do Ubuntu 26.04 que o README manda instalar.
+      - name: Instalar o ansible-lint
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ansible ansible-lint
+
+      # O runner traz outro Ansible (pipx) antes no PATH; o ansible-lint recusa
+      # a mistura de versões, então só os binários do sistema valem aqui.
+      - name: ansible-lint
+        run: PATH=/usr/bin:/bin ansible-lint --offline ansible/
