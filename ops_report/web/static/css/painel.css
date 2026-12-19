@@ -10,6 +10,7 @@
   --papel-200: #E6DFD0;
   --grafite-900: #24211C;
   --grafite-600: #5E584D;
+  --grafite-400: #857D6D;
   --petroleo-700: #2F5D62;
   --verde-800: #2F6B3C;
   --verde-100: #E1E7D3;
@@ -25,6 +26,7 @@
   --carvao-700: #2A2720;
   --areia-100: #ECE5D6;
   --areia-400: #A69E8E;
+  --areia-600: #7F786A;
   --petroleo-300: #7FB3B8;
   --verde-300: #8FD19A;
   --verde-900: #263122;
@@ -40,7 +42,7 @@
   --cor-fundo: light-dark(var(--papel), var(--carvao));
   --cor-texto: light-dark(var(--grafite-900), var(--areia-100));
   --cor-texto-secundario: light-dark(var(--grafite-600), var(--areia-400));
-  --cor-borda: light-dark(var(--grafite-600), var(--areia-400));
+  --cor-borda: light-dark(var(--grafite-400), var(--areia-600));
   --cor-linha-hover: light-dark(var(--papel-200), var(--carvao-700));
   --cor-acento: light-dark(var(--petroleo-700), var(--petroleo-300));
   --cor-foco: light-dark(var(--petroleo-700), var(--petroleo-300));
@@ -177,16 +179,17 @@ a:hover {
 }
 
 main {
-  padding: 1.5rem var(--recuo) 4rem;
+  padding: 2rem var(--recuo) 4rem;
 }
 
 /* Título em serifa, com a régua que para antes da margem. */
 h1 {
   margin: 0 0 1.5rem;
   font-family: var(--fonte-titulo);
-  font-size: clamp(2.25rem, 6vw, 3.5rem);
+  font-size: clamp(2.75rem, 8vw, 5rem);
   font-weight: 400;
-  line-height: 1.05;
+  line-height: 1;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
@@ -195,7 +198,7 @@ h1::after {
   display: block;
   width: 64%;
   height: 3px;
-  margin-top: 0.75rem;
+  margin-top: 1rem;
   background: var(--cor-texto);
 }
 
@@ -237,17 +240,16 @@ h2 {
   white-space: nowrap;
 }
 
-/* Dados: borda fina, sem sombra nem cantos arredondados. */
+/* Dados: fios de 1 px só na horizontal, sem caixa, sombra nem canto redondo. */
 .tabela {
   width: 100%;
   border-collapse: collapse;
-  border: 1px solid var(--tabela-borda);
-  background: var(--cor-fundo);
 }
 
 .tabela caption {
-  padding: 0 0 0.5rem;
+  padding: 0 0 0.75rem;
   color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
   text-align: left;
 }
 
@@ -260,11 +262,13 @@ h2 {
 }
 
 .tabela thead th {
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--cor-texto);
+  border-bottom-color: var(--cor-texto);
   color: var(--tabela-cabecalho);
-  font-size: 0.875rem;
+  font-family: var(--fonte-texto);
+  font-size: 0.8125rem;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .tabela .numero {
