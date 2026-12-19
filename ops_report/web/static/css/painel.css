@@ -776,6 +776,8 @@ h3 {
 .resumo-geral dd.variacao,
 .resumo-geral dd.base {
   font-size: 0.875rem;
+  /* Na DM Sans, os números tabulares alargam também o espaço. */
+  font-variant-numeric: normal;
 }
 
 .resumo-geral dd.base {
@@ -891,7 +893,8 @@ h3 {
   padding: 1rem;
   border: 1px solid var(--cor-borda);
   background: var(--cor-fundo);
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .rodape {
