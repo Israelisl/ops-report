@@ -248,15 +248,8 @@ def preparar_banco(caminho: Path) -> None:
         migrar(conexao)
 
 
-def gravar_relatorio(
-    conexao: sqlite3.Connection, relatorio: dict, recebido_em: str
-) -> None:
-    """Grava a execução e as rejeições numa transação: tudo ou nada.
-
-    O relatório já foi validado (web/relatorio.py). BEGIN IMMEDIATE reserva a
-    escrita antes da checagem do run_id, então duas gravações simultâneas do
-    mesmo relatório não passam as duas pela checagem.
-    """
+def _inserir(conexao: sqlite3.Connection, relatorio: dict, recebido_em: str) -> None:
+    """Insere a execução e as rejeições; a transação é de quem chama."""
     contagens = relatorio["contagens"]
     health = relatorio["health"]
     linha_run = (
@@ -274,6 +267,19 @@ def gravar_relatorio(
         (relatorio["run_id"], r["linha"], r["campo"], r["valor"], r["motivo"])
         for r in relatorio["rejeicoes"]
     ]
+    conexao.execute(SQL_INSERIR_RUN, linha_run)
+    conexao.executemany(SQL_INSERIR_REJEICAO, linhas_rejeicao)
+
+
+def gravar_relatorio(
+    conexao: sqlite3.Connection, relatorio: dict, recebido_em: str
+) -> None:
+    """Grava a execução e as rejeições numa transação: tudo ou nada.
+
+    O relatório já foi validado (web/relatorio.py). BEGIN IMMEDIATE reserva a
+    escrita antes da checagem do run_id, então duas gravações simultâneas do
+    mesmo relatório não passam as duas pela checagem.
+    """
     conexao.execute("BEGIN IMMEDIATE")
     try:
         existe = conexao.execute(
@@ -281,8 +287,24 @@ def gravar_relatorio(
         ).fetchone()
         if existe:
             raise RunIdRepetido("run_id já registrado")
-        conexao.execute(SQL_INSERIR_RUN, linha_run)
-        conexao.executemany(SQL_INSERIR_REJEICAO, linhas_rejeicao)
+        _inserir(conexao, relatorio, recebido_em)
+        conexao.execute("COMMIT")
+    except BaseException:
+        _desfazer(conexao)
+        raise
+
+
+def substituir_historico(conexao: sqlite3.Connection, relatorios: list[dict]) -> None:
+    """Troca todo o conteúdo do banco numa transação; erro mantém o anterior.
+
+    Só o histórico de demonstração usa (web/demo.py), no banco próprio dele.
+    """
+    conexao.execute("BEGIN IMMEDIATE")
+    try:
+        conexao.execute("DELETE FROM rejections")
+        conexao.execute("DELETE FROM runs")
+        for relatorio in relatorios:
+            _inserir(conexao, relatorio, relatorio["fim"])
         conexao.execute("COMMIT")
     except BaseException:
         _desfazer(conexao)

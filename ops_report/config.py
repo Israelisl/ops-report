@@ -28,6 +28,7 @@ EMAIL = re.compile(rf"[A-Za-z0-9._%+-]{{1,64}}@{ROTULO}(?:\.{ROTULO}){{1,126}}")
 # caracteres. Só ASCII, então compará-lo em bytes nunca falha por encoding.
 TOKEN_API = re.compile(r"[A-Za-z0-9_-]{32,256}")
 BANCO_PADRAO = CAMINHO_ENV.parent / "data" / "ops-report.db"
+BANCO_DEMO = BANCO_PADRAO.with_name("demo.db")
 LIMITE_GERAL_PADRAO = "60 per minute"
 LIMITE_401_PADRAO = "10 per minute"
 # Menor que o da API: o navegador repete a senha do painel a cada pedido,

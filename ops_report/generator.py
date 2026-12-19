@@ -163,6 +163,18 @@ def inserir_erros(
     return resultado
 
 
+def criar_lote(
+    seed: int, dia: date, quantidade: int, proporcao: float
+) -> list[Entrega]:
+    """Entregas de um dia de operação: datas do próprio dia ou dos dois anteriores."""
+    rng = random.Random(seed)  # nosec B311
+    entregas = [
+        replace(entrega, data=dia - timedelta(days=rng.randint(0, 2)))
+        for entrega in criar_entregas(rng, quantidade)
+    ]
+    return inserir_erros(rng, entregas, proporcao)
+
+
 def criar_maliciosas(primeiro_id: int) -> list[Entrega]:
     modelo = Entrega(
         id=primeiro_id,
