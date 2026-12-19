@@ -372,6 +372,38 @@ class TestDetalhe(BasePainel):
         self.assertLessEqual(len(selects), 2, selects)
 
 
+class TestValorVazio(BasePainel):
+    VAZIO = '<td class="mono valor"><span class="sem-valor">(vazio)</span></td>'
+
+    def celulas(self, *valores: str) -> list[str]:
+        self.gravar(
+            relatorio(RUN, rejeicoes=[rejeicao(n, v) for n, v in enumerate(valores, 2)])
+        )
+        html = self.get(DETALHE).get_data(as_text=True)
+        return re.findall(r'<td class="mono valor">.*?</td>', html)
+
+    def test_valor_vazio_aparece_como_texto(self):
+        self.assertEqual(
+            self.celulas("", "ZZZ"), [self.VAZIO, '<td class="mono valor">ZZZ</td>']
+        )
+
+    def test_escape_do_valor_nao_muda(self):
+        self.assertEqual(
+            self.celulas(XSS, '<span class="sem-valor">(vazio)</span>', "a\u202eb"),
+            [
+                '<td class="mono valor">&lt;script&gt;alert(1)&lt;/script&gt;</td>',
+                '<td class="mono valor">&lt;span class=&#34;sem-valor&#34;&gt;'
+                "(vazio)&lt;/span&gt;</td>",
+                '<td class="mono valor">a\\u202eb</td>',
+            ],
+        )
+
+    def test_css_nao_esconde_a_celula_do_valor(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertNotIn(":empty", css)
+        self.assertIn(".sem-valor", css)
+
+
 class TestGruposNoDetalhe(BasePainel):
     def rejeicoes(self, *pares, run=RUN):
         """Cada par (campo, motivo, quantidade) vira linhas seguidas do CSV."""

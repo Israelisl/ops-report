@@ -877,6 +877,10 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+.sem-valor {
+  color: var(--cor-texto-secundario);
+}
+
 .tabela-rejeicoes th:first-child {
   width: 4.5rem;
 }
@@ -942,10 +946,6 @@ h3 {
 
   .tabela-rejeicoes td.motivo {
     color: var(--cor-texto-secundario);
-  }
-
-  .tabela-rejeicoes td.valor:empty {
-    display: none;
   }
 }
 
