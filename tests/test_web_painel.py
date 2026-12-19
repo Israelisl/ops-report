@@ -34,6 +34,7 @@ from ops_report.web.painel import (
     larguras_barra,
     milhar,
     percentual,
+    resultado_curto,
     rotulo_barra,
     texto_resultado,
 )
@@ -870,6 +871,21 @@ class TestTextoDoResultado(unittest.TestCase):
             "0\u00a0válidas · 0\u00a0rejeitadas · 2\u00a0falhas\u00a0técnicas",
         )
 
+    def test_texto_curto_do_celular_com_as_falhas_a_parte(self):
+        for (validas, rejeitadas, falhas), esperado in (
+            ((179, 24, 2), ("179 válidas · 24 rej.", "2 falhas técnicas")),
+            ((1, 1, 1), ("1 válida · 1 rej.", "1 falha técnica")),
+            ((200, 0, 0), ("200 válidas · 0 rej.", "")),
+            (("x", None, -1), ("0 válidas · 0 rej.", "")),
+        ):
+            with self.subTest(esperado=esperado):
+                contagens = {
+                    "validas": validas,
+                    "rejeitadas": rejeitadas,
+                    "falhas_tecnicas": falhas,
+                }
+                self.assertEqual(resultado_curto(contagens), esperado)
+
     def test_rotulo_da_barra_traz_as_tres_partes(self):
         self.assertEqual(
             rotulo_barra(self.contagens(1200, 0, 0)),
@@ -1062,13 +1078,34 @@ class TestAcessibilidade(BasePainel):
         self.assertIn("min-height: 44px", self.css)
         self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
 
-    def test_lista_vira_cartoes_no_celular(self):
-        self.assertIn("@media (max-width: 40rem)", self.css)
-        self.assertIn("content: attr(data-rotulo)", self.css)
+    def test_lista_compacta_com_texto_curto_e_o_completo_para_o_leitor(self):
+        self.assertIn("@media (max-width: 64rem)", self.css)
+        self.assertNotIn("attr(data-rotulo)", self.css)
         html = self.get().get_data(as_text=True)
-        self.assertIn('data-rotulo="Status"', html)
+        self.assertNotIn("data-rotulo", html)
+        self.assertIn(
+            '<span class="resultado-curto" aria-hidden="true">'
+            "2 válidas · 1 rej.</span>",
+            html,
+        )
+        # O texto completo só some da vista: continua para o leitor de tela.
+        compacta = self.css.split("/* Lista compacta", 1)[1]
+        regra = re.search(r"\.resultado-texto \{([^}]*)\}", compacta).group(1)
+        self.assertIn("clip-path: inset(50%)", regra)
+        self.assertNotIn("display: none", regra)
         self.assertIn(
             '<meta name="viewport" content="width=device-width, initial-scale=1">', html
+        )
+
+    def test_linha_de_falhas_so_aparece_quando_ha_falha(self):
+        self.assertNotIn("resultado-falhas", self.get().get_data(as_text=True))
+        contagens = relatorio()["contagens"] | {"entregas": 5, "falhas_tecnicas": 2}
+        self.gravar(relatorio(run_id(1), contagens=contagens))
+        html = self.get().get_data(as_text=True)
+        self.assertEqual(html.count('class="resultado-falhas"'), 1)
+        self.assertIn(
+            '<span class="resultado-falhas" aria-hidden="true">2 falhas técnicas</span>',
+            html,
         )
 
     def test_layout_a_390px_sem_largura_fixa_maior_que_a_tela(self):
