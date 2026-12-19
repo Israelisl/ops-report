@@ -870,7 +870,6 @@ class TestLinhaDaLista(BasePainel):
 
     def test_css_link_grafite_linha_clicavel_e_foco_na_linha(self):
         for trecho in (
-            ".tabela-execucoes th a {\n  color: var(--cor-texto);\n  text-decoration: none;",
             ".tabela-execucoes th a::after {",
             "position: absolute;\n  inset: 0;",
             ".tabela-execucoes tbody tr {\n  position: relative;",
@@ -882,16 +881,26 @@ class TestLinhaDaLista(BasePainel):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
 
-    def test_acento_so_no_hover_no_foco_e_na_selecao(self):
+    def test_acento_so_no_foco_e_no_marcador_da_pagina_atual(self):
         regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
-        com_acento = [s for s, corpo in regras if "var(--cor-acento)" in corpo]
-        com_acento = [s for s in com_acento if ":root" not in s]
-        self.assertTrue(com_acento)
-        for seletores in com_acento:
-            for seletor in seletores.split("*/")[-1].split(","):
-                with self.subTest(seletor=seletor.strip()):
-                    # "Abrir" só aparece com a linha sob o ponteiro ou em foco.
-                    self.assertRegex(seletor, r":hover|:focus|aria-current|\.abrir")
+        usos = [
+            seletor.split("*/")[-1].strip()
+            for seletor, corpo in regras
+            if "var(--cor-acento)" in corpo and ":root" not in seletor
+        ]
+        self.assertEqual(usos, ['.topo nav a[aria-current="page"]'])
+        # O marcador não depende da cor: também tem peso e régua.
+        atual = self.css.split('.topo nav a[aria-current="page"] {', 1)[1]
+        atual = atual.split("}")[0]
+        self.assertIn("font-weight: 500;", atual)
+        self.assertIn("box-shadow: inset 0 -3px 0", atual)
+
+    def test_links_na_cor_do_texto_com_sublinhado_fino_e_deslocado(self):
+        self.assertIn(
+            "\na {\n  color: var(--cor-texto);\n  text-decoration-thickness: 1px;\n"
+            "  text-underline-offset: 0.25em;\n}",
+            self.css,
+        )
 
 
 class TestTextoDoResultado(unittest.TestCase):

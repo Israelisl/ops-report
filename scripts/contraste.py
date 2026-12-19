@@ -31,13 +31,13 @@ ESTADOS = ("sucesso", "neutro", "alerta", "erro")
 PARES = (
     ("cor-texto", "cor-fundo", TEXTO, "texto"),
     ("cor-texto-secundario", "cor-fundo", TEXTO, "texto secundário"),
-    ("cor-acento", "cor-fundo", TEXTO, "link"),
+    ("cor-acento", "cor-fundo", TEXTO, "marcador da página atual"),
     ("cor-foco", "cor-fundo", NAO_TEXTO, "foco"),
     # Borda de tabela, resumo, filtros e barra, sobre a página e a linha.
     ("cor-borda", "cor-fundo", NAO_TEXTO, "borda"),
     ("cor-borda", "cor-linha-hover", NAO_TEXTO, "borda na linha em foco"),
-    # Linha da lista sob o ponteiro ou com foco: texto, run_id e "Abrir" em
-    # acento, e o contorno do foco desenhado por dentro da linha.
+    # Linha da lista sob o ponteiro ou com foco: texto, run_id e "Abrir",
+    # e o contorno do foco desenhado por dentro da linha.
     ("cor-texto", "cor-linha-hover", TEXTO, "texto na linha em foco"),
     (
         "cor-texto-secundario",
@@ -45,10 +45,9 @@ PARES = (
         TEXTO,
         "texto secundário na linha em foco",
     ),
-    ("cor-acento", "cor-linha-hover", TEXTO, "link e Abrir na linha em foco"),
     ("cor-foco", "cor-linha-hover", NAO_TEXTO, "foco na linha"),
-    # Filtro atual: texto na cor da página sobre o acento.
-    ("cor-fundo", "cor-acento", TEXTO, "filtro atual"),
+    # Filtro atual: texto e fundo invertidos.
+    ("cor-fundo", "cor-texto", TEXTO, "filtro atual"),
     *(
         par
         for estado in ESTADOS

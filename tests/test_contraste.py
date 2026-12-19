@@ -67,9 +67,8 @@ class TestPainel(unittest.TestCase):
         esperados = {
             ("cor-texto", "cor-linha-hover"): contraste.TEXTO,
             ("cor-texto-secundario", "cor-linha-hover"): contraste.TEXTO,
-            ("cor-acento", "cor-linha-hover"): contraste.TEXTO,
             ("cor-foco", "cor-linha-hover"): contraste.NAO_TEXTO,
-            ("cor-fundo", "cor-acento"): contraste.TEXTO,
+            ("cor-fundo", "cor-texto"): contraste.TEXTO,
             ("cor-borda", "cor-fundo"): contraste.NAO_TEXTO,
             ("cor-borda", "cor-linha-hover"): contraste.NAO_TEXTO,
             ("cor-texto-secundario", "cor-fundo"): contraste.TEXTO,
