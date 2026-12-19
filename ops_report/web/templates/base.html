@@ -18,7 +18,6 @@
 <p class="marca">ops-report</p>
 <nav aria-label="Principal">
 <a href="{{ url_for('painel.lista') }}"{% if atual == "lista" %} aria-current="page"{% endif %}>Execuções</a>
-<a href="{{ url_for('painel.assistente') }}"{% if atual == "assistente" %} aria-current="page"{% endif %}>Assistente</a>
 <a href="{{ url_for('painel.sair') }}"{% if atual == "sair" %} aria-current="page"{% endif %}>Sair</a>
 </nav>
 <div class="tema" id="tema" role="group" aria-label="Tema" hidden>

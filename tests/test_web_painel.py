@@ -757,12 +757,7 @@ class TestEstatico(BasePainel):
 
 class TestTema(BasePainel):
     def test_botao_nasce_escondido_em_toda_pagina(self):
-        for caminho in (
-            "/painel/",
-            "/painel/assistente",
-            "/painel/nada",
-            "/painel/sair",
-        ):
+        for caminho in ("/painel/", "/painel/nada", "/painel/sair"):
             with self.subTest(caminho=caminho):
                 html = self.get(caminho).get_data(as_text=True)
                 grupo = re.search(r'<div class="tema"[^>]*>', html).group()
