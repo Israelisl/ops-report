@@ -189,7 +189,7 @@ def _ascii_imprimivel(valor: str) -> bool:
     return valor.isascii() and valor.isprintable()
 
 
-def _local(host: str) -> bool:
+def e_loopback(host: str) -> bool:
     if host.lower() == "localhost":
         return True
     try:
@@ -236,7 +236,7 @@ def carregar_smtp(caminho: Path = CAMINHO_ENV) -> ConfigSMTP:
         raise ConfigInvalida("SMTP_USUARIO inválido")
     if senha and (len(senha) > MAX_SENHA or not _ascii_imprimivel(senha)):
         raise ConfigInvalida("SMTP_SENHA inválida")
-    tls = not _local(host)
+    tls = not e_loopback(host)
     if usuario and not tls:
         raise ConfigInvalida(
             "credencial SMTP só com TLS, e o servidor em loopback não usa TLS"
@@ -321,10 +321,10 @@ def _url_api(url: str) -> str:
         or partes.fragment
         or url.endswith(("?", "#"))
         or porta == 0
-        or not (_local(host) or (len(host) <= 253 and HOST.fullmatch(host)))
+        or not (e_loopback(host) or (len(host) <= 253 and HOST.fullmatch(host)))
     ):
         raise ConfigInvalida("API_URL inválida")
-    if partes.scheme == "http" and not _local(host):
+    if partes.scheme == "http" and not e_loopback(host):
         raise ConfigInvalida("API_URL inválida: fora do loopback use https")
     return url.rstrip("/")
 

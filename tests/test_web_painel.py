@@ -17,8 +17,9 @@ from urllib.parse import urlsplit
 
 import waitress
 
+from ops_report import dono
 from ops_report.config import ConfigAPI
-from ops_report.web import db, dono, painel
+from ops_report.web import db, painel
 from ops_report.web.__main__ import AJUSTES
 from ops_report.web.app import create_app
 from ops_report.web.painel import (

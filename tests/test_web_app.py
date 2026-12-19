@@ -10,11 +10,12 @@ from unittest import mock
 from flask import abort
 from flask.testing import FlaskClient
 
+from ops_report import dono
 from ops_report.config import ConfigAPI
-from ops_report.web import dono
 from ops_report.web.app import MENSAGENS, create_app
 from tests.test_config import TOKEN
 from tests.test_web_db import PAYLOAD_SQL, relatorio
+from tests.test_web_relatorio import HEALTH
 
 CABECALHOS = {
     "X-Content-Type-Options": "nosniff",
@@ -310,6 +311,14 @@ class TestPostReports(BaseReports):
         ):
             with self.subTest():
                 self.assertErroGenerico(self.enviar(invalido), 400)
+
+    def test_inteiro_gigante_no_health_da_400(self):
+        """Cabe no JSON (menos de 4300 dígitos), mas não em float."""
+        for campo in ("cpu", "memoria", "disco_livre"):
+            with self.subTest(campo=campo):
+                dados = relatorio(health=HEALTH | {campo: 10**400})
+                self.assertErroGenerico(self.enviar(dados), 400)
+        self.assertEqual(self.contar("runs"), 0)
 
     def test_content_type_diferente_de_json_da_415(self):
         corpo = json.dumps(relatorio())
