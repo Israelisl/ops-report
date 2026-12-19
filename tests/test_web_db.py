@@ -355,11 +355,11 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         self.assertEqual(
             db.resumir_execucoes(conexao),
-            {"total": 0, "falhas": 0, "rejeicoes": 0, "ultima": None},
+            {"total": 0, "ultima": None},
         )
         self.assertEqual(db.contar_por_status(conexao), {})
 
-    def test_resumo_soma_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
+    def test_resumo_conta_todas_as_execucoes_e_ultima_e_a_mais_recente(self):
         conexao = self.preparado()
         gravar_varios(
             conexao,
@@ -372,8 +372,6 @@ class TestResumoEContagem(BaseBanco):
             db.resumir_execucoes(conexao),
             {
                 "total": 4,
-                "falhas": 1,
-                "rejeicoes": 7,
                 # A última gravada, não o maior texto de início.
                 "ultima": "2026-12-18T08:00:00Z",
             },
@@ -393,7 +391,6 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         inserir_status_direto(conexao, PAYLOAD_SQL)
         self.assertEqual(db.contar_por_status(conexao), {PAYLOAD_SQL: 1})
-        self.assertEqual(db.resumir_execucoes(conexao)["falhas"], 0)
         tabelas = {r[0] for r in conexao.execute("SELECT name FROM sqlite_master")}
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
@@ -401,11 +398,8 @@ class TestResumoEContagem(BaseBanco):
         conexao = self.preparado()
         inserir_status_direto(conexao, "concluido", "muitas")
         inserir_status_direto(conexao, "concluido", -5)
-        self.assertEqual(db.resumir_execucoes(conexao)["rejeicoes"], 0)
-
-    def test_resumo_usa_sql_constante_com_parametro(self):
-        self.assertNotIn("'falha'", db.SQL_RESUMO)
-        self.assertIn("?", db.SQL_RESUMO)
+        problemas = [e["problemas"] for e in db.execucoes_recentes(conexao, 9)]
+        self.assertEqual(problemas, [0, 0])
 
 
 class TestListagemPorStatus(BaseBanco):

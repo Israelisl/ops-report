@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
-from ops_report.models import STATUS_FALHA, exibir_arquivo
+from ops_report.models import exibir_arquivo
 
 VERSAO_SCHEMA = 2
 BUSY_TIMEOUT_MS = 5000
@@ -96,11 +96,8 @@ SELECT runs.*, (
 ) AS rejeicoes_registradas
 FROM runs WHERE runs.status = ? ORDER BY runs.id DESC LIMIT ? OFFSET ?
 """
-# Sobre todas as execuções; o status de falha entra por parâmetro.
 SQL_RESUMO = """
 SELECT COUNT(*) AS total,
-    TOTAL(status = ?) AS falhas,
-    TOTAL(rejeitadas) AS rejeicoes,
     (SELECT inicio FROM runs ORDER BY id DESC LIMIT 1) AS ultima
 FROM runs
 """
@@ -159,7 +156,7 @@ LIMIT ?
 # O que a conexão de leitura pode fazer. Lista do permitido, não do proibido:
 # ação nova do SQLite, tabela ou função fora daqui já nasce recusada.
 TABELAS_DE_LEITURA = frozenset({"runs", "rejections"})
-FUNCOES_DE_LEITURA = frozenset({"count", "sum", "total"})
+FUNCOES_DE_LEITURA = frozenset({"count", "sum"})
 
 
 class BancoInvalido(Exception):
@@ -396,12 +393,10 @@ def inteiro_lido(valor: object) -> int:
 
 
 def resumir_execucoes(conexao: sqlite3.Connection) -> dict:
-    """Total, falhas técnicas, linhas rejeitadas e início da última gravada."""
-    linha = conexao.execute(SQL_RESUMO, (STATUS_FALHA,)).fetchone()
+    """Total de execuções e início da última gravada."""
+    linha = conexao.execute(SQL_RESUMO).fetchone()
     return {
         "total": inteiro_lido(linha["total"]),
-        "falhas": inteiro_lido(linha["falhas"]),
-        "rejeicoes": inteiro_lido(linha["rejeicoes"]),
         "ultima": linha["ultima"],
     }
 
