@@ -1,4 +1,5 @@
 import csv
+import io
 import logging
 import re
 import unicodedata
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 COLUNAS = tuple(campo.name for campo in fields(Entrega))
 MAX_BYTES_CSV = 5 * 1024 * 1024
 MAX_LINHAS_CSV = 10_000
+# Teto do conteúdo enviado pelo navegador: conta registros, não linhas físicas,
+# porque um campo entre aspas pode ter quebra de linha.
+MAX_REGISTROS = 5_000
 MAX_LINHAS_LOG = 100
 MOTIVO_COLUNAS = f"esperadas {len(COLUNAS)} colunas"
 MOTIVO_MALFORMADA = "linha malformada"
@@ -243,7 +247,9 @@ def _resumir_excedente(resultado: ResultadoValidacao) -> None:
         )
 
 
-def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
+def _validar_linhas(
+    leitor, hoje: date, max_registros: int | None = None
+) -> ResultadoValidacao:
     try:
         cabecalho = next(leitor, None)
     except csv.Error as erro:
@@ -253,12 +259,19 @@ def _validar_linhas(leitor, hoje: date) -> ResultadoValidacao:
 
     resultado = ResultadoValidacao()
     nfs_vistas: set[str] = set()
+    registros = 0
     while True:
+        malformada = False
         try:
             campos = next(leitor)
         except StopIteration:
             break
         except csv.Error:
+            campos, malformada = [], True
+        registros += malformada or bool(campos)
+        if max_registros is not None and registros > max_registros:
+            raise ArquivoInvalido(f"CSV acima de {max_registros} registros")
+        if malformada:
             rejeicao = Rejeicao(leitor.line_num, "linha", "", MOTIVO_MALFORMADA)
             _registrar(resultado, [rejeicao])
             continue
@@ -332,3 +345,17 @@ def validar_csv(caminho: Path, hoje: date | None = None) -> ResultadoValidacao:
             arquivo, caracteres, linhas, "CSV mudou entre os dois passes da leitura"
         )
         return _validar_linhas(csv.reader(segundo_passe, strict=True), hoje)
+
+
+def validar_conteudo(
+    conteudo: bytes, hoje: date | None = None, max_registros: int = MAX_REGISTROS
+) -> ResultadoValidacao:
+    """As regras de validar_csv para um CSV que já está na memória.
+
+    Quem chama limita os bytes antes; aqui o teto é de registros.
+    """
+    hoje = hoje or datetime.now(UTC).date()
+    texto = io.TextIOWrapper(
+        io.BytesIO(conteudo), encoding="utf-8", errors="surrogateescape", newline=""
+    )
+    return _validar_linhas(csv.reader(texto, strict=True), hoje, max_registros)
