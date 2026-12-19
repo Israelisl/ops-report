@@ -153,6 +153,26 @@ def conectar(caminho: Path) -> sqlite3.Connection:
     return conexao
 
 
+def conectar_leitura(caminho: Path) -> sqlite3.Connection:
+    """Abre o banco existente só para leitura, em duas camadas.
+
+    mode=ro faz o SQLite recusar escrita no arquivo; query_only recusa
+    qualquer comando que grave, mesmo que a primeira camada falhe.
+    """
+    uri = f"{caminho.absolute().as_uri()}?mode=ro"
+    conexao = sqlite3.connect(
+        uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000, autocommit=True
+    )
+    try:
+        conexao.execute("PRAGMA busy_timeout = 5000")
+        conexao.execute("PRAGMA query_only = ON")
+    except BaseException:
+        conexao.close()
+        raise
+    conexao.row_factory = sqlite3.Row
+    return conexao
+
+
 def _desfazer(conexao: sqlite3.Connection) -> None:
     if conexao.in_transaction:
         conexao.execute("ROLLBACK")
