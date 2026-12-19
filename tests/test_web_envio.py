@@ -541,6 +541,12 @@ class TestScriptDeEnvio(BaseEnvio):
                     self.assertNotRegex(html, padrao)
         self.assertNotIn("envio.js", self.get().get_data(as_text=True))
 
+    def test_campo_de_arquivo_nao_alarga_a_pagina_no_celular(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        # Coluna automática cresceria até a largura natural do campo.
+        self.assertRegex(css, r"\.envio \{[^}]*minmax\(0, 1fr\)")
+        self.assertRegex(css, r'\.envio input\[type="file"\] \{[^}]*max-width: 100%')
+
     @unittest.skipUnless(shutil.which("node"), "precisa do Node para rodar o envio.js")
     def test_botao_desliga_no_envio_e_volta_com_a_pagina(self):
         js = Path(envio.__file__).parent / "static" / "js" / "envio.js"
