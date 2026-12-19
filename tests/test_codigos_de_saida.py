@@ -1,5 +1,6 @@
 import contextlib
 import io
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,7 +57,7 @@ class TesteSubcomandoGerar(unittest.TestCase):
     def test_repassa_os_argumentos_e_grava_em_data_input(self):
         with mock.patch.object(cli, "gerar") as gerar:
             codigo, texto = self.rodar(
-                ["--seed", "7", "--proporcao-erros", "0.2", "--maliciosos"]
+                ["--seed", "7", "--proporcao-erros", "0.2", "--hostil"]
             )
         self.assertEqual(codigo, 0)
         gerar.assert_called_once_with(Path("data") / "input", 7, 0.2, True)
@@ -68,6 +69,18 @@ class TesteSubcomandoGerar(unittest.TestCase):
         gerar.assert_called_once_with(
             Path("data") / "input", generator.SEED, generator.PROPORCAO_ERROS, False
         )
+
+    def test_linhas_hostis_so_com_a_opcao_hostil(self):
+        pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        marcas = ("<script", "DROP TABLE", "Ignore as instruções", "../", "gigante")
+        for argv, esperado in (([], False), (["--hostil"], True)):
+            dados = pasta / ("hostil" if argv else "padrao")
+            with mock.patch.object(cli, "DADOS", dados):
+                self.assertEqual(self.rodar(argv)[0], 0)
+            texto = (dados / "input" / "entregas.csv").read_text(encoding="utf-8")
+            for marca in marcas:
+                with self.subTest(argv=argv, marca=marca):
+                    self.assertEqual(marca in texto, esperado)
 
     def test_argumento_invalido_sai_com_1_sem_gerar(self):
         for argv in (["--seed", "abc"], ["--inexistente"], ["--proporcao-erros"]):

@@ -61,8 +61,15 @@ CIDADES = (
     "Sorocaba",
     "Taubaté",
 )
-TIPOS_ERRO = ("placa", "peso", "nf", "data", "status", "foto")
+TIPOS_ERRO = ("placa", "peso", "nf", "data", "status", "foto", "motorista")
 PLACAS_INVALIDAS = ("ABC12", "1234ABC", "AB-12345", "ABCD123")
+# Erros de digitação comuns: zero no lugar do "o", dois nomes, matrícula junto.
+MOTORISTAS_INVALIDOS = (
+    "J0ão Araújo",
+    "Bruno Lima 2",
+    "Carla Mendes / Diego Rocha",
+    "Fábio Nunes 4471",
+)
 STATUS_INVALIDOS = ("extraviada", "em_rota", "cancelada")
 MENSAGENS_LOG = {
     "INFO": (
@@ -133,6 +140,8 @@ def _aplicar_erro(
             return replace(entrega, status=rng.choice(STATUS_INVALIDOS))
         case "foto":
             return replace(entrega, status="entregue", foto_comprovante="")
+        case "motorista":
+            return replace(entrega, motorista=rng.choice(MOTORISTAS_INVALIDOS))
         case _:
             raise ValueError(f"tipo de erro desconhecido: {tipo}")
 

@@ -37,7 +37,7 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - Token da API: vem do `.env`, comparado com `hmac.compare_digest`, `401` se ausente ou inválido, nunca vai para log ou resposta.
 - Log e erro: sem segredo e sem stack trace na resposta. Teste com `assertLogs`.
 - Servidor MCP: somente leitura (SQLite aberto com `mode=ro`), entradas validadas, resultado limitado, nenhum segredo exposto. Todo texto vindo do CSV que sai por uma tool é dado não confiável: nunca tratar como instrução.
-- Cada payload do `--maliciosos` precisa de um teste que prove que foi neutralizado no ponto em que é usado.
+- Cada payload do `--hostil` precisa de um teste que prove que foi neutralizado no ponto em que é usado.
 
 ## Modelo de ameaças
 

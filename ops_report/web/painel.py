@@ -12,7 +12,6 @@ import logging
 from datetime import datetime
 import re
 import sqlite3
-from urllib.parse import urlencode
 
 from flask import Blueprint, Response, abort, g, render_template, request, url_for
 
@@ -46,6 +45,7 @@ MENSAGENS = {
 POR_PAGINA = 20
 MAX_PAGINA = 100_000
 PAGINA = re.compile(r"[0-9]{1,6}")
+CODIGO_GRUPO = re.compile(r"[0-9a-f]{8}")
 # Pelo valor gravado em STATUS_EXECUCAO, nunca pelo código de saída da CLI.
 ROTULOS_STATUS = {
     STATUS_CONCLUIDO: "Concluído",
@@ -230,28 +230,35 @@ def grupo_filtravel(campo: object, motivo: object) -> bool:
     )
 
 
-def grupo_do_filtro(grupos: list[dict]) -> tuple[str, str] | tuple[None, None]:
-    """?campo=&motivo= só valem juntos e se forem um grupo da própria execução."""
-    campo, motivo = request.args.get("campo"), request.args.get("motivo")
-    if grupo_filtravel(campo, motivo) and any(
-        (g["campo"], g["motivo"]) == (campo, motivo) for g in grupos
-    ):
-        return campo, motivo
-    return None, None
+def codigo_do_grupo(campo: str, motivo: str) -> str:
+    """Código curto do par para a URL; identifica o grupo, não protege nada."""
+    return hashlib.sha256(f"{campo}\0{motivo}".encode()).hexdigest()[:8]
 
 
-def link_rejeicoes(
-    run_id: str, campo: str | None, motivo: str | None, pagina: int | None = None
-) -> str:
-    """Link da tabela de rejeições, com o filtro atual e a página.
+def com_codigo(grupo: dict) -> dict:
+    """Grupo com o código do link, ou None quando não pode virar filtro."""
+    campo, motivo = grupo["campo"], grupo["motivo"]
+    filtravel = grupo_filtravel(campo, motivo)
+    return grupo | {"codigo": codigo_do_grupo(campo, motivo) if filtravel else None}
 
-    O urlencode codifica tudo fora de letras, números e "_.-~"; o url_for
-    deixaria ":" e parênteses do motivo, que vem do banco, como estão.
-    """
-    query = {"campo": campo, "motivo": motivo, "pagina": pagina}
-    query = urlencode({k: v for k, v in query.items() if v is not None})
-    caminho = url_for("painel.detalhe", run_id=run_id)
-    return f"{caminho}{'?' if query else ''}{query}#tabela-rejeicoes"
+
+def grupo_do_filtro(grupos: list[dict]) -> dict | None:
+    """?grupo= só vale se for o código de um grupo da própria execução."""
+    codigo = request.args.get("grupo", "")
+    if not CODIGO_GRUPO.fullmatch(codigo):
+        return None
+    return next((g for g in grupos if g["codigo"] == codigo), None)
+
+
+def link_rejeicoes(run_id: str, codigo: str | None, pagina: int | None = None) -> str:
+    """Link da tabela de rejeições, com o filtro atual e a página."""
+    return url_for(
+        "painel.detalhe",
+        run_id=run_id,
+        grupo=codigo,
+        pagina=pagina,
+        _anchor="tabela-rejeicoes",
+    )
 
 
 def status_do_filtro() -> str | None:
@@ -407,14 +414,15 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             abort(404)
         pagina = numero_da_pagina()
         agrupado = db.agrupar_rejeicoes(conexao(), run_id, db.MAX_GRUPOS)
-        campo, motivo = grupo_do_filtro(agrupado["grupos"])
+        grupos = [com_codigo(g) for g in agrupado["grupos"]]
+        atual = grupo_do_filtro(grupos)
         execucao = db.buscar_execucao(
             conexao(),
             run_id,
             REJEICOES_POR_PAGINA,
             (pagina - 1) * REJEICOES_POR_PAGINA,
-            campo,
-            motivo,
+            atual["campo"] if atual else None,
+            atual["motivo"] if atual else None,
         )
         if execucao is None:
             abort(404)
@@ -428,14 +436,10 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
             # A CLI manda no máximo MAX_REJEICOES; total igual indica corte.
             limitada=agrupado["total_rejeicoes"] >= MAX_REJEICOES,
             max_rejeicoes=MAX_REJEICOES,
-            campo=campo,
-            motivo=motivo,
-            grupos=[
-                dict(g, filtravel=grupo_filtravel(g["campo"], g["motivo"]))
-                for g in agrupado["grupos"]
-            ],
+            grupo_atual=atual,
+            grupos=grupos,
             total_rejeicoes=agrupado["total_rejeicoes"],
-            outros=agrupado["total_grupos"] - len(agrupado["grupos"]),
+            outros=agrupado["total_grupos"] - len(grupos),
         )
 
     return painel

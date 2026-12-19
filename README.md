@@ -129,7 +129,7 @@ python -m ops_report gerar
 |---|---|---|
 | `--seed N` | `42` | A mesma seed gera sempre os mesmos arquivos |
 | `--proporcao-erros P` | `0.1` | Fração das entregas com um erro proposital (de `0` até menos de `1`) |
-| `--maliciosos` | desligado | Acrescenta 5 entregas com entradas hostis, usadas para testar as defesas |
+| `--hostil` | desligado | Acrescenta 5 entregas com ataques simulados, para testar as defesas; sem a opção, os dados só têm erros comuns de preenchimento |
 
 A cada execução, `data/input/` é substituída por inteiro: o conjunto novo é montado numa pasta ao lado e só entra no lugar no fim. Se a geração falhar, o conjunto anterior fica intacto. Arquivos colocados à mão em `data/input/` são apagados na geração seguinte. Se o processo for encerrado à força, as pastas temporárias `.input.antiga-*` e `.input.nova-*` ficam para trás e a próxima geração as apaga; se isso acontecer no instante da troca, `data/input/` pode ficar ausente até lá. Duas gerações ao mesmo tempo não são permitidas: a segunda sai com erro, sem apagar nada.
 
@@ -430,11 +430,11 @@ A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOK
 - Duas telas: a lista de execuções (20 por página, da mais recente para a mais antiga) e o detalhe de uma execução, com totais, avisos e rejeições (100 por página). Quando a execução tem 1000 rejeições gravadas, o detalhe mostra "Lista limitada a 1000 rejeições", porque a CLI envia no máximo esse número.
 - No topo da lista, um resumo de todas as execuções (não só da página): total, percentual com falha técnica, linhas rejeitadas e início da última. Abaixo, um filtro por status (`?status=`), com a contagem de cada um; valor fora dos quatro status conhecidos é ignorado e mostra todas. A paginação mantém o filtro.
 - Cada linha da lista abre o detalhe com um clique em qualquer ponto, mas o único link é o `run_id`, para teclado e leitor de tela. O status é um selo com ícone e texto. Uma barra em SVG mostra a proporção de válidas, rejeitadas e falhas, com as proporções calculadas no servidor e o texto embaixo. A lista usa a data curta (`18/12 21:46 UTC`); por extenso, só no detalhe.
-- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, e o atual é marcado como "Selecionado". Cada grupo filtra a tabela pelo par (`?campo=&motivo=`), e só vale par que exista na própria execução; par incompleto ou desconhecido é ignorado e mostra todas. A paginação mantém o filtro.
+- No detalhe, as rejeições aparecem agrupadas por campo e motivo, com a contagem (até 50 grupos; o excedente vira "Mais N grupos não mostrados"). Os grupos formam uma lista ao lado da tabela, que fica fixa e rola sozinha se não couber na tela (até 1200 px, vem acima da tabela), e o atual é marcado como "Selecionado". Cada grupo filtra a tabela por um código curto (`?grupo=`, os 8 primeiros dígitos do SHA-256 do par campo e motivo), e só vale código de grupo da própria execução; código desconhecido ou link antigo com `?campo=&motivo=` mostra todas. A paginação mantém o filtro.
 - Nada no painel altera dados: `POST`, `PUT`, `PATCH` e `DELETE` dão `405`. Os erros saem numa página HTML genérica, com link de volta à lista e sem stack trace, caminho ou versão.
 - Todo texto vindo do CSV passa pelo autoescape do Jinja, tem os caracteres invisíveis trocados por escape (`\u202e`) e é cortado em 200 caracteres por campo.
 - A CSP só permite CSS, fontes, imagens e scripts em arquivo do próprio servidor (`script-src 'self'`, só em `/painel`), sem estilo ou script inline, e a página não pode ser embutida em outro site. Na API, nenhum script é permitido. O único script é `ops_report/web/static/js/tema.js`, sem biblioteca, e o painel funciona sem JavaScript.
-- Botão de tema no cabeçalho: Claro, Escuro ou Sistema. A escolha fica no `localStorage` do navegador e vale em todas as páginas; valor desconhecido vira Sistema. Sem JavaScript, o botão não aparece e vale o tema do sistema. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos três caminhos, claro, escuro e sistema (4,5:1 para texto, selos e filtros; 3:1 para foco, borda e barra).
+- Botão de tema no cabeçalho, com lua no tema claro e sol no escuro: cada clique troca o tema. A escolha fica no `localStorage` do navegador e vale em todas as páginas; sem escolha, ou com valor fora de `claro` e `escuro`, vale o tema do sistema. Sem JavaScript, o botão não aparece e vale o tema do sistema. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos três caminhos, claro, escuro e sistema (4,5:1 para texto, selos e filtros; 3:1 para foco, borda e barra).
 - Funciona a partir de 360 px de largura, sem rolagem horizontal. Até 1024 px, cada execução da lista ocupa duas linhas, mais uma quando há falha técnica; até 640 px, cada rejeição vira um bloco.
 
 ## Servidor MCP
@@ -545,7 +545,7 @@ Seis passos para três cenários.
 
 ### Entrada maliciosa nos dados
 
-1. **Preparação:** teste as defesas com `python -m ops_report gerar --maliciosos` e depois `python -m ops_report executar`.
+1. **Preparação:** teste as defesas com `python -m ops_report gerar --hostil` e depois `python -m ops_report executar`.
 2. **Detecção:** a linha vira rejeição, a execução termina com código `2` e o log mostra o valor escapado: `grep rejeitada data/logs/ops-report.log`.
 3. **Análise:** veja linha, campo e motivo no PDF, no painel ou na tool `listar_rejeicoes`.
 4. **Contenção:** nenhuma ação na execução; a linha não entra nos totais nem nas fotos (`test_payloads_maliciosos_viram_rejeicao_por_formato`).

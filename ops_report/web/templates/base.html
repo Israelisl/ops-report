@@ -20,11 +20,10 @@
 <a href="{{ url_for('painel.lista') }}"{% if atual == "lista" %} aria-current="page"{% endif %}>Execuções</a>
 <a href="{{ url_for('painel.sair') }}"{% if atual == "sair" %} aria-current="page"{% endif %}>Sair</a>
 </nav>
-<div class="tema" id="tema" role="group" aria-label="Tema" hidden>
-<button type="button" data-opcao-tema="claro" aria-pressed="false">Claro</button>
-<button type="button" data-opcao-tema="escuro" aria-pressed="false">Escuro</button>
-<button type="button" data-opcao-tema="sistema" aria-pressed="true">Sistema</button>
-</div>
+<button type="button" class="tema" id="tema" aria-label="Mudar para tema escuro" title="Mudar para tema escuro" hidden>
+<svg class="icone-tema icone-sol" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+<svg class="icone-tema icone-lua" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+</button>
 </header>
 <main id="conteudo">
 {% block conteudo %}{% endblock %}
