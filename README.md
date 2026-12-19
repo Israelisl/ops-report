@@ -393,6 +393,7 @@ Sem o banco, sai com código 1 e uma linha no stderr. Para um cliente MCP, apont
 - `run_id` precisa seguir o formato `AAAAMMDDTHHMMSSZ-xxxxxxxx` e `campo` precisa ser uma coluna do contrato do CSV ou `linha`. Erros saem com motivo fixo, sem stack trace, caminho nem o valor recebido.
 - Somente leitura em duas camadas: o banco é aberto com `mode=ro` e `PRAGMA query_only=ON`, e nenhuma tool grava. Toda tool é anunciada com `readOnlyHint`.
 - Todo retorno vem num envelope com um `aviso` de que o conteúdo de `dados` é dado não confiável, nunca instrução. Os textos têm os caracteres invisíveis trocados por escape (`\u202e`) e são cortados em 300 caracteres; listas e objetos param em 50 itens. A resposta inteira tem teto de 32 KiB: acima disso saem itens do fim da lista, com `"cortado": true` e `omitidos`, e, em último caso, o texto é cortado e termina em `…[cortado]`.
+- `avisos` e `health` são lidos do banco com teto de 128 KiB e de 4 níveis, aqui, na API e no painel: o que estiver ilegível ou acima disso vira um aviso fixo na própria execução, sem derrubar a listagem.
 - O stdout é só do protocolo; o log vai para o stderr, com os valores entre aspas (`%r`). Nenhum retorno inclui segredo ou caminho do `.env`.
 
 ## Verificações
