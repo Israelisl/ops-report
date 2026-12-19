@@ -378,6 +378,29 @@ class TesteConteudoNaMemoria(ComArquivo):
         com_bom = conteudo.replace(b"Ana", bom + b"Ana")
         self.assertEqual(len(self.assertIguais(com_bom).rejeicoes), 1)
 
+    def test_erro_do_arquivo_traz_linha_e_coluna_do_contrato(self):
+        hostil = "<script>alert(1)</script>"
+        for cabecalho, coluna in (
+            ("", "id"),
+            (CABECALHO.replace("data", "id"), "data"),
+            (CABECALHO.replace("placa", hostil), "placa"),
+            (CABECALHO.rpartition(",")[0], "foto_comprovante"),
+            (f"{CABECALHO},{hostil}", None),
+            ('"a"b', None),
+        ):
+            with self.subTest(cabecalho=cabecalho):
+                with self.assertRaises(ArquivoInvalido) as contexto:
+                    validar_conteudo(f"{cabecalho}\n{linha()}".encode(), HOJE)
+                erro = contexto.exception
+                self.assertEqual((erro.linha, erro.coluna), (1, coluna))
+                self.assertNotIn("script", erro.motivo)
+        conteudo = "\n".join([CABECALHO, "x", "", "x"]).encode()
+        with self.assertRaises(ArquivoInvalido) as contexto:
+            validar_conteudo(conteudo, HOJE, max_registros=1)
+        self.assertEqual(
+            (contexto.exception.linha, contexto.exception.coluna), (4, None)
+        )
+
     def test_teto_conta_registros_e_nao_linhas_fisicas(self):
         duas_fisicas = [linha(id=str(i), motorista='"Ana\nSouza"') for i in (1, 2)]
         no_teto = "\n".join([CABECALHO, "", *duas_fisicas, "", ""]).encode()

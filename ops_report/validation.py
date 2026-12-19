@@ -68,7 +68,18 @@ BYTE_INVALIDO = re.compile("[\udc80-\udcff]")
 
 
 class ArquivoInvalido(Exception):
-    """O arquivo inteiro não pode ser processado (tamanho, linhas ou cabeçalho)."""
+    """O arquivo inteiro não pode ser processado (tamanho, linhas ou cabeçalho).
+
+    coluna é sempre um nome de COLUNAS, nunca o que veio no arquivo.
+    """
+
+    def __init__(
+        self, motivo: str, linha: int | None = None, coluna: str | None = None
+    ) -> None:
+        super().__init__(motivo)
+        self.motivo = motivo
+        self.linha = linha
+        self.coluna = coluna
 
 
 @dataclass(frozen=True)
@@ -247,18 +258,28 @@ def _resumir_excedente(resultado: ResultadoValidacao) -> None:
         )
 
 
+def _coluna_esperada(cabecalho: list[str]) -> str | None:
+    """A primeira coluna do contrato que falta no lugar dela; None se só sobra."""
+    for posicao, coluna in enumerate(COLUNAS):
+        if cabecalho[posicao : posicao + 1] != [coluna]:
+            return coluna
+    return None
+
+
 def _validar_linhas(
     leitor, hoje: date, max_registros: int | None = None
 ) -> ResultadoValidacao:
     try:
         cabecalho = next(leitor, None)
     except csv.Error as erro:
-        raise ArquivoInvalido("cabeçalho malformado") from erro
+        raise ArquivoInvalido("cabeçalho malformado", linha=1) from erro
     if cabecalho:
         # Marca de início que o Excel e o Bloco de Notas põem no UTF-8.
         cabecalho[0] = cabecalho[0].removeprefix("\ufeff")
     if cabecalho is None or tuple(cabecalho) != COLUNAS:
-        raise ArquivoInvalido("cabeçalho diferente do contrato")
+        raise ArquivoInvalido(
+            "cabeçalho diferente do contrato", 1, _coluna_esperada(cabecalho or [])
+        )
 
     resultado = ResultadoValidacao()
     nfs_vistas: set[str] = set()
@@ -273,7 +294,9 @@ def _validar_linhas(
             campos, malformada = [], True
         registros += malformada or bool(campos)
         if max_registros is not None and registros > max_registros:
-            raise ArquivoInvalido(f"CSV acima de {max_registros} registros")
+            raise ArquivoInvalido(
+                f"CSV acima de {max_registros} registros", leitor.line_num
+            )
         if malformada:
             rejeicao = Rejeicao(leitor.line_num, "linha", "", MOTIVO_MALFORMADA)
             _registrar(resultado, [rejeicao])
