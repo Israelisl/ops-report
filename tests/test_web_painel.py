@@ -29,6 +29,7 @@ from ops_report.web.painel import (
     REJEICOES_POR_PAGINA,
     LARGURA_BARRA,
     USUARIO,
+    data_curta,
     data_por_extenso,
     larguras_barra,
     milhar,
@@ -940,6 +941,36 @@ class TestDatas(BasePainel):
         self.assertEqual(
             data_por_extenso("2026-13-40T99:00:00Z"), "2026-13-40T99:00:00Z"
         )
+
+    def test_horario_utc_curto(self):
+        for texto, esperado in (
+            ("2026-12-18T21:46:06Z", "18/12 21:46 UTC"),
+            ("2027-03-01T07:05:59Z", "01/03 07:05 UTC"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_curta(texto), esperado)
+
+    def test_data_curta_nunca_levanta_e_devolve_o_texto(self):
+        for texto, esperado in (
+            (XSS, XSS),
+            ("2026-13-40T99:00:00Z", "2026-13-40T99:00:00Z"),
+            ("2026-12-18T21:46:06Z\n", "2026-12-18T21:46:06Z\\u000a"),
+            ("ontem\u202e", "ontem\\u202e"),
+            ("\x00", "\\u0000"),
+            ("", ""),
+            (None, "None"),
+            (10**30, "1" + "0" * 30),
+            (["x"], "['x']"),
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(data_curta(texto), esperado)
+        self.assertEqual(len(data_curta("9" * 100_000)), MAX_EXIBIDO)
+
+    def test_data_hostil_sai_escapada_pelo_autoescape(self):
+        with self.app.app_context():
+            html = self.app.jinja_env.from_string("{{ x|curta }}").render(x=XSS)
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
 
     def test_lista_e_detalhe_mostram_a_data_por_extenso(self):
         self.gravar(relatorio())

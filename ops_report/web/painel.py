@@ -269,6 +269,18 @@ def data_por_extenso(texto: object) -> str:
     )
 
 
+def data_curta(texto: object) -> str:
+    """Horário da API na lista: 2026-12-18T21:46:06Z vira 18/12 21:46 UTC.
+
+    Fora do formato gravado pela API, sai o texto neutralizado, sem erro.
+    """
+    try:
+        momento = datetime.strptime(str(texto), FORMATO_HORARIO_UTC)
+    except ValueError:
+        return visivel(texto)
+    return f"{momento:%d/%m %H:%M} UTC"
+
+
 def criar_painel(config: ConfigAPI) -> Blueprint:
     painel = Blueprint(
         "painel",
@@ -299,6 +311,7 @@ def criar_painel(config: ConfigAPI) -> Blueprint:
 
     painel.add_app_template_filter(visivel, "visivel")
     painel.add_app_template_filter(data_por_extenso, "extenso")
+    painel.add_app_template_filter(data_curta, "curta")
     painel.add_app_template_filter(milhar, "milhar")
     painel.add_app_template_filter(texto_resultado, "texto_resultado")
     painel.add_app_template_filter(rotulo_barra, "rotulo_barra")
