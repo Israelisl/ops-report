@@ -254,6 +254,9 @@ def _validar_linhas(
         cabecalho = next(leitor, None)
     except csv.Error as erro:
         raise ArquivoInvalido("cabeçalho malformado") from erro
+    if cabecalho:
+        # Marca de início que o Excel e o Bloco de Notas põem no UTF-8.
+        cabecalho[0] = cabecalho[0].removeprefix("\ufeff")
     if cabecalho is None or tuple(cabecalho) != COLUNAS:
         raise ArquivoInvalido("cabeçalho diferente do contrato")
 

@@ -369,6 +369,15 @@ class TesteConteudoNaMemoria(ComArquivo):
                     self.assertTrue(resultado.rejeicoes or resultado.falhas)
                     self.assertNotIn(1, [e.id for e in resultado.validas])
 
+    def test_bom_no_inicio_e_aceito_e_so_um(self):
+        bom = "\ufeff".encode()
+        conteudo = f"{CABECALHO}\n{linha()}\n".encode()
+        self.assertEqual(len(self.assertIguais(bom + conteudo).validas), 1)
+        self.assertIsInstance(self.assertIguais(bom + bom + conteudo), str)
+        # Fora do início é um caractere invisível como outro qualquer.
+        com_bom = conteudo.replace(b"Ana", bom + b"Ana")
+        self.assertEqual(len(self.assertIguais(com_bom).rejeicoes), 1)
+
     def test_teto_conta_registros_e_nao_linhas_fisicas(self):
         duas_fisicas = [linha(id=str(i), motorista='"Ana\nSouza"') for i in (1, 2)]
         no_teto = "\n".join([CABECALHO, "", *duas_fisicas, "", ""]).encode()
