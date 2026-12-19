@@ -62,7 +62,23 @@ As diretas ficam em `requirements.in`; o `requirements.txt` traz todas, inclusiv
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
 | `mcp` | servidor MCP do histórico | MIT |
 
-O painel usa as fontes IBM Plex Sans e IBM Plex Mono (pesos 400 e 500, subconjunto Latin-1), servidas de `ops_report/web/static/fonts/` sob a SIL Open Font License 1.1, com o texto em `ops_report/web/static/fonts/OFL.txt`. O painel não tem outra dependência de front-end.
+O painel não tem dependência de front-end além das fontes, servidas de `ops_report/web/static/fonts/`, com o texto de cada licença em `OFL-*.txt` na mesma pasta:
+
+| Fonte | Uso | Licença | Origem (commit) |
+|---|---|---|---|
+| Instrument Serif | títulos | SIL OFL 1.1 | [`Instrument/instrument-serif`](https://github.com/Instrument/instrument-serif/tree/65c0ef225f386a3c7e87570a4aa9cc0262c2fd81/fonts/webfonts) (`65c0ef2`) |
+| DM Sans (400 e 500) | texto, rótulos e selos | SIL OFL 1.1 | [`googlefonts/dm-fonts`](https://github.com/googlefonts/dm-fonts/tree/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans/fonts/webfonts) (`4412393`) |
+| DM Mono | `run_id`, datas e números | SIL OFL 1.1 | [`googlefonts/dm-mono`](https://github.com/googlefonts/dm-mono/tree/57fadabfb200a77de2812540026c249dc3013077/exports) (`57fadab`), convertida |
+
+| Arquivo | SHA-256 |
+|---|---|
+| `InstrumentSerif-Regular.woff2` | `ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322` |
+| `DMSans-Regular.woff2` | `e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff` |
+| `DMSans-Medium.woff2` | `40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b` |
+| `DMMono-Regular.ttf` (origem, fora do repositório) | `55b4c98f123daebb3ed27947ba47b2af00554fc6284d639a540bcef5e6258ad2` |
+| `DMMono-Regular-Latin.woff2` (resultado) | `a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7` |
+
+A Instrument Serif e a DM Sans são os arquivos oficiais, sem alteração. A DM Mono só é publicada em TTF: o `DMMono-Regular-Latin.woff2` é a conversão do TTF oficial, reduzida aos caracteres latinos com fontTools 4.69.1 e brotli 1.2.1, que não são dependências do projeto. A licença dela não declara nome reservado de fonte, e o texto vem do [`google/fonts`](https://github.com/google/fonts/blob/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/dmmono/OFL.txt), porque o repositório da fonte não o traz.
 
 ## Instalação
 

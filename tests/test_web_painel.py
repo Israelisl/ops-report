@@ -561,26 +561,28 @@ class TestCabecalhos(BasePainel):
 
 
 PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
-# Conferidos contra os releases @ibm/plex-sans@2.0.0 e @ibm/plex-mono@2.5.0
-# (packages/plex-*/fonts/split/woff2/). Fonte trocada precisa de hash novo.
+# As três primeiras são os arquivos dos repositórios oficiais, sem alteração.
+# A DM Mono só é publicada em TTF: o woff2 é a conversão dele para Latin. Origem
+# e hash do TTF no README. Fonte trocada precisa de hash novo.
 SHA256_FONTES = {
-    "IBMPlexSans-Regular-Latin1.woff2": "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f",
-    "IBMPlexSans-Medium-Latin1.woff2": "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a",
-    "IBMPlexMono-Regular-Latin1.woff2": "e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56",
-    "IBMPlexMono-Medium-Latin1.woff2": "41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d",
+    "InstrumentSerif-Regular.woff2": "ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322",
+    "DMSans-Regular.woff2": "e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff",
+    "DMSans-Medium.woff2": "40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b",
+    "DMMono-Regular-Latin.woff2": "a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7",
 }
+LICENCAS_FONTES = {"OFL-InstrumentSerif.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
 
 
 class TestFontesFixadas(unittest.TestCase):
-    def test_cada_fonte_tem_o_sha256_do_release(self):
+    def test_cada_fonte_tem_o_sha256_registrado(self):
         for nome, esperado in SHA256_FONTES.items():
             with self.subTest(fonte=nome):
                 conteudo = (PASTA_FONTES / nome).read_bytes()
                 self.assertEqual(hashlib.sha256(conteudo).hexdigest(), esperado)
 
-    def test_pasta_de_fontes_so_tem_as_fixadas_e_a_licenca(self):
+    def test_pasta_de_fontes_so_tem_as_fixadas_e_as_licencas(self):
         presentes = {c.name for c in PASTA_FONTES.iterdir()}
-        self.assertEqual(presentes, set(SHA256_FONTES) | {"OFL.txt"})
+        self.assertEqual(presentes, set(SHA256_FONTES) | LICENCAS_FONTES)
 
 
 class TestEstatico(BasePainel):
@@ -600,12 +602,7 @@ class TestEstatico(BasePainel):
     def test_fontes_locais_woff2_com_swap(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
         self.assertEqual(css.count("font-display: swap"), 4)
-        for arquivo in (
-            "IBMPlexSans-Regular-Latin1.woff2",
-            "IBMPlexSans-Medium-Latin1.woff2",
-            "IBMPlexMono-Regular-Latin1.woff2",
-            "IBMPlexMono-Medium-Latin1.woff2",
-        ):
+        for arquivo in SHA256_FONTES:
             with self.subTest(arquivo=arquivo):
                 self.assertIn(f'url("../fonts/{arquivo}")', css)
                 resposta = self.get(f"/painel/static/fonts/{arquivo}")
