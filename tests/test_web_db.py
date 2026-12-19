@@ -4,6 +4,8 @@ import os
 import sqlite3
 import stat
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -608,6 +610,118 @@ class TestJsonAdulterado(BaseBanco):
         )
 
 
+def run_id(numero: int) -> str:
+    return f"20261218T100000Z-{numero:08x}"
+
+
+class TestGravarEnvio(BaseBanco):
+    HASH = "a" * 64
+    RECEBIDO = "2026-12-18T10:02:00Z"
+
+    def setUp(self):
+        super().setUp()
+        db.preparar_banco(self.banco)
+
+    def enviar(self, numero: int, hash_conteudo: str, espera_ms: int = 5000) -> None:
+        conexao = db.conectar_gravacao(self.banco, espera_ms)
+        with contextlib.closing(conexao):
+            db.gravar_envio(
+                conexao, relatorio(run_id(numero)), self.RECEBIDO, hash_conteudo
+            )
+
+    def total(self) -> int:
+        with contextlib.closing(db.conectar_leitura(self.banco)) as leitura:
+            return db.resumir_execucoes(leitura)["total"]
+
+    def ao_mesmo_tempo(self, quantos: int, hash_de) -> list[str]:
+        """Cada thread com a própria conexão, sem nenhum Lock entre elas."""
+        largada, resultados = threading.Barrier(quantos), []
+
+        def um(numero: int) -> None:
+            largada.wait(5)
+            try:
+                self.enviar(numero, hash_de(numero))
+                resultados.append("gravado")
+            except Exception as erro:
+                resultados.append(type(erro).__name__)
+
+        threads = [
+            threading.Thread(target=um, args=(numero,))
+            for numero in range(1000, 1000 + quantos)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        return sorted(resultados)
+
+    def test_repetido_aponta_a_original_e_nao_grava(self):
+        self.enviar(1, self.HASH)
+        with self.assertRaises(db.ConteudoRepetido) as contexto:
+            self.enviar(2, self.HASH)
+        self.assertEqual(contexto.exception.run_id, run_id(1))
+        self.enviar(3, "b" * 64)
+        self.assertEqual(self.total(), 2)
+
+    def test_quatro_envios_simultaneos_do_mesmo_conteudo_gravam_um(self):
+        self.assertEqual(
+            self.ao_mesmo_tempo(4, lambda _numero: self.HASH),
+            ["ConteudoRepetido"] * 3 + ["gravado"],
+        )
+        self.assertEqual(self.total(), 1)
+
+    def test_envios_simultaneos_na_beira_do_teto_nunca_passam_dele(self):
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            db.substituir_historico(
+                conexao,
+                [relatorio(run_id(n)) for n in range(db.MAX_EXECUCOES_ENVIO - 1)],
+            )
+        self.assertEqual(
+            self.ao_mesmo_tempo(4, lambda numero: f"{numero:064x}"),
+            ["HistoricoCheio"] * 3 + ["gravado"],
+        )
+        self.assertEqual(self.total(), 200)
+
+    def test_indice_unico_barra_o_hash_repetido_sem_a_consulta(self):
+        self.enviar(1, self.HASH)
+        with (
+            contextlib.closing(db.conectar_gravacao(self.banco)) as conexao,
+            self.assertRaises(sqlite3.IntegrityError),
+        ):
+            db._inserir(conexao, relatorio(run_id(2)), self.RECEBIDO, self.HASH)
+
+    def test_falha_no_meio_desfaz_tudo(self):
+        ruim = relatorio(run_id(1))
+        ruim["rejeicoes"] = [ruim["rejeicoes"][0] | {"valor": None}]
+        with contextlib.closing(db.conectar_gravacao(self.banco)) as conexao:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.gravar_envio(conexao, ruim, self.RECEBIDO, self.HASH)
+        self.enviar(2, self.HASH)
+        self.assertEqual(self.total(), 1)
+
+    def test_relatorios_da_api_sem_hash_nao_se_repetem_entre_si(self):
+        conexao = self.conexao()
+        for numero in (1, 2):
+            db.gravar_relatorio(conexao, relatorio(run_id(numero)), self.RECEBIDO)
+        self.assertEqual(self.total(), 2)
+
+    def test_banco_ocupado_desiste_no_prazo_curto(self):
+        ocupada = self.conexao()
+        ocupada.execute("BEGIN IMMEDIATE")
+        comeco = time.monotonic()
+        with self.assertRaises(sqlite3.OperationalError) as contexto:
+            self.enviar(1, self.HASH, espera_ms=100)
+        self.assertLess(time.monotonic() - comeco, 2)
+        self.assertTrue(db.banco_ocupado(contexto.exception))
+        self.assertEqual(db.BUSY_TIMEOUT_ENVIO_MS, 1000)
+
+    def test_outro_erro_do_banco_nao_passa_por_ocupado(self):
+        with self.assertRaises(sqlite3.OperationalError) as contexto:
+            self.conexao().execute("SELECT * FROM nada")
+        self.assertFalse(db.banco_ocupado(contexto.exception))
+        self.assertFalse(db.banco_ocupado(sqlite3.Error("sem código")))
+
+
 class TestConexaoDeGravacao(BaseBanco):
     def gravacao(self) -> sqlite3.Connection:
         self.preparado()
@@ -670,7 +784,7 @@ class TestConexaoDeLeitura(BaseBanco):
         conexao = self.sem_autorizador()
         self.assertEqual(conexao.execute("PRAGMA query_only").fetchone()[0], 1)
         with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
-            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 14)
+            conexao.execute(db.SQL_INSERIR_RUN, (PAYLOAD_SQL,) * 15)
 
     def test_insert_falha_pelo_mode_ro_mesmo_sem_query_only(self):
         self.preparado()

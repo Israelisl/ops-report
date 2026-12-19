@@ -35,12 +35,14 @@ LIMITE_401_PADRAO = "10 per minute"
 # então quem erra é uma pessoa digitando ou alguém tentando adivinhar.
 LIMITE_401_PAINEL_PADRAO = "5 per minute"
 LIMITE_PDF_PADRAO = "10 per minute"
+LIMITE_ENVIO_PADRAO = "5 per minute"
 PORTA_API_PADRAO = 5000
 API_URL_PADRAO = "http://127.0.0.1:5000"
 MAX_URL = 2048
 # secrets.token_urlsafe(32) dá em média uns 31 caracteres distintos em 43;
 # menos de 16 indica token digitado ou copiado de exemplo ("a" * 43).
 MIN_DISTINTOS_TOKEN = 16
+GERAR_SEGREDO = "gere com secrets.token_urlsafe(32)"
 MIN_SENHA_PAINEL = 16
 MIN_DISTINTOS_SENHA = 10
 # Senha que contém uma destas palavras (sem diferença de maiúsculas) é fraca.
@@ -99,9 +101,17 @@ class ConfigAPI:
     limite_401: str = LIMITE_401_PADRAO
     limite_401_painel: str = LIMITE_401_PAINEL_PADRAO
     limite_pdf: str = LIMITE_PDF_PADRAO
+    limite_envio: str = LIMITE_ENVIO_PADRAO
     porta: int = PORTA_API_PADRAO
     # Sem senha, o painel fica desligado; a API segue de pé.
     senha_painel: str | None = field(default=None, repr=False)
+    # Assina o formulário de envio de CSV; obrigatório com o painel ligado.
+    segredo_painel: str | None = field(default=None, repr=False)
+
+    @property
+    def origem(self) -> str:
+        """Endereço do painel, que o envio exige no cabeçalho Origin."""
+        return f"http://127.0.0.1:{self.porta}"
 
     def __post_init__(self) -> None:
         if not isinstance(self.token, str) or not TOKEN_API.fullmatch(self.token):
@@ -128,6 +138,25 @@ class ConfigAPI:
             )
         if hmac.compare_digest(senha.encode("utf-8"), self.token.encode("utf-8")):
             raise ConfigInvalida("PAINEL_SENHA não pode repetir o API_TOKEN")
+        segredo = self.segredo_painel
+        if segredo is None:
+            raise ConfigInvalida(
+                "falta no .env: PAINEL_SEGREDO, obrigatório com PAINEL_SENHA; "
+                f"{GERAR_SEGREDO}"
+            )
+        if not isinstance(segredo, str) or not TOKEN_API.fullmatch(segredo):
+            raise ConfigInvalida(
+                f"PAINEL_SEGREDO inválido: use 32 a 256 caracteres; {GERAR_SEGREDO}"
+            )
+        if len(set(segredo)) < MIN_DISTINTOS_TOKEN:
+            raise ConfigInvalida(
+                f"PAINEL_SEGREDO fraco: poucos caracteres diferentes; {GERAR_SEGREDO}"
+            )
+        for outro in (senha, self.token):
+            if hmac.compare_digest(segredo.encode("utf-8"), outro.encode("utf-8")):
+                raise ConfigInvalida(
+                    "PAINEL_SEGREDO não pode repetir o API_TOKEN nem a PAINEL_SENHA"
+                )
 
 
 def senha_fraca(senha: str) -> bool:
@@ -278,7 +307,7 @@ def carregar_health(caminho: Path = CAMINHO_ENV) -> LimitesHealth:
 
 
 def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
-    """Lê API_TOKEN e PAINEL_SENHA do .env; token ausente ou fraco impede a partida.
+    """Lê token, senha e segredo do .env; ausente ou fraco impede a partida.
 
     A variedade é exigida aqui e não no ConfigAPI: os testes usam um token
     fixo de pouca variedade, que este caminho recusa se for copiado para o .env.
@@ -288,7 +317,9 @@ def carregar_api(caminho: Path = CAMINHO_ENV) -> ConfigAPI:
     if not token:
         raise ConfigInvalida("falta no .env: API_TOKEN")
     return ConfigAPI(
-        token=_token_forte(token), senha_painel=valores.get("PAINEL_SENHA") or None
+        token=_token_forte(token),
+        senha_painel=valores.get("PAINEL_SENHA") or None,
+        segredo_painel=valores.get("PAINEL_SEGREDO") or None,
     )
 
 

@@ -8,7 +8,12 @@ from unittest import mock
 
 from ops_report import arquivos, generator, validation
 from ops_report.models import Rejeicao
-from ops_report.validation import ArquivoInvalido, FalhaTecnica, validar_csv
+from ops_report.validation import (
+    ArquivoInvalido,
+    FalhaTecnica,
+    validar_conteudo,
+    validar_csv,
+)
 from tests.apoio import limite_de_tempo, stat_falso
 
 HOJE = date(2026, 12, 17)
@@ -309,6 +314,111 @@ class TesteArquivo(ComArquivo):
         with mock.patch.object(validation, "MAX_LINHAS_CSV", 1):
             resultado = validar_csv(self.gravar(conteudo), HOJE)
         self.assertEqual(len(resultado.validas), 1)
+
+
+class TesteConteudoNaMemoria(ComArquivo):
+    """O navegador (validar_conteudo) e a CLI (validar_csv) seguem um contrato só."""
+
+    def resultado(self, validar, entrada):
+        try:
+            return validar(entrada, HOJE)
+        except ArquivoInvalido as erro:
+            return str(erro)
+
+    def assertIguais(self, conteudo: bytes):
+        pelo_arquivo = self.resultado(validar_csv, self.gravar(conteudo))
+        self.assertEqual(self.resultado(validar_conteudo, conteudo), pelo_arquivo)
+        return pelo_arquivo
+
+    def test_arquivo_recusado_da_o_mesmo_erro_nos_dois_caminhos(self):
+        uma = linha() + "\n"
+        for nome, cabecalho in {
+            "vazio": "",
+            "coluna repetida": CABECALHO.replace("data", "id"),
+            "coluna a mais": CABECALHO + ",extra",
+            "coluna a menos": CABECALHO.rpartition(",")[0],
+            "aspas inválidas": CABECALHO.replace("data", '"da"ta'),
+            "nulo": CABECALHO.replace("data", "da\x00ta"),
+        }.items():
+            with self.subTest(nome):
+                conteudo = f"{cabecalho}\n{uma}".encode()
+                self.assertIsInstance(self.assertIguais(conteudo), str)
+        for nome, conteudo in {
+            "utf-8 inválido no cabeçalho": b"\xff" + CABECALHO.encode(),
+            "utf-16": f"{CABECALHO}\n{uma}".encode("utf-16"),
+        }.items():
+            with self.subTest(nome):
+                self.assertIsInstance(self.assertIguais(conteudo), str)
+
+    def test_linha_com_problema_da_o_mesmo_resultado_nos_dois_caminhos(self):
+        boa = linha(id="2", nf="100000002")
+        for nome, ruim in {
+            "campo extra": linha() + ",extra",
+            "aspas inválidas": '1,"2026-12-01"x,ABC1D23',
+            "aspas abertas até o fim": '1,"2026',
+            "nulo": linha(motorista="Ana\x00Souza"),
+            "utf-8 inválido": linha(motorista="Ana\udcff"),
+            "campo enorme": linha(origem="X" * 200_000),
+            "quebra dentro das aspas": linha(motorista='"Ana\nSouza"'),
+        }.items():
+            for fim in ("\n", "\r\n", "\r"):
+                with self.subTest(nome, fim=fim):
+                    texto = fim.join([CABECALHO, ruim, boa, ""])
+                    conteudo = texto.encode("utf-8", "surrogateescape")
+                    resultado = self.assertIguais(conteudo)
+                    self.assertTrue(resultado.rejeicoes or resultado.falhas)
+                    self.assertNotIn(1, [e.id for e in resultado.validas])
+
+    def test_bom_no_inicio_e_aceito_e_so_um(self):
+        bom = "\ufeff".encode()
+        conteudo = f"{CABECALHO}\n{linha()}\n".encode()
+        self.assertEqual(len(self.assertIguais(bom + conteudo).validas), 1)
+        self.assertIsInstance(self.assertIguais(bom + bom + conteudo), str)
+        # Fora do início é um caractere invisível como outro qualquer.
+        com_bom = conteudo.replace(b"Ana", bom + b"Ana")
+        self.assertEqual(len(self.assertIguais(com_bom).rejeicoes), 1)
+
+    def test_erro_do_arquivo_traz_linha_e_coluna_do_contrato(self):
+        hostil = "<script>alert(1)</script>"
+        for cabecalho, coluna in (
+            ("", "id"),
+            (CABECALHO.replace("data", "id"), "data"),
+            (CABECALHO.replace("placa", hostil), "placa"),
+            (CABECALHO.rpartition(",")[0], "foto_comprovante"),
+            (f"{CABECALHO},{hostil}", None),
+            ('"a"b', None),
+        ):
+            with self.subTest(cabecalho=cabecalho):
+                with self.assertRaises(ArquivoInvalido) as contexto:
+                    validar_conteudo(f"{cabecalho}\n{linha()}".encode(), HOJE)
+                erro = contexto.exception
+                self.assertEqual((erro.linha, erro.coluna), (1, coluna))
+                self.assertNotIn("script", erro.motivo)
+        conteudo = "\n".join([CABECALHO, "x", "", "x"]).encode()
+        with self.assertRaises(ArquivoInvalido) as contexto:
+            validar_conteudo(conteudo, HOJE, max_registros=1)
+        self.assertEqual(
+            (contexto.exception.linha, contexto.exception.coluna), (4, None)
+        )
+
+    def test_teto_conta_registros_e_nao_linhas_fisicas(self):
+        duas_fisicas = [linha(id=str(i), motorista='"Ana\nSouza"') for i in (1, 2)]
+        no_teto = "\n".join([CABECALHO, "", *duas_fisicas, "", ""]).encode()
+        self.assertEqual(
+            validar_conteudo(no_teto, HOJE, max_registros=2).linhas_rejeitadas, 2
+        )
+        for nome, extra in {"linha": linha(id="3"), "malformada": '3,"a"b'}.items():
+            with (
+                self.subTest(nome),
+                self.assertRaisesRegex(ArquivoInvalido, "acima de 2 registros"),
+            ):
+                validar_conteudo(no_teto + extra.encode(), HOJE, max_registros=2)
+
+    def test_teto_padrao_de_registros(self):
+        self.assertEqual(validation.MAX_REGISTROS, 5_000)
+        conteudo = "\n".join([CABECALHO, *["x"] * 5_001]).encode()
+        with self.assertRaisesRegex(ArquivoInvalido, "acima de 5000 registros"):
+            validar_conteudo(conteudo, HOJE)
 
 
 class TesteDadosDoGerador(ComArquivo):

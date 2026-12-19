@@ -955,6 +955,126 @@ def violacoes_so_leitura(arquivo: str, fonte: str) -> list[str]:
     return achados
 
 
+# Do módulo db, o que uma rota pode usar sem que isso seja gravar. O resto conta
+# como gravação: função nova do db já nasce acusada.
+SEM_GRAVAR = LEITURA_DO_BANCO | {
+    "BUSY_TIMEOUT_ENVIO_MS",
+    "BancoInvalido",
+    "CAMPOS_HEALTH",
+    "CONTAGENS",
+    "ConteudoRepetido",
+    "HistoricoCheio",
+    "MAX_EXECUCOES_ENVIO",
+    "RunIdRepetido",
+    "banco_ocupado",
+}
+ROTAS_QUE_GRAVAM = {
+    "web/app.py: POST /reports",
+    "web/envio.py: POST /enviar",
+}
+DECORADORES_DE_ROTA = frozenset({"get", "post", "put", "patch", "delete", "route"})
+GANCHOS = frozenset(
+    {
+        "before_request",
+        "before_app_request",
+        "after_request",
+        "after_app_request",
+        "teardown_request",
+        "teardown_app_request",
+        "errorhandler",
+    }
+)
+FUNCAO = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _corpo_proprio(funcao: ast.AST):
+    """Nós da função sem entrar nas funções definidas dentro dela."""
+    pendentes = list(funcao.body)
+    while pendentes:
+        no = pendentes.pop()
+        if not isinstance(no, FUNCAO):
+            yield no
+            pendentes.extend(ast.iter_child_nodes(no))
+
+
+def _metodos_da_rota(decorador: ast.Call) -> list[str]:
+    if decorador.func.attr != "route":
+        return [decorador.func.attr.upper()]
+    for argumento in decorador.keywords:
+        if argumento.arg == "methods":
+            try:
+                return [metodo.upper() for metodo in ast.literal_eval(argumento.value)]
+            except ValueError:
+                return ["?"]
+    return ["GET"]
+
+
+def rotas_ast_que_gravam(arquivo: str, fonte: str) -> set[str]:
+    """Rotas e ganchos do arquivo que gravam ou aceitam método de escrita.
+
+    Segue as chamadas entre funções do próprio arquivo: uma rota que grave por
+    meio de uma auxiliar também aparece.
+    """
+    arvore = ast.parse(fonte)
+    funcoes = {no.name: no for no in ast.walk(arvore) if isinstance(no, FUNCAO)}
+    gravadores = {
+        apelido.asname or apelido.name
+        for no in ast.walk(arvore)
+        if isinstance(no, ast.ImportFrom) and no.module == "ops_report.web.db"
+        for apelido in no.names
+        if apelido.name not in SEM_GRAVAR
+    }
+
+    def grava(nome: str, vistas: set[str]) -> bool:
+        if nome in vistas:
+            return False
+        vistas.add(nome)
+        for no in _corpo_proprio(funcoes[nome]):
+            if isinstance(no, ast.Attribute):
+                usado = _nome(no)
+                if usado.startswith("db.") and usado[3:] not in SEM_GRAVAR:
+                    return True
+                if usado == "sqlite3.connect" or no.attr.startswith("execute"):
+                    return True
+            elif isinstance(no, ast.Name):
+                if no.id in gravadores or no.id in ("getattr", "db") and _solto(no):
+                    return True
+                if no.id in funcoes and grava(no.id, vistas):
+                    return True
+        return False
+
+    # "db" só pode aparecer como db.alguma_coisa; solto, escaparia da lista.
+    de_atributo = {
+        id(no.value) for no in ast.walk(arvore) if isinstance(no, ast.Attribute)
+    }
+
+    def _solto(no: ast.Name) -> bool:
+        return id(no) not in de_atributo
+
+    achados = set()
+    for no in ast.walk(arvore):
+        if isinstance(no, (ast.Import, ast.ImportFrom)) and any(
+            a.asname and a.name in ("db", "ops_report.web.db") for a in no.names
+        ):
+            achados.add(f"{arquivo}: db com outro nome")
+        if isinstance(no, ast.Attribute) and no.attr == "add_url_rule":
+            achados.add(f"{arquivo}: add_url_rule")
+        if not isinstance(no, FUNCAO):
+            continue
+        for decorador in no.decorator_list:
+            alvo = decorador.func if isinstance(decorador, ast.Call) else decorador
+            if not isinstance(alvo, ast.Attribute):
+                continue
+            if alvo.attr in GANCHOS and grava(no.name, set()):
+                achados.add(f"{arquivo}: {alvo.attr} {no.name}")
+            elif alvo.attr in DECORADORES_DE_ROTA and isinstance(decorador, ast.Call):
+                caminho = ast.literal_eval(decorador.args[0])
+                for metodo in _metodos_da_rota(decorador):
+                    if metodo not in METODOS_DE_LEITURA or grava(no.name, set()):
+                        achados.add(f"{arquivo}: {metodo} {caminho}")
+    return achados
+
+
 def _existe_no_git(commit: str, arquivo: str) -> bool:
     resultado = subprocess.run(  # nosec B603 B607
         ["git", "cat-file", "-e", f"{commit}:{arquivo}"],
@@ -1683,10 +1803,63 @@ class TestePainelSoLe(unittest.TestCase):
         )
 
 
-class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
-    """Sem rota de escrita, CSRF não se aplica ao painel (ver AGENTS.md)."""
+class TesteSoDuasRotasGravam(unittest.TestCase):
+    def test_allowlist_das_rotas_que_gravam(self):
+        achados = set()
+        for caminho in sorted((PACOTE / "web").glob("*.py")):
+            achados |= rotas_ast_que_gravam(
+                f"web/{caminho.name}", caminho.read_text("utf-8")
+            )
+        self.assertEqual(achados, ROTAS_QUE_GRAVAM)
 
-    def test_rotas_do_painel_so_aceitam_get_head_e_options(self):
+    def test_mapa_de_rotas_do_app_so_tem_essas_duas(self):
+        from tests.test_web_painel import BasePainel
+
+        base = BasePainel()
+        base.setUp()
+        self.addCleanup(base.doCleanups)
+        gravam = {
+            (regra.rule, metodo)
+            for regra in base.app.url_map.iter_rules()
+            for metodo in regra.methods - METODOS_DE_LEITURA
+        }
+        self.assertEqual(gravam, {("/v1/reports", "POST"), ("/painel/enviar", "POST")})
+
+    def test_rota_nova_que_grave_e_acusada(self):
+        for fonte, esperado in (
+            ("@p.post('/x')\ndef a(): pass", "POST /x"),
+            ("@p.delete('/x')\ndef a(): pass", "DELETE /x"),
+            ("@p.route('/x', methods=['GET', 'put'])\ndef a(): pass", "PUT /x"),
+            ("@p.route('/x', methods=M)\ndef a(): pass", "? /x"),
+            ("@p.get('/x')\ndef a(): db.gravar_envio(c)", "GET /x"),
+            ("@p.route('/x')\ndef a(): db.conectar(b)", "GET /x"),
+            ("@p.get('/x')\ndef a(): c.execute('DELETE FROM runs')", "GET /x"),
+            ("@p.get('/x')\ndef a(): sqlite3.connect('x')", "GET /x"),
+            ("@p.get('/x')\ndef a(): b()\ndef b(): db.migrar(c)", "GET /x"),
+            ("@p.get('/x')\ndef a(): getattr(db, 'migrar')(c)", "GET /x"),
+            ("@p.get('/x')\ndef a():\n    outro = db\n    outro.migrar(c)", "GET /x"),
+            (
+                "from ops_report.web.db import migrar as m\n"
+                "@p.get('/x')\ndef a(): m(c)",
+                "GET /x",
+            ),
+            ("@p.before_request\ndef a(): db.migrar(c)", "before_request a"),
+            ("p.add_url_rule('/x', view_func=a)", "add_url_rule"),
+            ("from ops_report.web import db as banco", "db com outro nome"),
+            ("import ops_report.web.db as banco", "db com outro nome"),
+        ):
+            with self.subTest(fonte=fonte):
+                self.assertEqual(
+                    rotas_ast_que_gravam("x.py", fonte), {f"x.py: {esperado}"}
+                )
+        leitura = "@p.get('/x')\ndef a(): b()\ndef b(): db.listar_execucoes(c, 1, 0)"
+        self.assertEqual(rotas_ast_que_gravam("x.py", leitura), set())
+
+
+class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
+    """Só o envio de CSV aceita POST, e ele tem proteção própria contra CSRF."""
+
+    def test_rotas_do_painel_so_aceitam_leitura_menos_o_envio(self):
         from tests.test_web_painel import BasePainel
 
         base = BasePainel()
@@ -1697,12 +1870,13 @@ class TestePainelSoComMetodosDeLeitura(unittest.TestCase):
             {
                 "/painel/",
                 "/painel/sair",
+                "/painel/enviar",
                 "/painel/execucoes/<run_id>",
                 "/painel/execucoes/<run_id>/pdf",
                 "/painel/static/<path:filename>",
             },
         )
-        self.assertEqual(rotas_que_gravam(base.app), [])
+        self.assertEqual(rotas_que_gravam(base.app), ["/painel/enviar: POST"])
 
     def test_rota_que_grava_e_acusada(self):
         from flask import Flask

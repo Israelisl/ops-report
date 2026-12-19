@@ -371,6 +371,7 @@ class TestCarregarApi(BaseEnv):
 
 
 SENHA_PAINEL = "cavalo-correto-bateria-grampo"
+SEGREDO_PAINEL = "-".join(("assina", "formulario", "de-envio", "csv-2026", "qxz"))
 
 
 class TestSenhaDoPainel(BaseEnv):
@@ -379,7 +380,9 @@ class TestSenhaDoPainel(BaseEnv):
         self.token = secrets.token_urlsafe(32)
 
     def carregar(self, linha: str) -> ConfigAPI:
-        self.gravar(f"API_TOKEN={self.token}\n{linha}\n")
+        self.gravar(
+            f"API_TOKEN={self.token}\nPAINEL_SEGREDO={SEGREDO_PAINEL}\n{linha}\n"
+        )
         return carregar_api(self.env)
 
     def falha(self, linha: str) -> str:
@@ -454,8 +457,56 @@ class TestSenhaDoPainel(BaseEnv):
             ConfigAPI(token=TOKEN, senha_painel=b"bytes-nao-sao-senha-valida")
 
     def test_senha_nao_aparece_no_repr(self):
-        config = ConfigAPI(token=TOKEN, senha_painel=SENHA_PAINEL)
+        config = ConfigAPI(
+            token=TOKEN, senha_painel=SENHA_PAINEL, segredo_painel=SEGREDO_PAINEL
+        )
         self.assertNotIn(SENHA_PAINEL, repr(config))
+        self.assertNotIn(SEGREDO_PAINEL, repr(config))
+
+
+class TestSegredoDoPainel(BaseEnv):
+    def setUp(self):
+        super().setUp()
+        self.token = secrets.token_urlsafe(32)
+
+    def carregar(self, linha: str) -> ConfigAPI:
+        self.gravar(f"API_TOKEN={self.token}\nPAINEL_SENHA={SENHA_PAINEL}\n{linha}\n")
+        return carregar_api(self.env)
+
+    def test_le_o_segredo_gerado_pelo_comando_do_exemplo(self):
+        segredo = secrets.token_urlsafe(32)
+        config = self.carregar(f"PAINEL_SEGREDO={segredo}")
+        self.assertEqual(config.segredo_painel, segredo)
+
+    def test_painel_ligado_sem_segredo_ou_com_segredo_ruim_impede_a_partida(self):
+        for linha in (
+            "",
+            "PAINEL_SEGREDO=",
+            "PAINEL_SEGREDO=curto",
+            "PAINEL_SEGREDO=" + "ab" * 20,
+            "PAINEL_SEGREDO=" + "\u00e9" * 40,
+            f"PAINEL_SEGREDO={SEGREDO_PAINEL} x",
+            f"PAINEL_SEGREDO={self.token}",
+        ):
+            with self.subTest(linha=linha):
+                with self.assertRaises(ConfigInvalida) as contexto:
+                    self.carregar(linha)
+                mensagem = str(contexto.exception)
+                self.assertIn("PAINEL_SEGREDO", mensagem)
+                if valor := linha.partition("=")[2]:
+                    self.assertNotIn(valor, mensagem)
+
+    def test_segredo_igual_a_senha_e_recusado(self):
+        senha = secrets.token_urlsafe(32)
+        with self.assertRaisesRegex(ConfigInvalida, "PAINEL_SEGREDO não pode repetir"):
+            ConfigAPI(token=TOKEN, senha_painel=senha, segredo_painel=senha)
+
+    def test_sem_painel_o_segredo_nao_e_exigido(self):
+        self.assertIsNone(ConfigAPI(token=TOKEN).segredo_painel)
+
+    def test_origem_vem_da_porta_configurada(self):
+        config = ConfigAPI(token=TOKEN, porta=8080)
+        self.assertEqual(config.origem, "http://127.0.0.1:8080")
 
 
 class TestCarregarClienteApi(BaseEnv):

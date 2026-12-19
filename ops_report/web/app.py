@@ -24,6 +24,7 @@ from ops_report import dono
 from ops_report.config import ConfigAPI
 from ops_report.models import FORMATO_HORARIO_UTC
 from ops_report.web import db
+from ops_report.web.envio import registrar_envio
 from ops_report.web.painel import conta_no_limite_de_401, criar_painel, pagina_de_erro
 from ops_report.web.relatorio import RelatorioInvalido, validar_relatorio
 
@@ -62,6 +63,15 @@ CSP_PAINEL = (
     "script-src 'self'; object-src 'none'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'none'"
 )
+# A página do formulário de envio muda dois cabeçalhos e nada mais. Com
+# no-referrer o navegador manda "Origin: null" no próprio formulário, e o
+# envio exige o Origin; same-origin segue sem contar nada a outro site.
+CABECALHOS_DO_ENVIO = {
+    "Content-Security-Policy": CSP_PAINEL.replace(
+        "form-action 'none'", "form-action 'self'"
+    ),
+    "Referrer-Policy": "same-origin",
+}
 
 
 def _erro(codigo: int) -> tuple[Response, int]:
@@ -230,6 +240,8 @@ def create_app(config: ConfigAPI) -> Flask:
         resposta.headers.update(CABECALHOS)
         if _no_painel():
             resposta.headers["Content-Security-Policy"] = CSP_PAINEL
+        if g.get("formulario_de_envio", False):
+            resposta.headers.update(CABECALHOS_DO_ENVIO)
         return resposta
 
     painel_ligado = config.senha_painel is not None
@@ -280,6 +292,7 @@ def create_app(config: ConfigAPI) -> Flask:
     app.register_blueprint(v1)
     if config.senha_painel is not None:
         painel = criar_painel(config, limiter)
+        registrar_envio(painel, config, limiter)
         limiter.limit(
             config.limite_401_painel,
             deduct_when=conta_no_limite_de_401,

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% set atual = "enviar" %}
+{% block titulo %}{% if mensagem %}Erro: {% endif %}Enviar CSV{% endblock %}
+{% block script %}<script src="{{ url_for('painel.static', filename='js/envio.js') }}"></script>{% endblock %}
+{% block conteudo %}
+<h1>Enviar CSV</h1>
+<p class="apresentacao">O arquivo é validado com as mesmas regras da execução diária, e o resultado entra no histórico.</p>
+{% if mensagem %}
+<p class="aviso-limite envio-erro" role="alert">{{ mensagem }}{% if original %} <a href="{{ url_for('painel.detalhe', run_id=original) }}">Abrir a execução original</a>{% endif %}</p>
+{% endif %}
+<form class="envio" id="envio" method="post" action="{{ url_for('painel.enviar') }}" enctype="multipart/form-data">
+<input type="hidden" name="token" value="{{ token }}">
+<label for="arquivo">Arquivo CSV</label>
+<input type="file" id="arquivo" name="arquivo" accept=".csv,text/csv" aria-describedby="envio-regras" required>
+<button type="submit" class="botao" id="envio-botao">Enviar</button>
+</form>
+<div id="envio-regras" class="secundario">
+<p>Até 1 MiB e {{ max_registros|milhar }} registros, em UTF-8, com o cabeçalho:</p>
+<pre class="mono envio-cabecalho"><code>{{ colunas|join(",") }}</code></pre>
+<p>O nome do arquivo usa só letras sem acento, números, hífen e sublinhado. As fotos não são conferidas, e nenhum e-mail é enviado.</p>
+</div>
+{% endblock %}

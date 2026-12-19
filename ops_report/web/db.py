@@ -13,8 +13,12 @@ from pathlib import Path
 from ops_report.arquivos import MODO_DATA, abrir_pasta, preparar_arquivo_privado
 from ops_report.models import exibir_arquivo
 
-VERSAO_SCHEMA = 2
+VERSAO_SCHEMA = 3
 BUSY_TIMEOUT_MS = 5000
+# Envio pelo painel: quem espera é uma pessoa, e cada espera segura uma thread.
+BUSY_TIMEOUT_ENVIO_MS = 1000
+# Teto do histórico para o envio pelo painel, contando toda execução gravada.
+MAX_EXECUCOES_ENVIO = 200
 MAX_LIMITE = 100
 # Grupos (campo, motivo) mostrados no detalhe; os totais contam todos.
 MAX_GRUPOS = 50
@@ -82,14 +86,22 @@ ALTER TABLE runs ADD COLUMN arquivo TEXT;
 PRAGMA user_version = 2;
 COMMIT;
 """,
+    # Só o envio pelo painel grava o hash; NULL não conta como repetido.
+    3: """
+BEGIN;
+ALTER TABLE runs ADD COLUMN hash_conteudo TEXT;
+CREATE UNIQUE INDEX idx_runs_hash_conteudo ON runs (hash_conteudo);
+PRAGMA user_version = 3;
+COMMIT;
+""",
 }
 
 SQL_INSERIR_RUN = """
 INSERT INTO runs (
     run_id, inicio, fim, status, entregas, validas, rejeitadas,
     falhas_tecnicas, fotos_processadas, fotos_rejeitadas, avisos, health,
-    recebido_em, arquivo
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    recebido_em, arquivo, hash_conteudo
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 SQL_INSERIR_REJEICAO = """
 INSERT INTO rejections (run_id, linha, campo, valor, motivo) VALUES (?, ?, ?, ?, ?)
@@ -177,17 +189,34 @@ class RunIdRepetido(Exception):
     """Já existe execução gravada com este run_id."""
 
 
-def conectar(caminho: Path) -> sqlite3.Connection:
+class ConteudoRepetido(Exception):
+    """Este conteúdo já foi enviado; run_id é o da execução original."""
+
+    def __init__(self, run_id: str) -> None:
+        super().__init__("conteúdo já enviado")
+        self.run_id = run_id
+
+
+class HistoricoCheio(Exception):
+    """O histórico chegou a MAX_EXECUCOES_ENVIO."""
+
+
+def banco_ocupado(erro: sqlite3.Error) -> bool:
+    """Outra conexão segurou o banco além do busy_timeout."""
+    # O byte baixo é o código principal; o resto detalha a variante.
+    codigo = getattr(erro, "sqlite_errorcode", 0) & 0xFF
+    return codigo in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def conectar(caminho: Path, espera_ms: int = BUSY_TIMEOUT_MS) -> sqlite3.Connection:
     """Abre o banco existente (mode=rw: nunca cria um arquivo novo pelo caminho).
 
     autocommit=True deixa as transações explícitas (BEGIN/COMMIT) em quem grava.
+    O timeout do connect é o busy_timeout da conexão.
     """
     uri = f"{caminho.absolute().as_uri()}?mode=rw"
-    conexao = sqlite3.connect(
-        uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000, autocommit=True
-    )
+    conexao = sqlite3.connect(uri, uri=True, timeout=espera_ms / 1000, autocommit=True)
     try:
-        conexao.execute("PRAGMA busy_timeout = 5000")
         conexao.execute("PRAGMA foreign_keys = ON")
         conexao.execute("PRAGMA journal_mode = WAL")
     except BaseException:
@@ -220,13 +249,15 @@ def _autorizar_gravacao(
     return _autorizar_leitura(acao, arg1, arg2, banco, gatilho)
 
 
-def conectar_gravacao(caminho: Path) -> sqlite3.Connection:
-    """A conexão do POST da API: só acrescenta execuções, nunca altera nem apaga.
+def conectar_gravacao(
+    caminho: Path, espera_ms: int = BUSY_TIMEOUT_MS
+) -> sqlite3.Connection:
+    """A conexão dos dois POST: só acrescenta execuções, nunca altera nem apaga.
 
     conectar() continua sem autorizador para a migração e a demonstração, que
     criam tabelas e apagam linhas.
     """
-    conexao = conectar(caminho)
+    conexao = conectar(caminho, espera_ms)
     conexao.set_authorizer(_autorizar_gravacao)
     return conexao
 
@@ -283,7 +314,12 @@ def preparar_banco(caminho: Path) -> None:
         migrar(conexao)
 
 
-def _inserir(conexao: sqlite3.Connection, relatorio: dict, recebido_em: str) -> None:
+def _inserir(
+    conexao: sqlite3.Connection,
+    relatorio: dict,
+    recebido_em: str,
+    hash_conteudo: str | None = None,
+) -> None:
     """Insere a execução e as rejeições; a transação é de quem chama."""
     contagens = relatorio["contagens"]
     health = relatorio["health"]
@@ -297,6 +333,7 @@ def _inserir(conexao: sqlite3.Connection, relatorio: dict, recebido_em: str) -> 
         None if health is None else json.dumps(health),
         recebido_em,
         relatorio["arquivo"],
+        hash_conteudo,
     )
     linhas_rejeicao = [
         (relatorio["run_id"], r["linha"], r["campo"], r["valor"], r["motivo"])
@@ -323,6 +360,32 @@ def gravar_relatorio(
         if existe:
             raise RunIdRepetido("run_id já registrado")
         _inserir(conexao, relatorio, recebido_em)
+        conexao.execute("COMMIT")
+    except BaseException:
+        _desfazer(conexao)
+        raise
+
+
+def gravar_envio(
+    conexao: sqlite3.Connection, relatorio: dict, recebido_em: str, hash_conteudo: str
+) -> None:
+    """Grava a execução enviada pelo painel, sem repetir nem passar do teto.
+
+    BEGIN IMMEDIATE reserva a escrita antes das duas consultas: nenhuma outra
+    gravação entra entre a contagem e o INSERT. O índice único do hash é a
+    última barreira, e vale até para um processo que não passe por aqui.
+    """
+    conexao.execute("BEGIN IMMEDIATE")
+    try:
+        original = conexao.execute(
+            "SELECT run_id FROM runs WHERE hash_conteudo = ?", (hash_conteudo,)
+        ).fetchone()
+        if original:
+            raise ConteudoRepetido(original["run_id"])
+        total = conexao.execute("SELECT COUNT(*) AS total FROM runs").fetchone()
+        if total["total"] >= MAX_EXECUCOES_ENVIO:
+            raise HistoricoCheio("histórico no teto de execuções")
+        _inserir(conexao, relatorio, recebido_em, hash_conteudo)
         conexao.execute("COMMIT")
     except BaseException:
         _desfazer(conexao)

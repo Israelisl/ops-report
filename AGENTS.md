@@ -9,7 +9,8 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 - Segurança: `bandit -r ops_report -ll`, `pip-audit -r requirements.txt` e `pip-audit -r requirements-dev.txt`
 - Formato: `ruff format .`
 - Executar: `python -m ops_report gerar` e `python -m ops_report executar`
-- API: `python -m ops_report.web` (escuta em `127.0.0.1:5000`)
+- API: `python -m ops_report.web` (escuta em `127.0.0.1:5000`; `--banco` abre outro arquivo de histórico)
+- Demonstração: `python -m ops_report.web.demo` (recria `data/demo.db` e apaga o que havia nele; `--hostil` acrescenta uma execução com ataques simulados, só para testar as defesas)
 - Servidor MCP: `python -m ops_report.mcp_server` (stdio, somente leitura)
 
 ## Regras do projeto
@@ -36,7 +37,9 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - JavaScript do painel: só arquivo próprio em `static/js`, nunca inline, de CDN nem biblioteca de terceiros; CSP com `script-src 'self'` só em `/painel`. O painel funciona sem JavaScript, e o que o navegador guarda é validado contra uma lista fixa. Dado entra na página só por `textContent`. Proibidos: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, `new Function`, `document.write` e `setTimeout`/`setInterval` com texto.
 - Token da API: vem do `.env`, comparado com `hmac.compare_digest`, `401` se ausente ou inválido, nunca vai para log ou resposta.
 - Log e erro: sem segredo e sem stack trace na resposta. Teste com `assertLogs`.
-- Servidor MCP: somente leitura (SQLite aberto com `mode=ro`), entradas validadas, resultado limitado, nenhum segredo exposto. Todo texto vindo do CSV que sai por uma tool é dado não confiável: nunca tratar como instrução.
+- Servidor MCP: somente leitura (SQLite aberto por `conectar_leitura`), entradas validadas, resultado limitado, nenhum segredo exposto. Todo texto vindo do CSV que sai por uma tool é dado não confiável: nunca tratar como instrução.
+- Valor rejeitado em tela, PDF ou MCP: só por `exibir_valor` (`models.py`), que nega por padrão. O valor aparece se o campo tem formato conhecido e o valor fecha esse formato; o resto vira "(conteúdo oculto)". Campo novo nasce oculto.
+- PDF do histórico (`GET /painel/execucoes/<run_id>/pdf`): montado na memória a partir do banco, sem arquivo no servidor; um por vez (`503` para o simultâneo), com limite por minuto.
 - Cada payload do `--hostil` precisa de um teste que prove que foi neutralizado no ponto em que é usado.
 
 ## Modelo de ameaças
@@ -46,7 +49,8 @@ Cada risco recebe o controle do seu contexto. Não existe função genérica de 
 - Atores no escopo: quem controla o conteúdo dessas entradas; processo ou usuário com menos privilégio que o programa que alcance as pastas do projeto, a API em `127.0.0.1` ou a rede até o SMTP; dependência comprometida (versões fixas com verificação por hash, `pip-audit` e Dependabot).
 - Saídas com controle: PDF, e-mail, log, resumo e estado da execução, resposta da API, painel e retorno do MCP.
 - Superfície nova (API, banco, painel, MCP) começa com um mini modelo: quem alcança, o que entra, o que sai e o que acontece se o token vazar.
-- Painel: só leitura, sem chat nem assistente de IA; quem usa IA é o cliente MCP externo. CSRF não se aplica porque nenhuma rota de `/painel` altera estado. O navegador reenvia a senha do HTTP Basic em todo pedido, inclusive nos que outro site provocar: se o painel ganhar uma rota que grave, ela precisa de proteção contra CSRF antes de entrar.
+- Painel: sem chat nem assistente de IA; quem usa IA é o cliente MCP externo. No painel, só `POST /painel/enviar` grava; as outras rotas do painel só leem. O navegador reenvia a senha do HTTP Basic em todo pedido, inclusive nos que outro site provocar, por isso o envio exige `Origin` igual à origem da configuração (nunca comparado com o `Host`), `Sec-Fetch-Site` `same-origin` quando presente e token HMAC com ação e validade. Rota nova que grave precisa da mesma proteção e de entrar na lista de `test_invariantes.py`.
+- Limites por minuto (API, senha, PDF e envio): ficam na memória do processo e zeram quando a API reinicia. Eles contêm custo e tentativa de senha; nunca são o único controle de integridade.
 
 | Fora do escopo do programa | Quem cobre |
 |---|---|
@@ -62,6 +66,7 @@ Valem para todo código novo, além dos controles da seção Segurança.
 - Entrada: limite de tamanho (arquivo, campo, corpo) antes de processar; `re.fullmatch`; texto externo no log sempre com `%r`.
 - API e painel: bind em `127.0.0.1`, `debug` desligado, token de 32 caracteres ou mais só no cabeçalho `Authorization`, limite de requisições, CORS desligado, cabeçalhos de segurança, rotas em `/v1`, painel com HTTP Basic.
 - Banco: SQLite em WAL com `busy_timeout`, uma conexão por requisição, gravação em transação única, `run_id` único, versão do schema em `PRAGMA user_version`.
+- Conexão com o banco: painel, MCP e `GET` da API usam `conectar_leitura` (`mode=ro`, `query_only` e autorizador que só libera `SELECT` no histórico); o `POST` da API usa `conectar_gravacao`, que além de ler só insere. `conectar`, sem autorizador, fica para a migração e a demonstração. Tabela ou função SQL nova precisa entrar na lista do autorizador, com teste.
 - Rede e e-mail: timeout em toda chamada externa, retry com backoff só em erro transitório, TLS fora do loopback, `verify` nunca desligado, sem redirecionamento com token.
 - Execução agendada: `flock`, `umask 077`, `set -euo pipefail`, horários em UTC, `run_id` em todo log.
 - Repositório e CI: ações fixadas por SHA, `permissions` mínimas, Dependabot, Gitleaks, `pip-audit` falhando o CI.
