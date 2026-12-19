@@ -5,7 +5,6 @@ import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
-from urllib.parse import urlencode
 
 RAIZ = Path(__file__).resolve().parent.parent
 PACOTE = RAIZ / "ops_report"
@@ -1680,6 +1679,8 @@ class TestePainelRenderizado(unittest.TestCase):
         )
 
     def paginas(self):
+        from ops_report.web.painel import codigo_do_grupo
+
         detalhe = f"/painel/execucoes/{self.run}"
         return (
             "/painel/",
@@ -1687,7 +1688,8 @@ class TestePainelRenderizado(unittest.TestCase):
             "/painel/?status=%3Cscript%3E",
             detalhe,
             f"{detalhe}?pagina=1",
-            f"{detalhe}?{urlencode({'campo': 'placa', 'motivo': HOSTIS[0]})}",
+            f"{detalhe}?grupo={codigo_do_grupo('placa', HOSTIS[0])}",
+            f"{detalhe}?grupo=%3Cscript%3E",
             f"{detalhe}?campo=%3Cscript%3E&motivo=%3Cscript%3E",
             "/painel/nada",
         )

@@ -424,6 +424,17 @@ class TestGruposNoDetalhe(BasePainel):
     def grupos(self, html: str) -> str:
         return html.split('<ul class="grupos"', 1)[1].split("</ul>")[0]
 
+    def codigo(self, campo: str, motivo: str) -> str:
+        return hashlib.sha256(f"{campo}\0{motivo}".encode()).hexdigest()[:8]
+
+    def test_codigo_do_grupo_tem_8_hex_e_separa_campo_de_motivo(self):
+        codigo = painel.codigo_do_grupo("placa", "formato inválido")
+        self.assertEqual(codigo, self.codigo("placa", "formato inválido"))
+        self.assertRegex(codigo, r"\A[0-9a-f]{8}\Z")
+        self.assertNotEqual(
+            painel.codigo_do_grupo("ab", "c"), painel.codigo_do_grupo("a", "bc")
+        )
+
     def test_grupos_por_campo_e_motivo_com_contagem_como_links(self):
         self.rejeicoes(("data", "data futura", 1), ("placa", "formato inválido", 3))
         grupos = self.grupos(self.html())
@@ -435,7 +446,7 @@ class TestGruposNoDetalhe(BasePainel):
             grupos,
         )
         self.assertIn(
-            f'<a class="grupo" href="{DETALHE}?campo=placa&amp;motivo=formato+inv%C3%A1lido#tabela-rejeicoes">'
+            f'<a class="grupo" href="{DETALHE}?grupo={self.codigo("placa", "formato inválido")}#tabela-rejeicoes">'
             '<span class="grupo-campo mono">placa</span> '
             '<span class="grupo-motivo">formato inválido</span> '
             '<span class="chip-contagem">3</span></a>',
@@ -448,7 +459,7 @@ class TestGruposNoDetalhe(BasePainel):
             '<span class="chip-contagem">3</span>',
             grupos,
         )
-        self.assertLess(grupos.index("campo=placa"), grupos.index("campo=data"))
+        self.assertLess(grupos.index(">placa<"), grupos.index(">data<"))
 
     def tabela(self, html: str) -> str:
         return html.split("<tbody>", 1)[1].split("</tbody>")[0]
@@ -459,7 +470,7 @@ class TestGruposNoDetalhe(BasePainel):
             ("foto", "foto obrigatória", 3),
             ("placa", "formato inválido", 2),
         )
-        html = self.html(campo="foto", motivo="foto obrigatória")
+        html = self.html(grupo=self.codigo("foto", "foto obrigatória"))
         tabela, grupos = self.tabela(html), self.grupos(html)
         self.assertEqual(tabela.count("<tr>"), 3)
         self.assertNotIn("formato inválido", tabela)
@@ -470,32 +481,36 @@ class TestGruposNoDetalhe(BasePainel):
         self.assertIn("foto obrigatória", atual)
         # A contagem do grupo é a mesma da tabela.
         self.assertIn('<span class="chip-contagem">3</span>', atual)
-        # "Todos os campos" limpa os dois parâmetros.
+        # "Todos os campos" limpa o filtro.
         self.assertIn(f'<a class="grupo" href="{DETALHE}#tabela-rejeicoes">', grupos)
 
-    def test_par_invalido_ou_incompleto_mostra_todos_e_nao_volta_no_html(self):
+    def test_grupo_invalido_ou_link_antigo_mostra_todos_e_nao_volta_no_html(self):
         self.rejeicoes(("placa", "formato inválido", 2), ("data", "data futura", 1))
         self.rejeicoes(
             ("nf", "NF duplicada no lote", 1), run="20261218T100001Z-0123abcd"
         )
+        certo = self.codigo("placa", "formato inválido")
         hostis = (XSS, "'; DROP TABLE runs;--", "pla\u202eca", "p" * 5000)
         casos = [
+            {"grupo": ""},
+            {"grupo": "00000000"},
+            # Existem, mas em outra execução ou não juntos.
+            {"grupo": self.codigo("nf", "NF duplicada no lote")},
+            {"grupo": self.codigo("placa", "data futura")},
+            # Só o código exato vale.
+            {"grupo": certo.upper()},
+            {"grupo": certo[:7]},
+            {"grupo": certo + "0"},
+            {"grupo": certo + "\n"},
+            {"grupo": certo + "\u202e"},
+            {"grupo": certo * 1000},
+            # Links antigos, com o texto do campo e do motivo.
+            {"campo": "placa", "motivo": "formato inválido"},
             {"campo": "placa"},
             {"motivo": "formato inválido"},
-            {"campo": "placa", "motivo": ""},
-            {"campo": "", "motivo": ""},
-            # Os dois existem, mas não juntos.
-            {"campo": "placa", "motivo": "data futura"},
-            {"campo": "nf", "motivo": "NF duplicada no lote"},
-            {"campo": "PLACA", "motivo": "formato inválido"},
-            {"campo": "placa ", "motivo": "formato inválido"},
         ]
         for hostil in hostis:
-            casos += [
-                {"campo": hostil, "motivo": "formato inválido"},
-                {"campo": "placa", "motivo": hostil},
-                {"campo": hostil, "motivo": hostil},
-            ]
+            casos += [{"grupo": hostil}, {"campo": hostil, "motivo": hostil}]
         sem_filtro = self.html()
         for caso in casos:
             with self.subTest(caso={k: ascii(v[:20]) for k, v in caso.items()}):
@@ -505,30 +520,31 @@ class TestGruposNoDetalhe(BasePainel):
             total = conexao.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
         self.assertEqual(total, 2)
 
-    def test_paginacao_mantem_campo_e_motivo(self):
+    def test_paginacao_mantem_o_grupo(self):
         self.rejeicoes(
             ("placa", "m", REJEICOES_POR_PAGINA + 3),
             ("placa", "n", 4),
             ("data", "m", 5),
         )
-        primeira = self.html(campo="placa", motivo="m")
+        codigo = self.codigo("placa", "m")
+        primeira = self.html(grupo=codigo)
         proxima = re.search(r'<a href="([^"]+)" rel="next">', primeira).group(1)
         self.assertEqual(
             sorted(urlsplit(proxima.replace("&amp;", "&")).query.split("&")),
-            ["campo=placa", "motivo=m", "pagina=2"],
+            [f"grupo={codigo}", "pagina=2"],
         )
-        segunda = self.html(campo="placa", motivo="m", pagina="2")
+        segunda = self.html(grupo=codigo, pagina="2")
         self.assertEqual(self.tabela(segunda).count("<tr>"), 3)
         anterior = re.search(r'<a href="([^"]+)" rel="prev">', segunda).group(1)
         self.assertEqual(
             sorted(urlsplit(anterior.replace("&amp;", "&")).query.split("&")),
-            ["campo=placa", "motivo=m", "pagina=1"],
+            [f"grupo={codigo}", "pagina=1"],
         )
 
     def test_limite_da_lista_vale_para_o_total_mesmo_com_filtro(self):
         self.rejeicoes(("placa", "m", MAX_REJEICOES - 1), ("data", "m", 1))
         self.assertIn(
-            "Lista limitada a 1000 rejeições", self.html(campo="data", motivo="m")
+            "Lista limitada a 1000 rejeições", self.html(grupo=self.codigo("data", "m"))
         )
 
     def test_grupos_acima_do_teto_viram_resumo_do_que_ficou_de_fora(self):
@@ -541,10 +557,10 @@ class TestGruposNoDetalhe(BasePainel):
         longo = "x" * (MAX_CAMPO + 1)
         self.rejeicoes((longo, "m", 1), ("placa", "m", 1))
         html = self.html()
-        self.assertNotIn(f"campo={longo}", html)
+        self.assertNotIn(self.codigo(longo, "m"), html)
         self.assertIn('<span class="grupo grupo-sem-link">', html)
         self.assertEqual(
-            self.tabela(self.html(campo=longo, motivo="m")).count("<tr>"), 2
+            self.tabela(self.html(grupo=self.codigo(longo, "m"))).count("<tr>"), 2
         )
 
     def test_motivo_longo_gravado_direto_nao_vira_link_nem_filtro(self):
@@ -552,18 +568,18 @@ class TestGruposNoDetalhe(BasePainel):
         self.rejeicoes(("placa", "m", 1))
         with contextlib.closing(db.conectar(self.banco)) as conexao:
             conexao.execute("UPDATE rejections SET motivo = ?", (longo,))
-        html = self.html(campo="placa", motivo=longo)
+        html = self.html(grupo=self.codigo("placa", longo))
         self.assertIn('<span class="grupo grupo-sem-link">', html)
         self.assertNotIn(longo, html)
         self.assertNotIn("no campo placa", html)
 
-    def test_campo_hostil_gravado_direto_sai_escapado_e_codificado(self):
+    def test_campo_hostil_gravado_direto_sai_escapado_e_fora_do_link(self):
         self.rejeicoes((XSS, XSS, 1))
         html = self.html()
         self.assertNotIn("<script>alert", html)
-        self.assertIn("campo=%3Cscript%3Ealert%281%29%3C%2Fscript%3E", html)
-        self.assertIn("motivo=%3Cscript%3Ealert%281%29%3C%2Fscript%3E", html)
-        filtrado = self.html(campo=XSS, motivo=XSS)
+        self.assertNotIn("%3Cscript", html)
+        self.assertIn(f"?grupo={self.codigo(XSS, XSS)}#tabela-rejeicoes", html)
+        filtrado = self.html(grupo=self.codigo(XSS, XSS))
         self.assertNotIn("<script>alert", filtrado)
         escapado = "&lt;script&gt;alert(1)&lt;/script&gt;"
         self.assertIn(f"1 rejeição no campo {escapado}, motivo {escapado},", filtrado)
@@ -579,7 +595,7 @@ class TestGruposNoDetalhe(BasePainel):
             return conexao
 
         with mock.patch.object(db, "conectar", conectar_rastreado):
-            self.html(campo="data", motivo="m")
+            self.html(grupo=self.codigo("data", "m"))
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
         self.assertLessEqual(len(selects), 2, selects)
 
@@ -667,6 +683,10 @@ class TestPaginasNaoAlteramOBanco(BasePainel):
             ("/painel/?status=falha", 200),
             ("/painel/?pagina=2", 404),
             (DETALHE, 200),
+            (
+                f"{DETALHE}?grupo={painel.codigo_do_grupo('placa', 'placa inválida')}",
+                200,
+            ),
             (f"{DETALHE}?campo=placa&motivo=placa+inv%C3%A1lida", 200),
             (f"/painel/execucoes/{run_id(9)}", 404),
             ("/painel/static/css/painel.css", 200),
