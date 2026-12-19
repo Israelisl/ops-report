@@ -36,7 +36,7 @@
 <tbody>
 {% for e in execucoes %}
 {% set l = e.contagens|larguras %}
-<tr class="linha-{{ e.status|classe_status }}">
+<tr>
 <th scope="row" class="mono" data-rotulo="Execução"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}">{{ e.run_id }}</a><span class="abrir" aria-hidden="true">Abrir →</span></th>
 <td class="data" data-rotulo="Início"><time datetime="{{ e.inicio }}">{{ e.inicio|curta }}</time></td>
 <td data-rotulo="Status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>

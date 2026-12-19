@@ -2,9 +2,8 @@
 
 Lê os tokens de painel.css: primitivos (--nome: #RRGGBB) e semânticos
 (--cor-*: light-dark(var(--claro), var(--escuro))). Cada par de PARES precisa
-de 4,5:1 (texto, selos e chips) ou 3:1 (foco, borda de componente, faixa de
-status e partes da barra de proporção), pela fórmula da
-WCAG 2. Também confere que as regras não usam cor literal nem primitivo.
+de 4,5:1 (texto, selos e filtros) ou 3:1 (foco, bordas e partes da barra de
+proporção), pela fórmula da WCAG 2. Também confere que as regras não usam cor literal nem primitivo.
 
 Uso: python -m scripts.contraste [caminho/do/painel.css]
 Sai com 1 se algum par reprovar ou os tokens estiverem fora do formato.
@@ -57,12 +56,12 @@ PARES = (
             (f"cor-{estado}-texto", f"cor-{estado}-fundo", TEXTO, f"selo {estado}"),
             # A borda do selo usa a cor do texto, sobre o fundo da página.
             (f"cor-{estado}-texto", "cor-fundo", NAO_TEXTO, f"borda do selo {estado}"),
-            # Faixa lateral e parte da barra usam a mesma cor, sobre a linha.
+            # Parte da barra de proporção, sobre a linha.
             (
                 f"cor-{estado}-texto",
                 "cor-linha-hover",
                 NAO_TEXTO,
-                f"faixa e barra {estado} na linha em foco",
+                f"barra {estado} na linha em foco",
             ),
         )
     ),

@@ -798,8 +798,10 @@ class TestLinhaDaLista(BasePainel):
             self.corpo,
         )
 
-    def test_linha_tem_classe_da_faixa_do_status_e_mantem_o_selo(self):
-        self.assertIn('<tr class="linha-alerta">', self.corpo)
+    def test_status_da_linha_e_o_selo_sem_faixa_lateral(self):
+        self.assertIn("<tr>", self.corpo)
+        self.assertNotIn("faixa", self.css)
+        self.assertNotIn("box-shadow: inset 4px", self.css)
         self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
 
     def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
@@ -832,7 +834,6 @@ class TestLinhaDaLista(BasePainel):
             ".tabela-execucoes tbody tr {\n  position: relative;",
             "background: var(--cor-linha-hover);",
             ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
-            "box-shadow: inset 4px 0 0 var(--faixa);",
             ".barra-validas {\n  fill: var(--barra-validas);",
             ".resultado-texto {\n  white-space: nowrap;",
         ):
@@ -1086,10 +1087,6 @@ class TestAcessibilidade(BasePainel):
     def test_no_celular_chips_e_resultado_quebram_linha_e_abrir_fica_visivel(self):
         celular = self.css.split("@media (max-width: 40rem)", 1)[1]
         self.assertRegex(celular, r"\.abrir \{[^}]*opacity: 1;")
-        self.assertRegex(
-            celular,
-            r"\.tabela-execucoes tr \{[^}]*box-shadow: inset 4px 0 0 var\(--faixa\);",
-        )
         self.assertRegex(self.css, r"\.filtros ul,\s*\.grupos \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
 

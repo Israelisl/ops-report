@@ -60,7 +60,7 @@ class TestPainel(unittest.TestCase):
         for estado in ("sucesso", "neutro", "alerta", "erro"):
             self.assertIn(f"cor-{estado}-texto", frentes)
 
-    def test_pares_da_linha_em_foco_do_chip_atual_da_faixa_e_da_barra(self):
+    def test_pares_da_linha_em_foco_do_filtro_atual_da_borda_e_da_barra(self):
         pares = {
             (frente, fundo): minimo for frente, fundo, minimo, _ in contraste.PARES
         }

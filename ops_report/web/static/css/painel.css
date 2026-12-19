@@ -57,10 +57,6 @@
   --tabela-borda: var(--cor-borda);
   --tabela-cabecalho: var(--cor-texto-secundario);
   --chip-borda: var(--cor-borda);
-  --faixa-sucesso: var(--cor-sucesso-texto);
-  --faixa-neutro: var(--cor-neutro-texto);
-  --faixa-alerta: var(--cor-alerta-texto);
-  --faixa-erro: var(--cor-erro-texto);
   --barra-fundo: var(--cor-linha-hover);
   --barra-borda: var(--cor-borda);
   --barra-validas: var(--cor-sucesso-texto);
@@ -330,28 +326,6 @@ h2 {
 .tabela-execucoes tbody tr:hover .abrir,
 .tabela-execucoes tbody tr:focus-within .abrir {
   opacity: 1;
-}
-
-/* Faixa lateral na cor do status; o selo com ícone e texto continua. */
-.linha-sucesso {
-  --faixa: var(--faixa-sucesso);
-}
-
-.linha-neutro {
-  --faixa: var(--faixa-neutro);
-}
-
-.linha-alerta {
-  --faixa: var(--faixa-alerta);
-}
-
-.linha-erro {
-  --faixa: var(--faixa-erro);
-}
-
-.tabela-execucoes th[scope="row"] {
-  padding-left: 1rem;
-  box-shadow: inset 4px 0 0 var(--faixa);
 }
 
 /* Linhas de altura uniforme: uma linha de texto por célula, no meio. */
@@ -731,11 +705,6 @@ h3 {
     padding: 0 0 2.5rem 4px;
     border: 1px solid var(--tabela-borda);
     background: var(--cor-fundo);
-    box-shadow: inset 4px 0 0 var(--faixa);
-  }
-
-  .tabela-execucoes th[scope="row"] {
-    box-shadow: none;
   }
 
   .tabela-execucoes td.resultado {
