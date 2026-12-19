@@ -1376,7 +1376,11 @@ class TestAcessibilidade(BasePainel):
     def test_tabela_de_rejeicoes_sem_rolagem_interna(self):
         html = self.get(DETALHE).get_data(as_text=True)
         self.assertNotIn("rolagem", html)
-        self.assertNotIn("max-height", self.css)
+        # Só a lista de filtros rola sozinha; a tabela, nunca.
+        for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", self.css):
+            if "tabela" in seletor:
+                self.assertNotIn("max-height", corpo)
+                self.assertNotIn("overflow-y", corpo)
         self.assertIn("<caption>", html)
         self.assertIn('<th scope="col" class="numero">Linha</th>', html)
         # Valor longo do CSV quebra dentro da célula, sem alargar a página.

@@ -908,6 +908,29 @@ h3 {
   }
 }
 
+/* Em duas colunas, os filtros acompanham a leitura da tabela; a lista que não
+   cabe na altura da tela rola sozinha, com o título sempre à vista. Só na
+   tela: na impressão o teto cortaria a lista. */
+@media screen and (width > 75rem) {
+  .painel-grupos {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+  }
+
+  .painel-grupos .grupos {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* Por dentro, senão a área de rolagem corta o contorno do foco. */
+  .painel-grupos a.grupo:focus-visible {
+    outline-offset: -3px;
+  }
+}
+
 /* Celular: cada rejeição é um bloco, linha e campo em cima, valor e motivo. */
 @media (max-width: 40rem) {
   .tabela-rejeicoes,

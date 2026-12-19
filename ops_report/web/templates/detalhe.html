@@ -36,7 +36,7 @@
 {% endif %}
 <div class="rejeicoes">
 {% if grupos %}
-<div>
+<div class="painel-grupos">
 <h3 id="titulo-grupos">Por campo e motivo</h3>
 <ul class="grupos" aria-labelledby="titulo-grupos">
 <li><a class="grupo" href="{{ link(e.run_id, none) }}"{% if not grupo_atual %} aria-current="true"{% endif %}><span class="grupo-campo">Todos os campos</span>{% if not grupo_atual %}<span class="grupo-atual" aria-hidden="true">Selecionado</span>{% endif %}<span class="chip-contagem">{{ total_rejeicoes|milhar }}</span></a></li>
