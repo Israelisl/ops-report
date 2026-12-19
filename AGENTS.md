@@ -9,6 +9,7 @@ Automação diária em Python: valida dados sintéticos de entregas, gera um rel
 - Formato: `ruff format .`
 - Executar: `python -m ops_report gerar` e `python -m ops_report executar`
 - API: `python -m ops_report.web` (escuta em `127.0.0.1:5000`)
+- Servidor MCP: `python -m ops_report.mcp_server` (stdio, somente leitura)
 
 ## Regras do projeto
 

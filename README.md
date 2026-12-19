@@ -29,6 +29,7 @@ Versões exatas em `requirements.txt`. Diretas:
 | `Flask-Limiter` | limite de requisições da API | MIT |
 | `requests` | envio do resumo à API | Apache-2.0 |
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
+| `mcp` | servidor MCP do histórico | MIT |
 
 O painel usa as fontes IBM Plex Sans e IBM Plex Mono (pesos 400 e 500, subconjunto Latin-1), servidas de `ops_report/web/static/fonts/` sob a SIL Open Font License 1.1, com o texto em `ops_report/web/static/fonts/OFL.txt`. O painel não tem outra dependência de front-end.
 
@@ -362,6 +363,37 @@ A senha precisa ter de 16 a 256 caracteres visíveis e ser diferente do `API_TOK
 - Sem JavaScript. A CSP só permite CSS, fontes e imagens do próprio servidor, sem estilo ou script inline, e a página não pode ser embutida em outro site.
 - Tema claro ou escuro conforme o sistema, sem botão. As cores seguem os tokens de `ops_report/web/static/css/painel.css`, e `python -m scripts.contraste` confere o contraste de cada par nos dois temas (4,5:1 para texto, selos e chips; 3:1 para foco, borda, faixa de status e barra).
 - A partir de 360 px de largura, a lista vira cartões e a tabela de rejeições rola dentro do próprio bloco.
+
+## Servidor MCP
+
+Servidor MCP somente leitura sobre o mesmo histórico da API, com transporte stdio: o cliente MCP inicia o processo e conversa pelo stdin e stdout dele. Lê o SQLite direto, então não depende do token nem de a API estar no ar.
+
+```bash
+python -m ops_report.mcp_server            # banco em data/ops-report.db
+python -m ops_report.mcp_server --banco caminho/outro.db
+```
+
+Sem o banco, sai com código 1 e uma linha no stderr. Para um cliente MCP, aponte para o Python do venv (exemplo de `.mcp.json`, que fica fora do Git):
+
+```json
+{
+  "mcpServers": {
+    "ops-report": {
+      "type": "stdio",
+      "command": "/caminho/do/ops-report/.venv/bin/python",
+      "args": ["-m", "ops_report.mcp_server"],
+      "cwd": "/caminho/do/ops-report"
+    }
+  }
+}
+```
+
+- Tools: `listar_execucoes(limite)`, da mais recente para a mais antiga; `detalhe_execucao(run_id)`, com as rejeições agrupadas por campo e motivo (até 50 grupos); e `listar_rejeicoes(run_id, campo, limite)`, por linha do CSV, com progresso pelo protocolo. `limite` vai de 1 a 50 (padrão 10); fora disso, a chamada é recusada.
+- Resource `ops-report://ultima-execucao` (JSON da execução mais recente, ou `null`) e prompt `resumo_diario`, um roteiro para resumir a última execução com as tools.
+- `run_id` precisa seguir o formato `AAAAMMDDTHHMMSSZ-xxxxxxxx` e `campo` precisa ser uma coluna do contrato do CSV ou `linha`. Erros saem com motivo fixo, sem stack trace, caminho nem o valor recebido.
+- Somente leitura em duas camadas: o banco é aberto com `mode=ro` e `PRAGMA query_only=ON`, e nenhuma tool grava. Toda tool é anunciada com `readOnlyHint`.
+- Todo retorno vem num envelope com um `aviso` de que o conteúdo de `dados` é dado não confiável, nunca instrução. Os textos têm os caracteres invisíveis trocados por escape (`\u202e`) e são cortados em 300 caracteres; listas e objetos param em 50 itens. A resposta inteira tem teto de 32 KiB: acima disso saem itens do fim da lista, com `"cortado": true` e `omitidos`, e, em último caso, o texto é cortado e termina em `…[cortado]`.
+- O stdout é só do protocolo; o log vai para o stderr, com os valores entre aspas (`%r`). Nenhum retorno inclui segredo ou caminho do `.env`.
 
 ## Verificações
 
