@@ -69,12 +69,14 @@ class TestPainel(unittest.TestCase):
             ("cor-texto-secundario", "cor-linha-hover"): contraste.TEXTO,
             ("cor-acento", "cor-linha-hover"): contraste.TEXTO,
             ("cor-foco", "cor-linha-hover"): contraste.NAO_TEXTO,
-            ("cor-superficie", "cor-texto"): contraste.TEXTO,
+            ("cor-fundo", "cor-acento"): contraste.TEXTO,
+            ("cor-borda", "cor-fundo"): contraste.NAO_TEXTO,
+            ("cor-borda", "cor-linha-hover"): contraste.NAO_TEXTO,
             ("cor-texto-secundario", "cor-fundo"): contraste.TEXTO,
             **{
                 (f"cor-{estado}-texto", fundo): contraste.NAO_TEXTO
                 for estado in contraste.ESTADOS
-                for fundo in ("cor-superficie", "cor-linha-hover")
+                for fundo in ("cor-fundo", "cor-linha-hover")
             },
         }
         for par, minimo in esperados.items():
@@ -134,7 +136,7 @@ class TestRegrasFalham(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(contraste.main([]), 0)
         css = contraste.ler_css(contraste.CSS_PAINEL).replace(
-            "--oliva-600: #62645A", "--oliva-600: #B0B0A8"
+            "--grafite-600: #5E584D", "--grafite-600: #B0B0A8"
         )
         with tempfile.TemporaryDirectory() as pasta:
             caminho = Path(pasta) / "painel.css"

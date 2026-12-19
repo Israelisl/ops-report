@@ -31,13 +31,12 @@ NAO_TEXTO = 3.0
 ESTADOS = ("sucesso", "neutro", "alerta", "erro")
 PARES = (
     ("cor-texto", "cor-fundo", TEXTO, "texto"),
-    ("cor-texto", "cor-superficie", TEXTO, "texto"),
     ("cor-texto-secundario", "cor-fundo", TEXTO, "texto secundário"),
-    ("cor-texto-secundario", "cor-superficie", TEXTO, "texto secundário"),
     ("cor-acento", "cor-fundo", TEXTO, "link"),
-    ("cor-acento", "cor-superficie", TEXTO, "link"),
     ("cor-foco", "cor-fundo", NAO_TEXTO, "foco"),
-    ("cor-foco", "cor-superficie", NAO_TEXTO, "foco"),
+    # Borda de tabela, resumo, filtros e barra, sobre a página e a linha.
+    ("cor-borda", "cor-fundo", NAO_TEXTO, "borda"),
+    ("cor-borda", "cor-linha-hover", NAO_TEXTO, "borda na linha em foco"),
     # Linha da lista sob o ponteiro ou com foco: texto, run_id e "Abrir" em
     # acento, e o contorno do foco desenhado por dentro da linha.
     ("cor-texto", "cor-linha-hover", TEXTO, "texto na linha em foco"),
@@ -49,20 +48,14 @@ PARES = (
     ),
     ("cor-acento", "cor-linha-hover", TEXTO, "link e Abrir na linha em foco"),
     ("cor-foco", "cor-linha-hover", NAO_TEXTO, "foco na linha"),
-    # Chip do filtro atual: texto e fundo invertidos.
-    ("cor-superficie", "cor-texto", TEXTO, "chip atual"),
+    # Filtro atual: texto na cor da página sobre o acento.
+    ("cor-fundo", "cor-acento", TEXTO, "filtro atual"),
     *(
         par
         for estado in ESTADOS
         for par in (
             (f"cor-{estado}-texto", f"cor-{estado}-fundo", TEXTO, f"selo {estado}"),
-            # A borda do selo usa a cor do texto, sobre a superfície da página.
-            (
-                f"cor-{estado}-texto",
-                "cor-superficie",
-                NAO_TEXTO,
-                f"borda do selo {estado}",
-            ),
+            # A borda do selo usa a cor do texto, sobre o fundo da página.
             (f"cor-{estado}-texto", "cor-fundo", NAO_TEXTO, f"borda do selo {estado}"),
             # Faixa lateral e parte da barra usam a mesma cor, sobre a linha.
             (

@@ -837,15 +837,16 @@ class TestLinhaDaLista(BasePainel):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
 
-    def test_acento_so_no_hover_e_no_foco(self):
-        regra = re.search(
-            r"([^{}]+)\{\s*color: var\(--cor-acento\);\s*\}",
-            self.css.split(".chip:hover")[0],
-        )
-        self.assertIsNotNone(regra)
-        seletores = regra.group(1)
-        self.assertIn("tr:hover th a", seletores)
-        self.assertIn("th a:focus-visible", seletores)
+    def test_acento_so_no_hover_no_foco_e_na_selecao(self):
+        regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
+        com_acento = [s for s, corpo in regras if "var(--cor-acento)" in corpo]
+        com_acento = [s for s in com_acento if ":root" not in s]
+        self.assertTrue(com_acento)
+        for seletores in com_acento:
+            for seletor in seletores.split("*/")[-1].split(","):
+                with self.subTest(seletor=seletor.strip()):
+                    # "Abrir" só aparece com a linha sob o ponteiro ou em foco.
+                    self.assertRegex(seletor, r":hover|:focus|aria-current|\.abrir")
 
 
 class TestTextoDoResultado(unittest.TestCase):
