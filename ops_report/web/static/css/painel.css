@@ -916,6 +916,24 @@ h3 {
   }
 }
 
+/* Gráfico e motivos lado a lado; sem largura para os dois, um abaixo do outro. */
+.analise {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0 3rem;
+}
+
+.motivos-nota {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 64rem) {
+  .analise {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Gráfico: uma série só, com 220px de altura. O SVG das barras estica na
    largura; os textos ficam fora dele, em HTML ou em SVG sem viewBox, para não
    deformar. O texto de cada barra vem no <title>, sem script. */

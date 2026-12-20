@@ -21,6 +21,7 @@
 <div><dt>{% if metricas.n_entregas == 1 %}Entrega lida{% else %}Entregas lidas{% endif %}</dt><dd class="numero">{{ metricas.n_entregas|milhar }}</dd></div>
 </dl>
 </section>
+<div class="analise">
 <section aria-labelledby="titulo-grafico">
 <h2 id="titulo-grafico">Linhas com problema por execução</h2>
 {% if grafico %}
@@ -45,6 +46,20 @@
 <p class="grafico-vazio secundario">Nenhuma das últimas execuções leu entregas, então não há o que desenhar.</p>
 {% endif %}
 </section>
+<section aria-labelledby="titulo-motivos">
+<h2 id="titulo-motivos">Por que as linhas foram rejeitadas</h2>
+{% if motivos %}
+<p class="motivos-nota secundario">Seis motivos mais comuns, nas {{ janela }} execuções.</p>
+<ul class="grupos">
+{% for m in motivos %}
+<li class="grupo"><span class="grupo-campo mono">{{ m.campo|visivel }}</span> <span class="grupo-motivo">{{ m.motivo|visivel }}</span> <span class="chip-contagem">{{ m.total|milhar }}</span><svg class="grupo-barra" viewBox="0 0 {{ largura_barra }} 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ m.largura }}" height="4"/></svg></li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="motivos-nota secundario">Nenhuma linha rejeitada nas últimas {{ janela }} execuções.</p>
+{% endif %}
+</section>
+</div>
 <nav class="filtros" id="filtros" aria-label="Filtrar por status">
 <ul>
 {% for chave, rotulo, quantidade in chips %}
