@@ -43,6 +43,7 @@ from ops_report.web.painel import (
     data_por_extenso,
     grafico,
     larguras_barra,
+    metricas,
     milhar,
     percentual,
     resultado_curto,
@@ -206,20 +207,21 @@ class TestLista(BasePainel):
         for rotulo in ("Concluído com avisos", "Com rejeições", "Falha técnica"):
             self.assertIn(rotulo, html)
 
-    def test_selo_de_cada_status_com_classe_e_texto(self):
+    def test_status_com_ponto_e_texto_e_selo_so_na_falha(self):
         for numero, status in enumerate(
             ("concluido", "concluido_com_avisos", "concluido_com_rejeicoes", "falha")
         ):
             self.gravar(relatorio(run_id(numero), status=status))
         html = self.get().get_data(as_text=True)
         for classe, rotulo in (
-            ("sucesso", "Concluído"),
-            ("neutro", "Concluído com avisos"),
-            ("alerta", "Com rejeições"),
-            ("erro", "Falha técnica"),
+            ("ponto ponto-sucesso", "Concluído"),
+            ("ponto ponto-neutro", "Concluído com avisos"),
+            ("ponto ponto-alerta", "Com rejeições"),
+            ("selo selo-erro", "Falha técnica"),
         ):
             with self.subTest(classe=classe):
-                self.assertIn(f'<span class="selo selo-{classe}">{rotulo}</span>', html)
+                self.assertIn(f'<span class="{classe}">{rotulo}</span>', html)
+        self.assertEqual(html.count('class="selo'), 1)
 
     def test_rodape_com_dados_sinteticos_em_toda_pagina(self):
         for caminho in ("/painel/", "/painel/nada"):
@@ -1096,12 +1098,12 @@ PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
 # A DM Mono só é publicada em TTF: o woff2 é a conversão dele para Latin. Origem
 # e hash do TTF no README. Fonte trocada precisa de hash novo.
 SHA256_FONTES = {
-    "InstrumentSerif-Regular.woff2": "ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322",
+    "BarlowCondensed-SemiBold-Latin.woff2": "215a93c696f442034a46fbb382958f753fda60e30490683aeea6b235fcbb2b66",
     "DMSans-Regular.woff2": "e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff",
     "DMSans-Medium.woff2": "40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b",
     "DMMono-Regular-Latin.woff2": "a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7",
 }
-LICENCAS_FONTES = {"OFL-InstrumentSerif.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
+LICENCAS_FONTES = {"OFL-BarlowCondensed.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
 
 
 class TestFontesFixadas(unittest.TestCase):
@@ -1382,16 +1384,21 @@ class TestAtualizado(BasePainel):
 
 
 class TestApresentacao(BasePainel):
-    def test_lista_diz_o_que_a_automacao_faz_com_e_sem_historico(self):
-        frase = (
-            "Todo dia, o ops-report valida as entregas, gera o relatório em PDF, "
-            "envia por e-mail e registra o resultado aqui."
-        )
-        vazio = self.get().get_data(as_text=True)
+    def test_cabecalho_com_a_ultima_execucao_e_o_total(self):
+        self.assertNotIn("Última execução em", self.get().get_data(as_text=True))
         self.gravar(relatorio())
-        for html in (vazio, self.get().get_data(as_text=True)):
-            self.assertEqual(html.count(frase), 1)
-            self.assertLess(html.index("<h1>"), html.index(frase))
+        html = self.get().get_data(as_text=True)
+        self.assertIn(
+            'Última execução em <time class="mono" datetime="2026-12-18T10:00:00Z">'
+            "18/12 10:00 UTC</time>, 1 no histórico.",
+            html,
+        )
+
+    def test_enviar_csv_e_o_botao_primario_com_e_sem_historico(self):
+        botao = '<a class="botao" href="/painel/enviar">Enviar CSV</a>'
+        self.assertIn(botao, self.get().get_data(as_text=True))
+        self.gravar(relatorio())
+        self.assertIn(botao, self.get().get_data(as_text=True))
 
 
 class TestResumoEFiltro(BasePainel):
@@ -1419,9 +1426,9 @@ class TestResumoEFiltro(BasePainel):
     def resumo(self, caminho: str = "/painel/") -> str:
         html = self.get(caminho).get_data(as_text=True)
         self.assertLess(html.index("resumo-geral"), html.index('class="filtros"'))
-        return html.split('<dl class="resumo resumo-geral">', 1)[1].split("</dl>")[0]
+        return html.split('<dl class="resumo-geral">', 1)[1].split("</dl>")[0]
 
-    def test_metricas_da_janela_com_variacao_em_pontos_e_n(self):
+    def test_metricas_da_janela_com_variacao_em_pontos_e_base(self):
         # 40 execuções antigas; só as 30 logo antes da janela entram na conta.
         self.lote(0, 10, rejeitadas=9)
         self.lote(10, JANELA, rejeitadas=1, falhas=3)
@@ -1429,24 +1436,23 @@ class TestResumoEFiltro(BasePainel):
         resumo = self.resumo()
         for trecho in (
             '<dd class="numero">30,0%</dd>'
-            '<dd class="variacao">+20,0 p.p. em relação às anteriores</dd>'
-            '<dd class="base">n = 300 entregas</dd>',
-            '<dd class="numero">0,0%</dd>'
-            '<dd class="variacao">\u221210,0 p.p. em relação às anteriores</dd>'
-            '<dd class="base">n = 30 execuções</dd>',
-            f"{10 + 2 * JANELA} no histórico",
+            '<dd class="variacao mono">+20,0 p.p. em relação às anteriores</dd>',
+            '<dd class="numero">0,0%</dd><dd class="base">0 de 30</dd>',
+            '<dt>Entregas lidas</dt><dd class="numero">300</dd>',
         ):
             with self.subTest(trecho=trecho):
                 self.assertIn(trecho, resumo)
 
     def test_metricas_sem_periodo_anterior_dizem_que_nao_ha_comparacao(self):
         self.lote(0, JANELA, rejeitadas=1)
-        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 2)
+        self.assertEqual(self.resumo().count("sem período anterior para comparar"), 1)
 
     def test_metricas_ignoram_o_filtro(self):
         self.gravar_status("falha", "concluido")
         self.assertEqual(self.resumo(), self.resumo("/painel/?status=falha"))
-        self.assertIn('<dd class="numero">50,0%</dd>', self.resumo())
+        self.assertIn(
+            '<dd class="numero">50,0%</dd><dd class="base">1 de 2</dd>', self.resumo()
+        )
 
     def test_chips_sao_links_com_contagem_e_marcam_o_atual(self):
         self.gravar_status("falha", "falha", "concluido")
@@ -1587,10 +1593,41 @@ class TestGrafico(BasePainel):
 
     def test_falha_sem_entregas_tem_marca_e_texto(self):
         desenho = grafico([self.execucao(1), self.execucao(0, 0, status="falha")])
-        self.assertTrue(desenho["tem_falha"])
+        self.assertEqual([b["falhou"] for b in desenho["barras"]], [False, True])
         self.assertIn(
             "nenhuma entrega lida, falha técnica", desenho["barras"][1]["texto"]
         )
+
+    def test_media_do_periodo_e_a_do_resumo_e_nao_a_media_das_taxas(self):
+        execucoes = [self.execucao(1, 10), self.execucao(2), self.execucao(27, 290)]
+        desenho = grafico(execucoes)
+        # 30 de 400; a média das três taxas daria 7,1%.
+        self.assertEqual(desenho["media"], {"y": 30, "texto": "média 7,5%"})
+        self.assertIn(metricas(execucoes)["problemas"], desenho["media"]["texto"])
+        self.assertEqual([b["acima"] for b in desenho["barras"]], [True, False, True])
+        self.assertTrue(desenho["resumo"].endswith("média 7,5%"))
+
+    def test_barra_igual_a_media_ou_sem_entregas_nao_fica_acima(self):
+        desenho = grafico([self.execucao(5), self.execucao(5), self.execucao(0, 0)])
+        self.assertFalse(any(b["acima"] for b in desenho["barras"]))
+
+    def test_media_de_contagem_adulterada_nao_passa_do_teto(self):
+        self.assertEqual(grafico([self.execucao(900)])["media"]["y"], 0)
+
+    def test_eixo_com_a_data_da_primeira_do_meio_e_da_ultima(self):
+        execucoes = [
+            self.execucao(1, inicio=f"2026-11-{n + 1:02}T10:00:00Z")
+            for n in range(JANELA)
+        ]
+        datas = grafico(execucoes)["datas"]
+        self.assertEqual([d["texto"] for d in datas], ["01/11", "15/11", "30/11"])
+        self.assertEqual([d["x"] for d in datas], ["0.00%", "48.33%", "100.00%"])
+        # Com poucas barras, as datas não cabem lado a lado.
+        self.assertEqual(len(grafico(execucoes[:15])["datas"]), 2)
+        self.assertEqual(len(grafico(execucoes[:7])["datas"]), 1)
+
+    def test_eixo_ignora_horario_fora_do_formato(self):
+        self.assertEqual(grafico([self.execucao(1, inicio=XSS)])["datas"], [])
 
     def test_sem_entregas_lidas_nao_ha_grafico(self):
         self.assertIsNone(grafico([]))
@@ -1604,7 +1641,12 @@ class TestGrafico(BasePainel):
     def test_svg_na_pagina_com_rotulo_e_uma_barra_por_execucao(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(JANELA + 5)))
         html = self.get().get_data(as_text=True)
+        # Todas na média: nenhuma em destaque.
         self.assertEqual(html.count('class="grafico-barra"'), JANELA)
+        self.assertEqual(html.count('class="grafico-media"'), 1)
+        self.assertIn(">média 33,3%</text>", html)
+        legenda = html.split('<ul class="grafico-legenda', 1)[1].split("</ul>")[0]
+        self.assertEqual(legenda.count("<li"), 3)
         self.assertIn(
             'role="img" aria-label="Linhas com problema por execução: de 33,3%', html
         )
@@ -1630,21 +1672,33 @@ class TestLinhaDaLista(BasePainel):
         self.corpo = self.html.split("<tbody>", 1)[1].split("</tbody>")[0]
         self.css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
 
-    def test_nome_do_arquivo_e_o_unico_link_da_linha(self):
+    def test_links_da_linha_sao_o_detalhe_e_o_pdf(self):
         for linha in self.corpo.split("</tr>")[:-1]:
-            self.assertEqual(linha.count("<a "), 1, linha)
+            self.assertEqual(linha.count("<a "), 2, linha)
         self.assertIn(
             f'<a href="/painel/execucoes/{RUN}"'
-            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>'
-            '<span class="abrir" aria-hidden="true">Abrir →</span>',
+            ' aria-label="entregas.csv, 18/12 10:00 UTC">entregas.csv</a>',
             self.corpo,
         )
+        self.assertIn(
+            f'<a class="baixar" href="/painel/execucoes/{RUN}/pdf"'
+            ' aria-label="Baixar PDF de entregas.csv, 18/12 10:00 UTC" download>'
+            "Baixar PDF</a>",
+            self.corpo,
+        )
+        # Sem ficar por cima, o link do detalhe, que cobre a linha, o taparia.
+        self.assertRegex(
+            self.css,
+            r"\.tabela-execucoes \.baixar \{\s*position: relative;\s*z-index: 1;",
+        )
 
-    def test_status_da_linha_e_o_selo_sem_faixa_lateral(self):
+    def test_status_da_linha_sem_faixa_lateral(self):
         self.assertIn("<tr>", self.corpo)
         self.assertNotIn("faixa", self.css)
         self.assertNotIn("box-shadow: inset 4px", self.css)
-        self.assertIn('<span class="selo selo-alerta">Com rejeições</span>', self.corpo)
+        self.assertIn(
+            '<span class="ponto ponto-alerta">Com rejeições</span>', self.corpo
+        )
 
     def test_barra_svg_com_larguras_do_servidor_e_texto_ao_lado(self):
         self.assertIn(
@@ -1681,14 +1735,14 @@ class TestLinhaDaLista(BasePainel):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
 
-    def test_acento_so_no_foco_e_no_marcador_da_pagina_atual(self):
+    def test_acento_so_no_foco_no_marcador_da_pagina_e_no_botao_primario(self):
         regras = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
         usos = [
             seletor.split("*/")[-1].strip()
             for seletor, corpo in regras
             if "var(--cor-acento)" in corpo and ":root" not in seletor
         ]
-        self.assertEqual(usos, ['.topo nav a[aria-current="page"]'])
+        self.assertEqual(usos, ['.topo nav a[aria-current="page"]', ".botao"])
         # O marcador não depende da cor: também tem peso e régua.
         atual = self.css.split('.topo nav a[aria-current="page"] {', 1)[1]
         atual = atual.split("}")[0]

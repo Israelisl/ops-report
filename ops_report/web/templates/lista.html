@@ -2,16 +2,23 @@
 {% set atual = "lista" %}
 {% block titulo %}Execuções{% if status %}, {{ status|rotulo_status }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}{% endblock %}
 {% block conteudo %}
+<div class="cabecalho-lista">
+<div>
 <h1>Execuções</h1>
-<p class="apresentacao">Todo dia, o ops-report valida as entregas, gera o relatório em PDF, envia por e-mail e registra o resultado aqui.</p>
+{% if resumo.total %}<p class="ultima secundario">Última execução em <time class="mono" datetime="{{ resumo.ultima }}">{{ resumo.ultima|curta }}</time>, {{ resumo.total|milhar }} no histórico.</p>{% endif %}
+</div>
+<div class="cabecalho-acoes">
+{% if resumo.total %}<p class="atualizado secundario">Atualizado às <time datetime="{{ atualizado.isoformat(timespec='seconds') }}">{{ atualizado.strftime("%H:%M") }}</time> · <a href="{{ url_for('painel.lista', status=status, pagina=pagina if pagina > 1 else none) }}">Recarregar</a></p>{% endif %}
+<a class="botao" href="{{ url_for('painel.enviar') }}">Enviar CSV</a>
+</div>
+</div>
 {% if resumo.total %}
-<p class="atualizado secundario">Atualizado às <time datetime="{{ atualizado.isoformat(timespec='seconds') }}">{{ atualizado.strftime("%H:%M") }}</time> · <a href="{{ url_for('painel.lista', status=status, pagina=pagina if pagina > 1 else none) }}">Recarregar</a></p>
 <section aria-labelledby="titulo-resumo">
 <h2 id="titulo-resumo">{% if metricas.n == 1 %}Última execução{% else %}Últimas {{ metricas.n }} execuções{% endif %}</h2>
-<dl class="resumo resumo-geral">
-<div><dt>Linhas com problema</dt><dd class="numero">{{ metricas.problemas }}</dd><dd class="variacao">{{ metricas.variacao_problemas }}</dd><dd class="base">n = {{ metricas.n_entregas|milhar }} {% if metricas.n_entregas == 1 %}entrega{% else %}entregas{% endif %}</dd></div>
-<div><dt>Execuções com falha técnica</dt><dd class="numero">{{ metricas.falhas }}</dd><dd class="variacao">{{ metricas.variacao_falhas }}</dd><dd class="base">n = {{ metricas.n }} {% if metricas.n == 1 %}execução{% else %}execuções{% endif %}</dd></div>
-<div><dt>Última execução</dt><dd class="data"><time datetime="{{ resumo.ultima }}">{{ resumo.ultima|curta }}</time></dd><dd class="base">{{ resumo.total|milhar }} no histórico</dd></div>
+<dl class="resumo-geral">
+<div class="principal"><dt>Linhas com problema</dt><dd class="numero">{{ metricas.problemas }}</dd><dd class="variacao mono">{{ metricas.variacao_problemas }}</dd></div>
+<div><dt>Execuções com falha técnica</dt><dd class="numero">{{ metricas.falhas }}</dd><dd class="base">{{ metricas.n_falhas }} de {{ metricas.n }}</dd></div>
+<div><dt>{% if metricas.n_entregas == 1 %}Entrega lida{% else %}Entregas lidas{% endif %}</dt><dd class="numero">{{ metricas.n_entregas|milhar }}</dd></div>
 </dl>
 </section>
 <section aria-labelledby="titulo-grafico">
@@ -19,14 +26,21 @@
 {% if grafico %}
 <div class="grafico">
 <div class="grafico-eixo" aria-hidden="true"><span>{{ grafico.teto }}%</span><span>0%</span></div>
-<svg viewBox="0 0 {{ largura_grafico }} {{ altura_grafico + 8 }}" preserveAspectRatio="none" role="img" aria-label="{{ grafico.resumo }}">
+<svg class="grafico-barras" viewBox="0 0 {{ largura_grafico }} {{ altura_grafico + 8 }}" preserveAspectRatio="none" role="img" aria-label="{{ grafico.resumo }}">
 <line class="grafico-linha" x1="0" y1="0" x2="{{ largura_grafico }}" y2="0"/>
 <line class="grafico-linha" x1="0" y1="{{ altura_grafico }}" x2="{{ largura_grafico }}" y2="{{ altura_grafico }}"/>
-{% for b in grafico.barras %}<g><title>{{ b.texto }}</title><rect class="grafico-alvo" x="{{ b.x }}" y="0" width="{{ passo_grafico }}" height="{{ altura_grafico + 8 }}"/><rect class="grafico-barra" x="{{ b.x + 3 }}" y="{{ b.y }}" width="{{ passo_grafico - 6 }}" height="{{ b.altura }}"/>{% if b.falhou %}<rect class="grafico-falha" x="{{ b.x + 3 }}" y="{{ altura_grafico + 2 }}" width="{{ passo_grafico - 6 }}" height="6"/>{% endif %}</g>
+{% for b in grafico.barras %}<g><title>{{ b.texto }}</title><rect class="grafico-alvo" x="{{ b.x }}" y="0" width="{{ passo_grafico }}" height="{{ altura_grafico + 8 }}"/><rect class="grafico-barra{% if b.acima %} grafico-acima{% endif %}" x="{{ b.x + 3 }}" y="{{ b.y }}" width="{{ passo_grafico - 6 }}" height="{{ b.altura }}"/>{% if b.falhou %}<line class="grafico-falha" x1="{{ b.x + 3 }}" y1="{{ altura_grafico + 4 }}" x2="{{ b.x + passo_grafico - 3 }}" y2="{{ altura_grafico + 4 }}"/>{% endif %}</g>
 {% endfor %}
+<line class="grafico-media" x1="0" y1="{{ grafico.media.y }}" x2="{{ largura_grafico }}" y2="{{ grafico.media.y }}"/>
 </svg>
+<svg class="grafico-rotulo" aria-hidden="true"><text x="0" y="{{ (grafico.media.y * 100 / (altura_grafico + 8))|round(2) }}%" dominant-baseline="middle">{{ grafico.media.texto }}</text></svg>
+<svg class="grafico-datas" aria-hidden="true">{% for d in grafico.datas %}<text x="{{ d.x }}" y="50%" text-anchor="{{ d.ancora }}" dominant-baseline="middle">{{ d.texto }}</text>{% endfor %}</svg>
 </div>
-<p class="grafico-legenda secundario">Da mais antiga para a mais recente.{% if grafico.tem_falha %} <span class="grafico-marca">Marca abaixo da linha: falha técnica.</span>{% endif %}</p>
+<ul class="grafico-legenda secundario">
+<li class="legenda-acima">Acima da média</li>
+<li class="legenda-comum">Na média ou abaixo</li>
+<li class="legenda-falha">Falha técnica</li>
+</ul>
 {% else %}
 <p class="grafico-vazio secundario">Nenhuma das últimas execuções leu entregas, então não há o que desenhar.</p>
 {% endif %}
@@ -49,6 +63,7 @@
 <th scope="col">Status</th>
 <th scope="col" class="numero">Entregas</th>
 <th scope="col">Resultado</th>
+<th scope="col" class="relatorio">Relatório</th>
 </tr>
 </thead>
 <tbody>
@@ -56,11 +71,13 @@
 {% set l = e.contagens|larguras %}
 {% set curto, falhas_curto = e.contagens|resultado_curto %}
 <tr>
-<th scope="row" class="mono"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}" aria-label="{{ e|rotulo_execucao }}, {{ e.inicio|curta }}">{{ e|rotulo_execucao }}</a><span class="abrir" aria-hidden="true">Abrir →</span></th>
+<th scope="row" class="mono"><a href="{{ url_for('painel.detalhe', run_id=e.run_id) }}" aria-label="{{ e|rotulo_execucao }}, {{ e.inicio|curta }}">{{ e|rotulo_execucao }}</a></th>
 <td class="data"><time datetime="{{ e.inicio }}">{{ e.inicio|curta }}</time></td>
-<td class="status"><span class="selo selo-{{ e.status|classe_status }}">{{ e.status|rotulo_status }}</span></td>
+{% set classe = e.status|classe_status %}
+<td class="status"><span class="{% if classe == "erro" %}selo selo-erro{% else %}ponto ponto-{{ classe }}{% endif %}">{{ e.status|rotulo_status }}</span></td>
 <td class="numero">{{ e.contagens.entregas }}<span class="unidade">{% if e.contagens.entregas == 1 %} entrega{% else %} entregas{% endif %}</span></td>
 <td class="resultado"><span class="resultado-conteudo"><svg class="barra" width="{{ largura_barra }}" height="8" viewBox="0 0 {{ largura_barra }} 8" preserveAspectRatio="none" role="img" aria-label="{{ e.contagens|rotulo_barra }}"><rect class="barra-fundo" width="{{ largura_barra }}" height="8"/><rect class="barra-validas" x="0" width="{{ l.validas }}" height="8"/><rect class="barra-rejeitadas" x="{{ l.validas }}" width="{{ l.rejeitadas }}" height="8"/><rect class="barra-falhas" x="{{ l.validas + l.rejeitadas }}" width="{{ l.falhas }}" height="8"/></svg><span class="resultado-texto">{{ e.contagens|texto_resultado }}</span><span class="resultado-curto" aria-hidden="true">{{ curto }}</span>{% if falhas_curto %}<span class="resultado-falhas" aria-hidden="true">{{ falhas_curto }}</span>{% endif %}</span></td>
+<td class="relatorio"><a class="baixar" href="{{ url_for('painel.pdf', run_id=e.run_id) }}" aria-label="Baixar PDF de {{ e|rotulo_execucao }}, {{ e.inicio|curta }}" download>Baixar PDF</a></td>
 </tr>
 {% endfor %}
 </tbody>

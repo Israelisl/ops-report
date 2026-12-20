@@ -16,6 +16,7 @@
   --verde-100: #E1E7D3;
   --pedra-800: #4A453B;
   --pedra-100: #E2DBCB;
+  --ocre-600: #B26A00;
   --ambar-800: #7A4F00;
   --ambar-100: #F0E0BD;
   --vermelho-800: #9B2C2C;
@@ -32,13 +33,15 @@
   --verde-900: #263122;
   --pedra-300: #CFC7B7;
   --pedra-900: #302C25;
+  /* Também é o ocre do tema escuro. */
   --ambar-300: #F0C26A;
   --ambar-900: #34290F;
   --vermelho-300: #F29A9A;
   --vermelho-900: #3A1F1D;
 
-  /* Semânticos: light-dark(claro, escuro). O acento só aparece no
-     foco e no marcador da página atual; o resto usa a tinta. */
+  /* Semânticos: light-dark(claro, escuro). O acento só aparece no foco, no
+     marcador da página atual e no botão primário; o resto usa a tinta. O ocre
+     só pinta forma (3:1); texto de alerta usa --cor-alerta-texto (4,5:1). */
   --cor-fundo: light-dark(var(--papel), var(--carvao));
   --cor-texto: light-dark(var(--grafite-900), var(--areia-100));
   --cor-texto-secundario: light-dark(var(--grafite-600), var(--areia-400));
@@ -50,6 +53,7 @@
   --cor-sucesso-fundo: light-dark(var(--verde-100), var(--verde-900));
   --cor-neutro-texto: light-dark(var(--pedra-800), var(--pedra-300));
   --cor-neutro-fundo: light-dark(var(--pedra-100), var(--pedra-900));
+  --cor-ocre: light-dark(var(--ocre-600), var(--ambar-300));
   --cor-alerta-texto: light-dark(var(--ambar-800), var(--ambar-300));
   --cor-alerta-fundo: light-dark(var(--ambar-100), var(--ambar-900));
   --cor-erro-texto: light-dark(var(--vermelho-800), var(--vermelho-300));
@@ -61,8 +65,11 @@
   --chip-borda: var(--cor-borda);
   --barra-fundo: var(--cor-borda);
   --barra-validas: var(--cor-sucesso-texto);
-  --barra-rejeitadas: var(--cor-alerta-texto);
+  --barra-rejeitadas: var(--cor-ocre);
   --barra-falhas: var(--cor-erro-texto);
+  --grafico-acima: var(--cor-ocre);
+  --grafico-comum: var(--cor-borda);
+  --grafico-falha: var(--cor-erro-texto);
   --selo-sucesso-texto: var(--cor-sucesso-texto);
   --selo-sucesso-fundo: var(--cor-sucesso-fundo);
   --selo-neutro-texto: var(--cor-neutro-texto);
@@ -72,8 +79,8 @@
   --selo-erro-texto: var(--cor-erro-texto);
   --selo-erro-fundo: var(--cor-erro-fundo);
 
-  /* Fontes: serifa nos títulos, sem serifa no texto, mono nos dados. */
-  --fonte-titulo: "Instrument Serif", Georgia, serif;
+  /* Fontes: condensada nos títulos, sem serifa no texto, mono nos dados. */
+  --fonte-titulo: "Barlow Condensed", "Arial Narrow", sans-serif;
   --fonte-texto: "DM Sans", system-ui, sans-serif;
   --fonte-mono: "DM Mono", ui-monospace, monospace;
 
@@ -95,11 +102,11 @@
 
 /* Fontes locais (SIL OFL 1.1, ver fonts/OFL-*.txt); poucos pesos. */
 @font-face {
-  font-family: "Instrument Serif";
+  font-family: "Barlow Condensed";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 600;
   font-display: swap;
-  src: url("../fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  src: url("../fonts/BarlowCondensed-SemiBold-Latin.woff2") format("woff2");
 }
 
 @font-face {
@@ -256,10 +263,11 @@ main {
 h1 {
   margin: 0 0 1.5rem;
   font-family: var(--fonte-titulo);
-  font-size: clamp(2.75rem, 8vw, 5rem);
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: -0.01em;
+  font-size: 3.25rem;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
   overflow-wrap: anywhere;
 }
 
@@ -272,10 +280,11 @@ h1::after {
   background: var(--cor-texto);
 }
 
-/* Detalhe: o nome do arquivo é o título; o run_id, uma linha discreta. */
+/* Detalhe: o nome do arquivo é o título, sem caixa alta, que o mostraria
+   diferente do real; o run_id, uma linha discreta. */
 .titulo-detalhe {
   margin-bottom: 0.75rem;
-  font-size: clamp(2rem, 6vw, 3.5rem);
+  text-transform: none;
 }
 
 .identificador {
@@ -290,7 +299,7 @@ h1::after {
   font-size: 0.875rem;
 }
 
-/* Frase de abertura, logo abaixo do título. */
+/* Frase de abertura do envio, logo abaixo do título. */
 .apresentacao {
   max-width: 44rem;
   margin: 0 0 2rem;
@@ -298,8 +307,35 @@ h1::after {
   text-wrap: pretty;
 }
 
+/* Lista: título e última execução à esquerda, ações à direita; sem espaço, as
+   ações descem. O título não tem régua. */
+.cabecalho-lista {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-bottom: 2rem;
+}
+
+.cabecalho-lista h1 {
+  margin: 0 0 0.5rem;
+}
+
+.cabecalho-lista h1::after {
+  content: none;
+}
+
+.cabecalho-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+}
+
+.ultima,
 .atualizado {
-  margin: 0 0 1rem;
+  margin: 0;
   font-size: 0.875rem;
 }
 
@@ -321,15 +357,33 @@ p.status {
 
 h2 {
   margin: 2.5rem 0 0.75rem;
-  font-size: 1.125rem;
-  font-weight: 500;
+  font-family: var(--fonte-titulo);
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.005em;
+  text-transform: none;
 }
 
 /* "Resumo" é rótulo da grade, não título que dispute com o h1. */
 #titulo-resumo {
   margin-top: 0;
   color: var(--cor-texto-secundario);
+  font-family: var(--fonte-texto);
   font-size: 0.875rem;
+  font-weight: 500;
+  line-height: inherit;
+  letter-spacing: normal;
+}
+
+@media (max-width: 37.5rem) {
+  h1 {
+    font-size: 2.5rem;
+  }
+
+  h2 {
+    font-size: 1.625rem;
+  }
 }
 
 .secundario,
@@ -368,8 +422,7 @@ h2 {
   letter-spacing: -0.03em;
 }
 
-.tabela-execucoes .data,
-.resumo-geral .data {
+.tabela-execucoes .data {
   white-space: nowrap;
 }
 
@@ -413,8 +466,9 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-/* Lista: a linha inteira abre o detalhe, mas o único link continua sendo o
-   nome do arquivo (teclado e leitor de tela); o ::after dele cobre a linha. */
+/* Lista: a linha inteira abre o detalhe, mas o link é só o nome do arquivo
+   (teclado e leitor de tela); o ::after dele cobre a linha, e o link do PDF
+   fica por cima. */
 .tabela-execucoes tbody tr {
   position: relative;
 }
@@ -444,20 +498,42 @@ h2 {
   background: var(--cor-linha-hover);
 }
 
-.abrir {
-  position: absolute;
-  right: 0.75rem;
-  bottom: 0.625rem;
-  color: var(--cor-texto);
-  font-family: var(--fonte-texto);
-  font-size: 0.875rem;
-  font-weight: 500;
-  opacity: 0;
+/* A altura da linha já vem do alvo de 44 px, então a célula não soma folga. */
+.tabela-execucoes td.relatorio {
+  padding-block: 0;
 }
 
-.tabela-execucoes tbody tr:hover .abrir,
-.tabela-execucoes tbody tr:focus-within .abrir {
-  opacity: 1;
+.tabela-execucoes .relatorio {
+  text-align: right;
+}
+
+.tabela-execucoes .baixar {
+  position: relative;
+  z-index: 1;
+}
+
+/* Status sem urgência: ponto e texto. Só a falha técnica usa selo. */
+.ponto {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ponto::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cor-neutro-texto);
+}
+
+.ponto-sucesso::before {
+  background: var(--barra-validas);
+}
+
+.ponto-alerta::before {
+  background: var(--barra-rejeitadas);
 }
 
 /* Textos só da lista compacta. */
@@ -474,12 +550,8 @@ h2 {
   white-space: nowrap;
 }
 
-.tabela-execucoes td.resultado {
-  width: 36%;
-}
-
 /* Barra de proporção: SVG com larguras inteiras vindas do servidor, esticado
-   até ocupar a coluna. */
+   até 140 x 8 px. */
 .resultado-conteudo {
   display: grid;
   gap: 0.375rem;
@@ -487,8 +559,8 @@ h2 {
 
 .barra {
   display: block;
-  width: 100%;
-  height: 0.375rem;
+  width: 140px;
+  height: 8px;
 }
 
 .barra-fundo {
@@ -509,7 +581,9 @@ h2 {
 
 .resultado-texto {
   white-space: nowrap;
-  font-size: 0.9375rem;
+  font-family: var(--fonte-mono);
+  font-size: 0.875rem;
+  letter-spacing: -0.03em;
 }
 
 .resumo {
@@ -583,15 +657,19 @@ h2 {
   font-size: 0.875rem;
 }
 
-/* Filtro por status: segmentos colados, com bordas de 1 px. São links comuns; o atual tem aria-current e
-   troca o fundo, então não depende só de matiz. */
+/* Filtro por status: grupo segmentado, com fios de 1 px compartilhados entre os
+   itens, mesmo quando quebra de linha. São links comuns; o atual tem
+   aria-current e troca o fundo, então não depende só de matiz. */
 .filtros ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 1.5rem 0;
-  padding: 0;
+  margin: 2rem 0 1.5rem;
+  padding: 0 0 0 1px;
   list-style: none;
+}
+
+.filtros li {
+  margin: 0 0 -1px -1px;
 }
 
 .chip {
@@ -633,15 +711,7 @@ h2 {
   scroll-margin-top: 1rem;
 }
 
-.filtros ul {
-  gap: 0;
-  padding: 0 0 0 1px;
-}
-
-.filtros li {
-  margin: 0 0 -1px -1px;
-}
-
+/* A borda do item ativo ou em foco fica por cima da do vizinho. */
 .chip:hover,
 .chip[aria-current="page"],
 .chip:focus-visible {
@@ -760,81 +830,113 @@ h3 {
   font-weight: 500;
 }
 
-/* Métricas da lista: valor grande, variação e base (n) em texto, sem depender
-   de cor. */
+/* Métricas da lista, sob uma régua da cor do texto: a principal à esquerda e
+   duas menores à direita, separadas por um fio. */
 .resumo-geral {
-  grid-template-columns: repeat(3, 1fr);
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  align-items: end;
+  gap: 1.5rem 0;
+  margin: 0;
+  padding-top: 1rem;
+  border-top: 2px solid var(--cor-texto);
 }
 
-.resumo-geral dd.numero,
-.resumo-geral dd.data {
-  font-size: 2.125rem;
-  letter-spacing: -0.04em;
-  line-height: 1.3;
+.resumo-geral div + div {
+  align-self: stretch;
+  padding-inline: 1.5rem;
 }
 
-.resumo-geral dd.variacao,
-.resumo-geral dd.base {
-  font-size: 0.875rem;
-  /* Na DM Sans, os números tabulares alargam também o espaço. */
-  font-variant-numeric: normal;
+.resumo-geral div:last-child {
+  border-left: 1px solid var(--tabela-borda);
 }
 
+.resumo-geral dt,
 .resumo-geral dd.base {
   color: var(--cor-texto-secundario);
+  font-size: 0.875rem;
 }
 
+.resumo-geral dd {
+  margin: 0;
+}
+
+.resumo-geral dd.numero {
+  font-size: 2.75rem;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.resumo-geral .principal dd.numero {
+  font-size: 6.5rem;
+  letter-spacing: -0.06em;
+  line-height: 1.1;
+}
+
+.resumo-geral dd.variacao {
+  color: var(--cor-alerta-texto);
+  font-size: 0.9375rem;
+}
+
+/* Sem largura para as três: a principal ocupa a linha de cima. */
 @media (max-width: 64rem) {
-  .resumo-geral dd.numero,
-  .resumo-geral dd.data {
-    font-size: 1.5rem;
+  .resumo-geral {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .resumo-geral .principal {
+    grid-column: 1 / -1;
+  }
+
+  .resumo-geral div:nth-child(2) {
+    padding-left: 0;
   }
 }
 
-/* No celular, uma métrica por linha: rótulo à esquerda, valor à direita e, embaixo,
-   a variação e a base. */
-@media (max-width: 40rem) {
+/* Celular: uma métrica por linha, com o fio na horizontal. */
+@media (max-width: 37.5rem) {
   .resumo-geral {
     grid-template-columns: 1fr;
+    gap: 1rem;
   }
 
-  .resumo-geral div {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0 1rem;
-    padding: 0.5rem 0.75rem;
+  .resumo-geral div + div {
+    padding-inline: 0;
   }
 
-  .resumo-geral dd.numero,
-  .resumo-geral dd.data {
-    font-size: 1.25rem;
+  .resumo-geral div:last-child {
+    padding-top: 1rem;
+    border-top: 1px solid var(--tabela-borda);
+    border-left: 0;
   }
 
-  .resumo-geral dd.variacao {
-    flex-basis: 100%;
+  .resumo-geral .principal dd.numero {
+    font-size: 4rem;
   }
 }
 
-/* Gráfico: uma série só. O SVG estica na largura; o eixo é texto HTML, que não
-   estica. O texto de cada barra vem no <title>, sem script. */
+/* Gráfico: uma série só, com 220px de altura. O SVG das barras estica na
+   largura; os textos ficam fora dele, em HTML ou em SVG sem viewBox, para não
+   deformar. O texto de cada barra vem no <title>, sem script. */
 .grafico {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0 0.75rem;
 }
 
-.grafico svg {
+.grafico-barras {
   display: block;
   width: 100%;
-  height: 9rem;
+  height: 220px;
 }
 
+/* A folga de baixo é o lugar da falha técnica: 8 das 128 unidades do viewBox. */
 .grafico-eixo {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  padding-bottom: calc(220px * 8 / 128);
   color: var(--cor-texto-secundario);
   font-family: var(--fonte-mono);
   font-size: 0.8125rem;
@@ -842,9 +944,37 @@ h3 {
   text-align: right;
 }
 
+.grafico-rotulo,
+.grafico-datas {
+  display: block;
+  overflow: visible;
+  fill: var(--cor-texto-secundario);
+  font-family: var(--fonte-mono);
+  font-size: 0.8125rem;
+}
+
+.grafico-rotulo {
+  width: 5.25rem;
+  height: 220px;
+  fill: var(--cor-texto);
+}
+
+.grafico-datas {
+  grid-column: 2;
+  width: 100%;
+  height: 1.5rem;
+}
+
 .grafico-linha {
   stroke: var(--tabela-borda);
   vector-effect: non-scaling-stroke;
+}
+
+.grafico-media {
+  stroke: var(--cor-texto);
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 .grafico-alvo {
@@ -856,11 +986,17 @@ h3 {
 }
 
 .grafico-barra {
-  fill: var(--barra-rejeitadas);
+  fill: var(--grafico-comum);
+}
+
+.grafico-acima {
+  fill: var(--grafico-acima);
 }
 
 .grafico-falha {
-  fill: var(--barra-falhas);
+  stroke: var(--grafico-falha);
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
 }
 
 .grafico-legenda,
@@ -869,13 +1005,32 @@ h3 {
   font-size: 0.875rem;
 }
 
-.grafico-marca::before {
+.grafico-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.grafico-legenda li::before {
   content: "";
   display: inline-block;
   width: 0.75rem;
-  height: 0.375rem;
-  margin: 0 0.375rem 0.125rem 0.5rem;
-  background: var(--barra-falhas);
+  height: 0.75rem;
+  margin-right: 0.5rem;
+  vertical-align: -0.0625rem;
+  background: var(--grafico-comum);
+}
+
+.grafico-legenda .legenda-acima::before {
+  background: var(--grafico-acima);
+}
+
+.grafico-legenda .legenda-falha::before {
+  height: 4px;
+  vertical-align: 0.1875rem;
+  background: var(--grafico-falha);
 }
 
 /* Erro, vazio e saída: título, régua, uma frase e o caminho de volta. */
@@ -921,16 +1076,25 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* Botão primário: o mesmo no link da lista e no formulário de envio. */
 .botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   padding: 0 1.25rem;
-  border: 1px solid var(--cor-texto);
+  border: 1px solid var(--cor-acento);
   border-radius: 0;
-  background: var(--cor-texto);
+  background: var(--cor-acento);
   color: var(--cor-fundo);
   font: inherit;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.botao:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .botao:disabled {
@@ -1189,8 +1353,8 @@ h3 {
 }
 
 /* Lista compacta (até 64rem, onde a tabela não cabe): cada execução em duas
-   linhas, run_id e selo, depois data, entregas e contagens. A terceira linha só
-   existe com falha técnica. A barra fica na base e separa as linhas. */
+   linhas, arquivo e status, depois data, entregas e contagens, e o link do PDF
+   embaixo. As falhas técnicas só ganham linha quando existem. A barra fica na base e separa as linhas. */
 @media (max-width: 64rem) {
   .tabela-execucoes,
   .tabela-execucoes caption,
@@ -1290,10 +1454,12 @@ h3 {
     right: 0;
     bottom: 0;
     left: 0;
+    width: 100%;
     height: 3px;
   }
 
-  .abrir {
-    display: none;
+  .tabela-execucoes td.relatorio {
+    grid-column: 1 / -1;
+    text-align: left;
   }
 }

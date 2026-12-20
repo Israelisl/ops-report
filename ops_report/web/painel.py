@@ -230,15 +230,45 @@ def metricas(recentes: list[dict]) -> dict:
 
     atuais, anteriores = recentes[-JANELA:], recentes[:-JANELA]
     problemas, falhas = somar(atuais)
-    problemas_antes, falhas_antes = somar(anteriores)
+    problemas_antes, _ = somar(anteriores)
     return {
         "n": len(atuais),
         "problemas": percentual(*problemas),
         "n_entregas": problemas[1],
         "variacao_problemas": variacao(problemas, problemas_antes),
         "falhas": percentual(*falhas),
-        "variacao_falhas": variacao(falhas, falhas_antes),
+        "n_falhas": falhas[0],
     }
+
+
+def datas_do_eixo(execucoes: list[dict]) -> list[dict]:
+    """Datas da primeira, da do meio e da última execução, com a posição em %.
+
+    Com poucas barras, as datas ficariam umas sobre as outras: a última só entra
+    a partir de 8 execuções e a do meio, de 16. Horário fora do formato não sai.
+    """
+    ultima = len(execucoes) - 1
+    posicoes = [(0, 0.0, "start")]
+    if ultima >= 15:
+        posicoes.append((ultima // 2, 0.5, "middle"))
+    if ultima >= 7:
+        posicoes.append((ultima, 1.0, "end"))
+    datas = []
+    for numero, desvio, ancora in posicoes:
+        try:
+            dia = datetime.strptime(
+                str(execucoes[numero]["inicio"]), FORMATO_HORARIO_UTC
+            )
+        except ValueError:
+            continue
+        datas.append(
+            {
+                "x": f"{(numero + desvio) * 100 / JANELA:.2f}%",
+                "ancora": ancora,
+                "texto": f"{dia:%d/%m}",
+            }
+        )
+    return datas
 
 
 def grafico(execucoes: list[dict]) -> dict | None:
@@ -246,6 +276,8 @@ def grafico(execucoes: list[dict]) -> dict | None:
 
     None quando nenhuma execução leu entregas: a página mostra o estado vazio.
     A escala sobe em degraus até caber a maior barra. Barra presente nunca some.
+    A média é a do período, total de problemas sobre total de entregas, o mesmo
+    número do resumo, e não a média das taxas.
     """
     execucoes = execucoes[-JANELA:]
     taxas = [
@@ -256,6 +288,10 @@ def grafico(execucoes: list[dict]) -> dict | None:
     if not lidas:
         return None
     teto = next(degrau for degrau in ESCALAS_GRAFICO if max(lidas) <= degrau)
+    problemas = sum(e["problemas"] for e in execucoes)
+    entregas = sum(e["entregas"] for e in execucoes)
+    media = percentual(problemas, entregas)
+    altura_media = round(min(problemas * 100 / entregas, teto) * ALTURA_GRAFICO / teto)
     barras = []
     for numero, (execucao, taxa) in enumerate(zip(execucoes, taxas)):
         rotulo = f"{rotulo_execucao(execucao)}, {data_curta(execucao['inicio'])}"
@@ -275,6 +311,9 @@ def grafico(execucoes: list[dict]) -> dict | None:
                 "x": numero * PASSO_GRAFICO,
                 "y": ALTURA_GRAFICO - altura,
                 "altura": altura,
+                # Em inteiros, sem arredondar: igual à média não é acima dela.
+                "acima": execucao["problemas"] * entregas
+                > problemas * execucao["entregas"],
                 "falhou": falhou,
                 "texto": f"{rotulo}: {texto}" + (", falha técnica" if falhou else ""),
             }
@@ -282,10 +321,12 @@ def grafico(execucoes: list[dict]) -> dict | None:
     return {
         "barras": barras,
         "teto": teto,
-        "tem_falha": any(b["falhou"] for b in barras),
+        "media": {"y": ALTURA_GRAFICO - altura_media, "texto": f"média {media}"},
+        "datas": datas_do_eixo(execucoes),
         "resumo": (
             f"Linhas com problema por execução: de {min(lidas):.1f}% a "
-            f"{max(lidas):.1f}%, {lidas[-1]:.1f}% na mais recente com entregas"
+            f"{max(lidas):.1f}%, {lidas[-1]:.1f}% na mais recente com entregas, "
+            f"média {media}"
         ).replace(".", ","),
     }
 

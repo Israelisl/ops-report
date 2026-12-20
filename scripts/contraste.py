@@ -50,6 +50,10 @@ PARES = (
         "texto secundário na linha em foco",
     ),
     ("cor-foco", "cor-linha-hover", NAO_TEXTO, "foco na linha"),
+    # Ocre: barras do gráfico, parte rejeitada da barra e ponto de status.
+    ("cor-ocre", "cor-fundo", NAO_TEXTO, "ocre"),
+    ("cor-ocre", "cor-linha-hover", NAO_TEXTO, "ocre na linha em foco"),
+    ("cor-alerta-texto", "cor-fundo", TEXTO, "variação do resumo"),
     # Filtro atual: texto e fundo invertidos.
     ("cor-fundo", "cor-texto", TEXTO, "filtro atual"),
     *(
