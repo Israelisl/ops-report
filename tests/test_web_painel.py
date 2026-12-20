@@ -1871,7 +1871,7 @@ class TestLinhaDaLista(BasePainel):
             "background: var(--cor-linha-hover);",
             ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
             ".barra-validas {\n  fill: var(--barra-validas);",
-            ".resultado-texto {\n  white-space: nowrap;",
+            ".resultado-texto {\n  white-space: normal;",
         ):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
@@ -2182,6 +2182,27 @@ class TestAcessibilidade(BasePainel):
                 with self.subTest(seletor=seletor.strip()[-40:]):
                     self.assertLessEqual(px, 390)
         self.assertLessEqual(LARGURA_BARRA, 200)
+
+    def test_tabela_de_execucoes_nao_alarga_a_pagina(self):
+        # Nome de até 64 caracteres, sem espaço: só cabe se puder quebrar.
+        self.assertRegex(
+            self.css,
+            r"\.tabela-execucoes th a \{[^}]*overflow-wrap: anywhere;"
+            r"[^}]*white-space: normal;",
+        )
+        comeco, compacta = self.css.split("/* Lista compacta", 1)
+        self.assertIn("@media (max-width: 68rem) {\n  .tabela-execucoes,", compacta)
+        self.assertRegex(
+            compacta, r"\.tabela-execucoes td\.resultado \{[^}]*white-space: normal;"
+        )
+        self.assertRegex(
+            compacta,
+            r"@media \(max-width: 22rem\) \{[^@]*td\.resultado \{"
+            r"[^}]*grid-column: 1 / -1;",
+        )
+        barra = re.search(r"\n\.barra \{([^}]*)\}", comeco).group(1)
+        self.assertIn("width: 100%;", barra)
+        self.assertIn("max-width: 140px;", barra)
 
     def test_no_celular_filtros_em_grade_de_duas_linhas(self):
         celular = self.css.split("/* Celular: filtros", 1)[1]

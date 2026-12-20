@@ -418,8 +418,11 @@ h2 {
   font-size: 0.9375rem;
 }
 
+/* Só o nome do arquivo e o resultado quebram, e só quando falta largura. */
 .tabela-execucoes th a {
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .tabela-execucoes .data {
@@ -559,7 +562,8 @@ h2 {
 
 .barra {
   display: block;
-  width: 140px;
+  width: 100%;
+  max-width: 140px;
   height: 8px;
 }
 
@@ -580,7 +584,7 @@ h2 {
 }
 
 .resultado-texto {
-  white-space: nowrap;
+  white-space: normal;
   font-family: var(--fonte-mono);
   font-size: 0.875rem;
   letter-spacing: -0.03em;
@@ -1412,10 +1416,10 @@ h3 {
   }
 }
 
-/* Lista compacta (até 64rem, onde a tabela não cabe): cada execução em duas
+/* Lista compacta (até 68rem, onde a tabela não cabe): cada execução em duas
    linhas, arquivo e status, depois data, entregas e contagens, e o link do PDF
    embaixo. As falhas técnicas só ganham linha quando existem. A barra fica na base e separa as linhas. */
-@media (max-width: 64rem) {
+@media (max-width: 68rem) {
   .tabela-execucoes,
   .tabela-execucoes caption,
   .tabela-execucoes tbody {
@@ -1465,6 +1469,7 @@ h3 {
     grid-column: 3;
     grid-row: 1;
     justify-self: end;
+    white-space: normal;
   }
 
   .tabela-execucoes .selo {
@@ -1491,6 +1496,7 @@ h3 {
   .tabela-execucoes td.resultado {
     justify-self: end;
     text-align: right;
+    white-space: normal;
   }
 
   .resultado-conteudo {
@@ -1515,11 +1521,35 @@ h3 {
     bottom: 0;
     left: 0;
     width: 100%;
+    max-width: none;
     height: 3px;
   }
 
   .tabela-execucoes td.relatorio {
     grid-column: 1 / -1;
+    text-align: left;
+  }
+}
+
+/* Celular estreito: as contagens descem para uma linha só delas. */
+@media (max-width: 22rem) {
+  .tabela-execucoes tr {
+    grid-template-columns: minmax(0, auto) minmax(max-content, 1fr);
+  }
+
+  .tabela-execucoes th[scope="row"] {
+    grid-column: 1;
+  }
+
+  .tabela-execucoes .status,
+  .tabela-execucoes td.numero {
+    grid-column: 2;
+    white-space: nowrap;
+  }
+
+  .tabela-execucoes td.resultado {
+    grid-column: 1 / -1;
+    justify-self: start;
     text-align: left;
   }
 }
