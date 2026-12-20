@@ -1546,6 +1546,30 @@ class TestResumoEFiltro(BasePainel):
         self.assertNotIn("resumo-geral", html)
         self.assertNotIn('class="chip"', html)
 
+    def test_gravacao_entre_as_consultas_nao_muda_os_numeros_da_lista(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(JANELA)))
+
+        def numeros(html: str) -> str:
+            return re.sub(r"<p class=\"atualizado.*?</p>", "", html)
+
+        antes = numeros(self.get().get_data(as_text=True))
+        listar = db.listar_execucoes
+        nova = relatorio(
+            run_id(JANELA), rejeicoes=[rejeicao(2) | {"motivo": "motivo novo"}]
+        )
+
+        def listar_e_gravar(*args):
+            execucoes = listar(*args)
+            self.gravar(nova)
+            return execucoes
+
+        with mock.patch.object(db, "listar_execucoes", listar_e_gravar):
+            durante = numeros(self.get().get_data(as_text=True))
+        self.assertEqual(durante, antes)
+        depois = self.get().get_data(as_text=True)
+        self.assertIn("motivo novo", depois)
+        self.assertIn(f"{JANELA + 1} no histórico", depois)
+
     def test_lista_faz_no_maximo_5_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
@@ -1742,11 +1766,27 @@ class TestMotivosNaLista(BasePainel):
             self.assertEqual(self.get().status_code, 200)
         abrir.assert_called_once_with(self.banco)
 
+    def test_campo_e_motivo_na_mesma_linha_contagem_e_barra_fora_do_texto(self):
+        self.gravar(self.execucao(1, ("placa", "placa inválida")))
+        self.assertIn(
+            '<li class="motivo"><span><span class="grupo-campo mono">placa</span>'
+            ' <span class="grupo-motivo">placa inválida</span></span>'
+            ' <span class="chip-contagem">1</span><svg class="grupo-barra"',
+            self.bloco(),
+        )
+        self.assertNotIn("style=", self.bloco())
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertRegex(css, r"\.motivos \{[^}]*gap: 1rem;")
+        self.assertRegex(css, r"\.motivo \{[^}]*overflow-wrap: anywhere;")
+        barra = re.search(r"\.grupo-barra \{([^}]*)\}", css).group(1)
+        self.assertIn("height: 0.25rem;", barra)
+        self.assertIn("margin-top: 0.375rem;", barra)
+
     def test_ao_lado_do_grafico_e_uma_coluna_so_na_tela_estreita(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
         self.assertRegex(
             css,
-            r"\.analise \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(0, 1fr\);",
+            r"\.analise \{[^}]*grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);",
         )
         # A 390 px há uma coluna, que encolhe até a tela, e o texto quebra nela.
         self.assertRegex(
@@ -1754,7 +1794,15 @@ class TestMotivosNaLista(BasePainel):
             r"@media \(max-width: 64rem\) \{\s*\.analise \{"
             r"[^}]*grid-template-columns: minmax\(0, 1fr\);",
         )
-        self.assertRegex(css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
+
+    def test_grafico_acompanha_a_altura_do_bloco_so_no_desktop(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertRegex(css, r"\.grafico \{[^}]*grid-template-rows: 220px auto;")
+        self.assertRegex(
+            css,
+            r"@media \(width > 64rem\) \{[^@]*\.grafico \{"
+            r"[^}]*flex: 1;[^}]*grid-template-rows: minmax\(220px, 1fr\) auto;",
+        )
 
 
 class TestLinhaDaLista(BasePainel):
@@ -1823,7 +1871,7 @@ class TestLinhaDaLista(BasePainel):
             "background: var(--cor-linha-hover);",
             ".tabela-execucoes th a:focus-visible::after {\n  outline: 3px solid var(--cor-foco);",
             ".barra-validas {\n  fill: var(--barra-validas);",
-            ".resultado-texto {\n  white-space: nowrap;",
+            ".resultado-texto {\n  white-space: normal;",
         ):
             with self.subTest(trecho=trecho[:40]):
                 self.assertIn(trecho, self.css)
@@ -2135,10 +2183,39 @@ class TestAcessibilidade(BasePainel):
                     self.assertLessEqual(px, 390)
         self.assertLessEqual(LARGURA_BARRA, 200)
 
+    def test_tabela_de_execucoes_nao_alarga_a_pagina(self):
+        # Nome de até 64 caracteres, sem espaço: só cabe se puder quebrar.
+        self.assertRegex(
+            self.css,
+            r"\.tabela-execucoes th a \{[^}]*overflow-wrap: anywhere;"
+            r"[^}]*white-space: normal;",
+        )
+        comeco, compacta = self.css.split("/* Lista compacta", 1)
+        self.assertIn("@media (max-width: 68rem) {\n  .tabela-execucoes,", compacta)
+        self.assertRegex(
+            compacta, r"\.tabela-execucoes td\.resultado \{[^}]*white-space: normal;"
+        )
+        self.assertRegex(
+            compacta,
+            r"@media \(max-width: 22rem\) \{[^@]*td\.resultado \{"
+            r"[^}]*grid-column: 1 / -1;",
+        )
+        barra = re.search(r"\n\.barra \{([^}]*)\}", comeco).group(1)
+        self.assertIn("width: 100%;", barra)
+        self.assertIn("max-width: 140px;", barra)
+
     def test_no_celular_filtros_em_grade_de_duas_linhas(self):
         celular = self.css.split("/* Celular: filtros", 1)[1]
         self.assertRegex(
             celular, r"\.filtros ul \{[^}]*grid-template-columns: repeat\(6, 1fr\);"
+        )
+        # A contagem cabe inteira: a coluna não fica menor que o conteúdo, e em
+        # 320 px os filtros vão em pares.
+        self.assertRegex(celular, r"\.filtros li \{[^}]*min-width: min-content;")
+        self.assertRegex(
+            celular,
+            r"@media \(max-width: 22rem\) \{\s*\.filtros li:nth-child\(n\) \{"
+            r"\s*grid-column: span 3;",
         )
         self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")

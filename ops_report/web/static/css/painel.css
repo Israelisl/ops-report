@@ -418,8 +418,11 @@ h2 {
   font-size: 0.9375rem;
 }
 
+/* Só o nome do arquivo e o resultado quebram, e só quando falta largura. */
 .tabela-execucoes th a {
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .tabela-execucoes .data {
@@ -559,7 +562,8 @@ h2 {
 
 .barra {
   display: block;
-  width: 140px;
+  width: 100%;
+  max-width: 140px;
   height: 8px;
 }
 
@@ -580,7 +584,7 @@ h2 {
 }
 
 .resultado-texto {
-  white-space: nowrap;
+  white-space: normal;
   font-family: var(--fonte-mono);
   font-size: 0.875rem;
   letter-spacing: -0.03em;
@@ -732,8 +736,10 @@ h2 {
     grid-template-columns: repeat(6, 1fr);
   }
 
+  /* Sem o min-width, a contagem de três dígitos sai da coluna. */
   .filtros li {
     grid-column: span 2;
+    min-width: min-content;
   }
 
   .filtros li:nth-child(n + 4) {
@@ -747,6 +753,17 @@ h2 {
     padding: 0.25rem 0.5rem;
     font-size: 0.875rem;
     line-height: 1.25;
+  }
+}
+
+/* Celular estreito: Todas na primeira linha e os outros em pares. */
+@media (max-width: 22rem) {
+  .filtros li:nth-child(n) {
+    grid-column: span 3;
+  }
+
+  .filtros li:first-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -919,7 +936,7 @@ h3 {
 /* Gráfico e motivos lado a lado; sem largura para os dois, um abaixo do outro. */
 .analise {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 0 3rem;
 }
 
@@ -928,38 +945,79 @@ h3 {
   font-size: 0.875rem;
 }
 
+/* Campo e motivo na mesma linha, contagem à direita e a barra embaixo. */
+.motivos {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--cor-texto);
+  list-style: none;
+}
+
+.motivo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.75rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 64rem) {
   .analise {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* Gráfico: uma série só, com 220px de altura. O SVG das barras estica na
+/* Gráfico: uma série só, com 220px de altura; no desktop, cresce até a altura
+   do bloco de motivos. O SVG das barras estica na
    largura; os textos ficam fora dele, em HTML ou em SVG sem viewBox, para não
    deformar. O texto de cada barra vem no <title>, sem script. */
 .grafico {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 220px auto;
   gap: 0 0.75rem;
 }
 
+@media (width > 64rem) {
+  .analise section {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .grafico {
+    flex: 1;
+    grid-template-rows: minmax(220px, 1fr) auto;
+  }
+}
+
+/* min-height zero: quem define a altura é a linha da grade, não o viewBox. */
 .grafico-barras {
   display: block;
   width: 100%;
-  height: 220px;
+  height: 100%;
+  min-height: 0;
 }
 
 /* A folga de baixo é o lugar da falha técnica: 8 das 128 unidades do viewBox. */
 .grafico-eixo {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding-bottom: calc(220px * 8 / 128);
+  display: grid;
+  grid-template-rows: 120fr 8fr;
   color: var(--cor-texto-secundario);
   font-family: var(--fonte-mono);
   font-size: 0.8125rem;
   line-height: 1;
   text-align: right;
+}
+
+.grafico-eixo span {
+  grid-area: 1 / 1;
+}
+
+.grafico-eixo span:last-child {
+  align-self: end;
 }
 
 .grafico-rotulo,
@@ -973,7 +1031,8 @@ h3 {
 
 .grafico-rotulo {
   width: 5.25rem;
-  height: 220px;
+  height: 100%;
+  min-height: 0;
   fill: var(--cor-texto);
 }
 
@@ -1370,10 +1429,10 @@ h3 {
   }
 }
 
-/* Lista compacta (até 64rem, onde a tabela não cabe): cada execução em duas
+/* Lista compacta (até 68rem, onde a tabela não cabe): cada execução em duas
    linhas, arquivo e status, depois data, entregas e contagens, e o link do PDF
    embaixo. As falhas técnicas só ganham linha quando existem. A barra fica na base e separa as linhas. */
-@media (max-width: 64rem) {
+@media (max-width: 68rem) {
   .tabela-execucoes,
   .tabela-execucoes caption,
   .tabela-execucoes tbody {
@@ -1423,6 +1482,7 @@ h3 {
     grid-column: 3;
     grid-row: 1;
     justify-self: end;
+    white-space: normal;
   }
 
   .tabela-execucoes .selo {
@@ -1449,6 +1509,7 @@ h3 {
   .tabela-execucoes td.resultado {
     justify-self: end;
     text-align: right;
+    white-space: normal;
   }
 
   .resultado-conteudo {
@@ -1473,11 +1534,35 @@ h3 {
     bottom: 0;
     left: 0;
     width: 100%;
+    max-width: none;
     height: 3px;
   }
 
   .tabela-execucoes td.relatorio {
     grid-column: 1 / -1;
+    text-align: left;
+  }
+}
+
+/* Celular estreito: as contagens descem para uma linha só delas. */
+@media (max-width: 22rem) {
+  .tabela-execucoes tr {
+    grid-template-columns: minmax(0, auto) minmax(max-content, 1fr);
+  }
+
+  .tabela-execucoes th[scope="row"] {
+    grid-column: 1;
+  }
+
+  .tabela-execucoes .status,
+  .tabela-execucoes td.numero {
+    grid-column: 2;
+    white-space: nowrap;
+  }
+
+  .tabela-execucoes td.resultado {
+    grid-column: 1 / -1;
+    justify-self: start;
     text-align: left;
   }
 }
