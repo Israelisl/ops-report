@@ -33,7 +33,7 @@ A CLI não depende da API: sem `API_TOKEN`, ou com a API fora do ar, a execuçã
 
 Os outros prints, em tema escuro e no celular, estão em [`docs/prints/painel/`](docs/prints/painel/), e a versão anterior da interface, em [`docs/prints/versoes-teste-interface/`](docs/prints/versoes-teste-interface/).
 
-**Neste README:** [instalação](#instalação) · [primeira execução](#primeira-execução) · [execução diária](#execução-diária) · [Ansible](#preparação-da-máquina-com-ansible) · [API](#api-do-histórico) · [painel](#painel) · [MCP](#servidor-mcp) · [testes e CI](#verificações) · [segurança](#segurança) · [resposta a incidentes](#resposta-a-incidentes) · [cursos](#mapa-dos-cursos)
+**Neste README:** [instalação](#instalação) · [primeira execução](#primeira-execução) · [dados e relatórios](docs/dados-e-relatorios.md) · [execução diária](docs/operacao.md#execução-diária) · [Ansible](docs/operacao.md#preparação-da-máquina-com-ansible) · [API](docs/api.md) · [painel](docs/painel.md) · [MCP](docs/mcp.md) · [testes e CI](docs/verificacoes.md) · [segurança](#segurança) · [resposta a incidentes](#resposta-a-incidentes) · [cursos](#mapa-dos-cursos)
 
 ## Requisitos
 
@@ -64,6 +64,8 @@ As diretas ficam em `requirements.in`; o `requirements.txt` traz todas, inclusiv
 | `requests` | envio do resumo à API | Apache-2.0 |
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
 | `mcp` | servidor MCP do histórico | MIT |
+
+As fontes do painel, com licença, origem e SHA-256, estão em [docs/painel.md](docs/painel.md#fontes).
 
 ## Instalação
 
@@ -98,7 +100,7 @@ python -m ops_report executar
 
 O comando termina com código `2`, porque os dados gerados têm erros de propósito. O PDF e o resumo ficam em `data/output/<run_id>/`, e o e-mail aparece em http://localhost:8025. Sem o Docker, a execução também termina, com o aviso `e-mail não enviado`.
 
-Para ver o histórico no [painel](#painel), preencha `API_TOKEN`, `PAINEL_SENHA` e `PAINEL_SEGREDO` no `.env`, deixe `python -m ops_report.web` rodando em outro terminal e execute de novo. Para rodar todo dia, veja [Preparação da máquina com Ansible](#preparação-da-máquina-com-ansible).
+Para ver o histórico no [painel](docs/painel.md), preencha `API_TOKEN`, `PAINEL_SENHA` e `PAINEL_SEGREDO` no `.env`, deixe `python -m ops_report.web` rodando em outro terminal e execute de novo. Para rodar todo dia, veja [Preparação da máquina com Ansible](docs/operacao.md#preparação-da-máquina-com-ansible).
 
 ## Documentação
 
@@ -152,7 +154,7 @@ Seis passos para três cenários.
 3. **Análise:** compare as execuções do painel com as de `data/output/`: `ls data/output`. Um `run_id` sem pasta, com menos de 30 dias, não veio da CLI desta máquina.
 4. **Contenção:** pare a API com `Ctrl+C`.
 5. **Erradicação:** gere outro token e troque no `.env` ([rotação](#rotação-do-token-e-da-senha)); token fraco impede a partida (`test_token_com_poucos_caracteres_distintos_e_recusado`).
-6. **Recuperação:** suba a API com `python -m ops_report.web`, confira que o token antigo dá `401` (`test_sem_token_ou_com_token_invalido_da_401`) e, se houver registro falso, [restaure o backup](#backup-do-banco).
+6. **Recuperação:** suba a API com `python -m ops_report.web`, confira que o token antigo dá `401` (`test_sem_token_ou_com_token_invalido_da_401`) e, se houver registro falso, [restaure o backup](docs/operacao.md#backup-do-banco).
 
 ### Segredo enviado ao Git
 

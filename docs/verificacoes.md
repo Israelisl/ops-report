@@ -25,4 +25,4 @@ O token do CI só lê o repositório, as ações são fixadas pelo SHA do commit
 
 Um falso positivo do Gitleaks só pode ser ignorado no `.gitleaksignore`, pela impressão digital (commit, arquivo, regra e linha), com um comentário de justificativa logo acima e apenas em `tests/`; um teste recusa qualquer outra forma.
 
-O [docs/debugging.md](docs/debugging.md) registra uma investigação completa com `git bisect` e `pdb` e a leitura do profile com `cProfile`.
+O [docs/debugging.md](debugging.md) registra uma investigação completa com `git bisect` e `pdb` e a leitura do profile com `cProfile`.

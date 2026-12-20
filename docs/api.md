@@ -9,7 +9,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"   # gera o token
 python -m ops_report.web
 ```
 
-O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `secrets.token_urlsafe` (letras, dígitos, `-` e `_`), com pelo menos 16 caracteres diferentes. Ausente ou fraco, a API não sobe: um valor como `aaaa…` ou o token fixo dos testes é recusado. Para trocar, veja [Rotação do token e da senha](#rotação-do-token-e-da-senha).
+O token vai em `API_TOKEN` no `.env`: de 32 a 256 caracteres do alfabeto de `secrets.token_urlsafe` (letras, dígitos, `-` e `_`), com pelo menos 16 caracteres diferentes. Ausente ou fraco, a API não sobe: um valor como `aaaa…` ou o token fixo dos testes é recusado. Para trocar, veja [Rotação do token e da senha](../README.md#rotação-do-token-e-da-senha).
 
 | Rota | Token | Resposta |
 |---|---|---|

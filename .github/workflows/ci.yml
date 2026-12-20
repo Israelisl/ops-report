@@ -91,7 +91,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Os mesmos pacotes do Ubuntu 26.04 que o README manda instalar.
+      # Os mesmos pacotes do Ubuntu 26.04 que o docs/operacao.md manda instalar.
       - name: Instalar o ansible-lint
         run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ansible ansible-lint
 
