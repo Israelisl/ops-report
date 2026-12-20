@@ -1096,7 +1096,7 @@ class TestCabecalhos(BasePainel):
 PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
 # As três primeiras são os arquivos dos repositórios oficiais, sem alteração.
 # A DM Mono só é publicada em TTF: o woff2 é a conversão dele para Latin. Origem
-# e hash do TTF no README. Fonte trocada precisa de hash novo.
+# e hash do TTF em docs/painel.md. Fonte trocada precisa de hash novo.
 SHA256_FONTES = {
     "BarlowCondensed-SemiBold-Latin.woff2": "215a93c696f442034a46fbb382958f753fda60e30490683aeea6b235fcbb2b66",
     "DMSans-Regular.woff2": "e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff",
