@@ -189,6 +189,8 @@ LIMIT 6
 # ação nova do SQLite, tabela ou função fora daqui já nasce recusada.
 TABELAS_DO_HISTORICO = frozenset({"runs", "rejections"})
 FUNCOES_DE_LEITURA = frozenset({"count", "sum"})
+# A lista do painel só conta e agrupa rejeições: não lê linha nem valor.
+COLUNAS_DE_REJEICAO_NA_LISTA = frozenset({"run_id", "campo", "motivo"})
 
 
 class BancoInvalido(Exception):
@@ -248,6 +250,19 @@ def _autorizar_leitura(
     return sqlite3.SQLITE_OK if permitido else sqlite3.SQLITE_DENY
 
 
+def _autorizar_lista(
+    acao: int, arg1: str | None, arg2: str | None, banco, gatilho
+) -> int:
+    """O que a leitura pode, menos as outras colunas de rejections."""
+    if (
+        acao == sqlite3.SQLITE_READ
+        and arg1 == "rejections"
+        and arg2 not in COLUNAS_DE_REJEICAO_NA_LISTA
+    ):
+        return sqlite3.SQLITE_DENY
+    return _autorizar_leitura(acao, arg1, arg2, banco, gatilho)
+
+
 def _autorizar_gravacao(
     acao: int, arg1: str | None, arg2: str | None, banco, gatilho
 ) -> int:
@@ -293,6 +308,13 @@ def conectar_leitura(caminho: Path) -> sqlite3.Connection:
         raise
     conexao.row_factory = sqlite3.Row
     conexao.set_authorizer(_autorizar_leitura)
+    return conexao
+
+
+def conectar_lista(caminho: Path) -> sqlite3.Connection:
+    """conectar_leitura com o autorizador mais restrito, o da lista do painel."""
+    conexao = conectar_leitura(caminho)
+    conexao.set_authorizer(_autorizar_lista)
     return conexao
 
 

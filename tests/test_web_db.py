@@ -891,6 +891,55 @@ class TestConexaoDeLeitura(BaseBanco):
                 execucao = db.buscar_execucao(conexao, run_id, 10, 0, *filtro)
                 self.assertEqual(len(execucao["rejeicoes"]), 1)
 
+    def lista(self) -> sqlite3.Connection:
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        return self.enterContext(contextlib.closing(db.conectar_lista(self.banco)))
+
+    def test_conexao_da_lista_nega_as_outras_colunas_de_rejections(self):
+        conexao = self.lista()
+        for comando in (
+            "SELECT valor FROM rejections",
+            "SELECT linha FROM rejections",
+            "SELECT id FROM rejections",
+            "SELECT rowid FROM rejections",
+            "SELECT * FROM rejections",
+            "SELECT campo FROM rejections WHERE valor = 'ZZZ'",
+            "SELECT campo FROM rejections ORDER BY valor",
+            "SELECT (SELECT valor FROM rejections) FROM runs",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "prohibited"):
+                    conexao.execute(comando).fetchall()
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "prohibited"):
+            db.buscar_execucao(conexao, relatorio()["run_id"], 10, 0)
+
+    def test_conexao_da_lista_mantem_as_recusas_da_leitura(self):
+        conexao = self.lista()
+        for comando in (
+            "DELETE FROM runs",
+            "ATTACH ':memory:' AS outro",
+            "PRAGMA query_only = OFF",
+            "SELECT sql FROM sqlite_master",
+            "SELECT hex(campo) FROM rejections",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaisesRegex(
+                    sqlite3.DatabaseError, "not authorized|prohibited"
+                ):
+                    conexao.execute(comando).fetchall()
+
+    def test_toda_consulta_da_lista_passa_pelo_autorizador_dela(self):
+        conexao = self.lista()
+        for status in (None, "concluido_com_rejeicoes"):
+            self.assertEqual(len(db.listar_execucoes(conexao, 1, 0, status)), 1)
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        self.assertEqual(len(db.execucoes_recentes(conexao, 60)), 1)
+        self.assertTrue(db.contar_por_status(conexao))
+        self.assertEqual(
+            db.motivos_frequentes(conexao, 30),
+            [{"campo": "placa", "motivo": "placa inválida", "total": 1}],
+        )
+
     def test_nao_cria_banco_que_falta(self):
         self.pasta.mkdir()
         with self.assertRaises(sqlite3.OperationalError):
