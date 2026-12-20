@@ -79,8 +79,8 @@
   --selo-erro-texto: var(--cor-erro-texto);
   --selo-erro-fundo: var(--cor-erro-fundo);
 
-  /* Fontes: serifa nos títulos, sem serifa no texto, mono nos dados. */
-  --fonte-titulo: "Instrument Serif", Georgia, serif;
+  /* Fontes: condensada nos títulos, sem serifa no texto, mono nos dados. */
+  --fonte-titulo: "Barlow Condensed", "Arial Narrow", sans-serif;
   --fonte-texto: "DM Sans", system-ui, sans-serif;
   --fonte-mono: "DM Mono", ui-monospace, monospace;
 
@@ -102,11 +102,11 @@
 
 /* Fontes locais (SIL OFL 1.1, ver fonts/OFL-*.txt); poucos pesos. */
 @font-face {
-  font-family: "Instrument Serif";
+  font-family: "Barlow Condensed";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 600;
   font-display: swap;
-  src: url("../fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  src: url("../fonts/BarlowCondensed-SemiBold-Latin.woff2") format("woff2");
 }
 
 @font-face {
@@ -263,10 +263,11 @@ main {
 h1 {
   margin: 0 0 1.5rem;
   font-family: var(--fonte-titulo);
-  font-size: clamp(2.75rem, 8vw, 5rem);
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: -0.01em;
+  font-size: 3.25rem;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
   overflow-wrap: anywhere;
 }
 
@@ -279,10 +280,11 @@ h1::after {
   background: var(--cor-texto);
 }
 
-/* Detalhe: o nome do arquivo é o título; o run_id, uma linha discreta. */
+/* Detalhe: o nome do arquivo é o título, sem caixa alta, que o mostraria
+   diferente do real; o run_id, uma linha discreta. */
 .titulo-detalhe {
   margin-bottom: 0.75rem;
-  font-size: clamp(2rem, 6vw, 3.5rem);
+  text-transform: none;
 }
 
 .identificador {
@@ -306,7 +308,7 @@ h1::after {
 }
 
 /* Lista: título e última execução à esquerda, ações à direita; sem espaço, as
-   ações descem. O título é menor que o das outras telas e não tem régua. */
+   ações descem. O título não tem régua. */
 .cabecalho-lista {
   display: flex;
   flex-wrap: wrap;
@@ -318,7 +320,6 @@ h1::after {
 
 .cabecalho-lista h1 {
   margin: 0 0 0.5rem;
-  font-size: 3rem;
 }
 
 .cabecalho-lista h1::after {
@@ -356,15 +357,33 @@ p.status {
 
 h2 {
   margin: 2.5rem 0 0.75rem;
-  font-size: 1.125rem;
-  font-weight: 500;
+  font-family: var(--fonte-titulo);
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.005em;
+  text-transform: none;
 }
 
 /* "Resumo" é rótulo da grade, não título que dispute com o h1. */
 #titulo-resumo {
   margin-top: 0;
   color: var(--cor-texto-secundario);
+  font-family: var(--fonte-texto);
   font-size: 0.875rem;
+  font-weight: 500;
+  line-height: inherit;
+  letter-spacing: normal;
+}
+
+@media (max-width: 37.5rem) {
+  h1 {
+    font-size: 2.5rem;
+  }
+
+  h2 {
+    font-size: 1.625rem;
+  }
 }
 
 .secundario,

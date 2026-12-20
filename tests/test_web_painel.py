@@ -1098,12 +1098,12 @@ PASTA_FONTES = Path(painel.__file__).resolve().parent / "static" / "fonts"
 # A DM Mono só é publicada em TTF: o woff2 é a conversão dele para Latin. Origem
 # e hash do TTF no README. Fonte trocada precisa de hash novo.
 SHA256_FONTES = {
-    "InstrumentSerif-Regular.woff2": "ca21b99b0d6b88a0dc34cebfe48104611e5c7f8f92746bed26c37aa470174322",
+    "BarlowCondensed-SemiBold-Latin.woff2": "215a93c696f442034a46fbb382958f753fda60e30490683aeea6b235fcbb2b66",
     "DMSans-Regular.woff2": "e66304eef6c3a7166c996a8dd9d62d8cd28b66dbd886b051cfcec5a9610e0bff",
     "DMSans-Medium.woff2": "40c1e37991217c956f27cc0737b3006534202ecf1005263af39c91247a31889b",
     "DMMono-Regular-Latin.woff2": "a21d915ddc576514b2f408e5ee1ae939a5588e25ed4919e88906d63ec4f520b7",
 }
-LICENCAS_FONTES = {"OFL-InstrumentSerif.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
+LICENCAS_FONTES = {"OFL-BarlowCondensed.txt", "OFL-DMSans.txt", "OFL-DMMono.txt"}
 
 
 class TestFontesFixadas(unittest.TestCase):
