@@ -253,7 +253,12 @@ def _autorizar_leitura(
 def _autorizar_lista(
     acao: int, arg1: str | None, arg2: str | None, banco, gatilho
 ) -> int:
-    """O que a leitura pode, menos as outras colunas de rejections."""
+    """O que a leitura pode, menos as outras colunas de rejections, mais o BEGIN.
+
+    O SQLite não diz aqui o tipo do BEGIN; com mode=ro, nenhum deles grava.
+    """
+    if acao == sqlite3.SQLITE_TRANSACTION and arg1 == "BEGIN":
+        return sqlite3.SQLITE_OK
     if (
         acao == sqlite3.SQLITE_READ
         and arg1 == "rejections"
@@ -312,9 +317,18 @@ def conectar_leitura(caminho: Path) -> sqlite3.Connection:
 
 
 def conectar_lista(caminho: Path) -> sqlite3.Connection:
-    """conectar_leitura com o autorizador mais restrito, o da lista do painel."""
+    """conectar_leitura com o autorizador da lista do painel, já em transação.
+
+    Todas as consultas veem o banco como estava na primeira. Fechar a conexão
+    encerra a transação.
+    """
     conexao = conectar_leitura(caminho)
-    conexao.set_authorizer(_autorizar_lista)
+    try:
+        conexao.set_authorizer(_autorizar_lista)
+        conexao.execute("BEGIN")
+    except BaseException:
+        conexao.close()
+        raise
     return conexao
 
 

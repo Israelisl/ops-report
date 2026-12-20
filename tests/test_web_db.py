@@ -865,6 +865,7 @@ class TestConexaoDeLeitura(BaseBanco):
             "VACUUM",
             f"VACUUM INTO '{outro}'",
             "REINDEX",
+            "BEGIN",
             "BEGIN IMMEDIATE",
             "SELECT sql FROM sqlite_master",
             "SELECT load_extension('x')",
@@ -921,12 +922,29 @@ class TestConexaoDeLeitura(BaseBanco):
             "PRAGMA query_only = OFF",
             "SELECT sql FROM sqlite_master",
             "SELECT hex(campo) FROM rejections",
+            "INSERT INTO runs (run_id) VALUES ('x')",
+            "UPDATE runs SET status = 'falha'",
+            "CREATE TEMP TABLE x (a)",
+            "COMMIT",
+            "ROLLBACK",
+            "SAVEPOINT x",
         ):
             with self.subTest(comando=comando):
                 with self.assertRaisesRegex(
                     sqlite3.DatabaseError, "not authorized|prohibited"
                 ):
                     conexao.execute(comando).fetchall()
+
+    def test_lista_nasce_em_transacao_e_le_sempre_o_mesmo_retrato(self):
+        conexao = self.lista()
+        self.assertTrue(conexao.in_transaction)
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        with contextlib.closing(db.conectar(self.banco)) as outra:
+            db.gravar_relatorio(
+                outra, relatorio() | {"run_id": "f" * 32}, "2026-12-18T10:03:00Z"
+            )
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        self.assertEqual(db.resumir_execucoes(self.leitura())["total"], 2)
 
     def test_toda_consulta_da_lista_passa_pelo_autorizador_dela(self):
         conexao = self.lista()

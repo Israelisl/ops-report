@@ -1546,6 +1546,30 @@ class TestResumoEFiltro(BasePainel):
         self.assertNotIn("resumo-geral", html)
         self.assertNotIn('class="chip"', html)
 
+    def test_gravacao_entre_as_consultas_nao_muda_os_numeros_da_lista(self):
+        self.gravar(*(relatorio(run_id(n)) for n in range(JANELA)))
+
+        def numeros(html: str) -> str:
+            return re.sub(r"<p class=\"atualizado.*?</p>", "", html)
+
+        antes = numeros(self.get().get_data(as_text=True))
+        listar = db.listar_execucoes
+        nova = relatorio(
+            run_id(JANELA), rejeicoes=[rejeicao(2) | {"motivo": "motivo novo"}]
+        )
+
+        def listar_e_gravar(*args):
+            execucoes = listar(*args)
+            self.gravar(nova)
+            return execucoes
+
+        with mock.patch.object(db, "listar_execucoes", listar_e_gravar):
+            durante = numeros(self.get().get_data(as_text=True))
+        self.assertEqual(durante, antes)
+        depois = self.get().get_data(as_text=True)
+        self.assertIn("motivo novo", depois)
+        self.assertIn(f"{JANELA + 1} no histórico", depois)
+
     def test_lista_faz_no_maximo_5_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
