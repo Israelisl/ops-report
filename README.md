@@ -65,6 +65,8 @@ As diretas ficam em `requirements.in`; o `requirements.txt` traz todas, inclusiv
 | `waitress` | servidor da API e do painel | ZPL-2.1 |
 | `mcp` | servidor MCP do histórico | MIT |
 
+Entre as transitivas, só o `certifi` (certificados raiz usados pelo `requests`) tem licença não permissiva: MPL-2.0, usado sem modificação. As demais declaram licenças permissivas.
+
 As fontes do painel, com licença, origem e SHA-256, estão em [docs/painel.md](docs/painel.md#fontes).
 
 ## Instalação
