@@ -551,6 +551,48 @@ class TestGruposDeRejeicao(BaseBanco):
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
 
+class TestMotivosFrequentes(BaseBanco):
+    def gravar(self, conexao, numero: int, *pares: tuple[str, str]) -> None:
+        rejeicoes = [rej(n, *par) for n, par in enumerate(pares, 2)]
+        db.gravar_relatorio(
+            conexao, relatorio(run_id(numero), rejeicoes=rejeicoes), "x"
+        )
+
+    def test_seis_mais_frequentes_com_desempate_por_campo_e_motivo(self):
+        conexao = self.preparado()
+        empatados = [("c", "m"), ("a", "n"), ("b", "m"), ("a", "m"), ("e", "m")]
+        self.gravar(conexao, 1, *empatados, ("d", "m"), ("z", "m"))
+        self.gravar(conexao, 2, ("z", "m"))
+        esperado = [
+            {"campo": campo, "motivo": motivo, "total": total}
+            for campo, motivo, total in (
+                ("z", "m", 2),
+                ("a", "m", 1),
+                ("a", "n", 1),
+                ("b", "m", 1),
+                ("c", "m", 1),
+                ("d", "m", 1),
+            )
+        ]
+        self.assertEqual(db.motivos_frequentes(conexao, 30), esperado)
+
+    def test_so_as_ultimas_execucoes_contam_mesmo_sem_rejeicao(self):
+        conexao = self.preparado()
+        self.gravar(conexao, 1, ("antigo", "m"), ("antigo", "m"))
+        self.gravar(conexao, 2, ("placa", "m"))
+        self.gravar(conexao, 3)
+        self.assertEqual(
+            db.motivos_frequentes(conexao, 2),
+            [{"campo": "placa", "motivo": "m", "total": 1}],
+        )
+
+    def test_sem_rejeicao_da_lista_vazia(self):
+        conexao = self.preparado()
+        self.assertEqual(db.motivos_frequentes(conexao, 30), [])
+        self.gravar(conexao, 1)
+        self.assertEqual(db.motivos_frequentes(conexao, 30), [])
+
+
 class TestJsonAdulterado(BaseBanco):
     """O banco é entrada não confiável: um registro ruim não derruba os outros."""
 

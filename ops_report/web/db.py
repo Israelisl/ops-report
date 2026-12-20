@@ -173,6 +173,16 @@ GROUP BY campo, motivo
 ORDER BY total DESC, campo, motivo
 LIMIT ?
 """
+# Os seis pares (campo, motivo) mais comuns das últimas execuções, as mesmas de
+# SQL_RECENTES. Não lê linha nem valor.
+SQL_MOTIVOS = """
+SELECT campo, motivo, COUNT(*) AS total
+FROM rejections
+WHERE run_id IN (SELECT run_id FROM runs ORDER BY id DESC LIMIT ?)
+GROUP BY campo, motivo
+ORDER BY total DESC, campo, motivo
+LIMIT 6
+"""
 
 
 # O que a conexão de leitura pode fazer. Lista do permitido, não do proibido:
@@ -543,6 +553,19 @@ def agrupar_rejeicoes(conexao: sqlite3.Connection, run_id: str, limite: int) -> 
         "total_grupos": inteiro_lido(linhas[0]["grupos"]),
         "total_rejeicoes": inteiro_lido(linhas[0]["rejeicoes"]),
     }
+
+
+def motivos_frequentes(conexao: sqlite3.Connection, execucoes: int) -> list[dict]:
+    """Os seis pares (campo, motivo) mais comuns nas últimas execuções."""
+    execucoes = max(0, min(execucoes, MAX_LIMITE))
+    return [
+        {
+            "campo": linha["campo"],
+            "motivo": linha["motivo"],
+            "total": inteiro_lido(linha["total"]),
+        }
+        for linha in conexao.execute(SQL_MOTIVOS, (execucoes,))
+    ]
 
 
 def buscar_execucao(
