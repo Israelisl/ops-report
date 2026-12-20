@@ -551,6 +551,48 @@ class TestGruposDeRejeicao(BaseBanco):
         self.assertLessEqual({"runs", "rejections"}, tabelas)
 
 
+class TestMotivosFrequentes(BaseBanco):
+    def gravar(self, conexao, numero: int, *pares: tuple[str, str]) -> None:
+        rejeicoes = [rej(n, *par) for n, par in enumerate(pares, 2)]
+        db.gravar_relatorio(
+            conexao, relatorio(run_id(numero), rejeicoes=rejeicoes), "x"
+        )
+
+    def test_seis_mais_frequentes_com_desempate_por_campo_e_motivo(self):
+        conexao = self.preparado()
+        empatados = [("c", "m"), ("a", "n"), ("b", "m"), ("a", "m"), ("e", "m")]
+        self.gravar(conexao, 1, *empatados, ("d", "m"), ("z", "m"))
+        self.gravar(conexao, 2, ("z", "m"))
+        esperado = [
+            {"campo": campo, "motivo": motivo, "total": total}
+            for campo, motivo, total in (
+                ("z", "m", 2),
+                ("a", "m", 1),
+                ("a", "n", 1),
+                ("b", "m", 1),
+                ("c", "m", 1),
+                ("d", "m", 1),
+            )
+        ]
+        self.assertEqual(db.motivos_frequentes(conexao, 30), esperado)
+
+    def test_so_as_ultimas_execucoes_contam_mesmo_sem_rejeicao(self):
+        conexao = self.preparado()
+        self.gravar(conexao, 1, ("antigo", "m"), ("antigo", "m"))
+        self.gravar(conexao, 2, ("placa", "m"))
+        self.gravar(conexao, 3)
+        self.assertEqual(
+            db.motivos_frequentes(conexao, 2),
+            [{"campo": "placa", "motivo": "m", "total": 1}],
+        )
+
+    def test_sem_rejeicao_da_lista_vazia(self):
+        conexao = self.preparado()
+        self.assertEqual(db.motivos_frequentes(conexao, 30), [])
+        self.gravar(conexao, 1)
+        self.assertEqual(db.motivos_frequentes(conexao, 30), [])
+
+
 class TestJsonAdulterado(BaseBanco):
     """O banco é entrada não confiável: um registro ruim não derruba os outros."""
 
@@ -848,6 +890,55 @@ class TestConexaoDeLeitura(BaseBanco):
             with self.subTest(filtro=filtro):
                 execucao = db.buscar_execucao(conexao, run_id, 10, 0, *filtro)
                 self.assertEqual(len(execucao["rejeicoes"]), 1)
+
+    def lista(self) -> sqlite3.Connection:
+        db.gravar_relatorio(self.preparado(), relatorio(), "2026-12-18T10:02:00Z")
+        return self.enterContext(contextlib.closing(db.conectar_lista(self.banco)))
+
+    def test_conexao_da_lista_nega_as_outras_colunas_de_rejections(self):
+        conexao = self.lista()
+        for comando in (
+            "SELECT valor FROM rejections",
+            "SELECT linha FROM rejections",
+            "SELECT id FROM rejections",
+            "SELECT rowid FROM rejections",
+            "SELECT * FROM rejections",
+            "SELECT campo FROM rejections WHERE valor = 'ZZZ'",
+            "SELECT campo FROM rejections ORDER BY valor",
+            "SELECT (SELECT valor FROM rejections) FROM runs",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "prohibited"):
+                    conexao.execute(comando).fetchall()
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "prohibited"):
+            db.buscar_execucao(conexao, relatorio()["run_id"], 10, 0)
+
+    def test_conexao_da_lista_mantem_as_recusas_da_leitura(self):
+        conexao = self.lista()
+        for comando in (
+            "DELETE FROM runs",
+            "ATTACH ':memory:' AS outro",
+            "PRAGMA query_only = OFF",
+            "SELECT sql FROM sqlite_master",
+            "SELECT hex(campo) FROM rejections",
+        ):
+            with self.subTest(comando=comando):
+                with self.assertRaisesRegex(
+                    sqlite3.DatabaseError, "not authorized|prohibited"
+                ):
+                    conexao.execute(comando).fetchall()
+
+    def test_toda_consulta_da_lista_passa_pelo_autorizador_dela(self):
+        conexao = self.lista()
+        for status in (None, "concluido_com_rejeicoes"):
+            self.assertEqual(len(db.listar_execucoes(conexao, 1, 0, status)), 1)
+        self.assertEqual(db.resumir_execucoes(conexao)["total"], 1)
+        self.assertEqual(len(db.execucoes_recentes(conexao, 60)), 1)
+        self.assertTrue(db.contar_por_status(conexao))
+        self.assertEqual(
+            db.motivos_frequentes(conexao, 30),
+            [{"campo": "placa", "motivo": "placa inválida", "total": 1}],
+        )
 
     def test_nao_cria_banco_que_falta(self):
         self.pasta.mkdir()

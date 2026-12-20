@@ -916,10 +916,12 @@ LEITURA_DO_BANCO = frozenset(
         "agrupar_rejeicoes",
         "buscar_execucao",
         "conectar_leitura",
+        "conectar_lista",
         "contar_por_status",
         "execucoes_recentes",
         "inteiro_lido",
         "listar_execucoes",
+        "motivos_frequentes",
         "resumir_execucoes",
     }
 )

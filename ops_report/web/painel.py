@@ -572,6 +572,8 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
     def lista():
         pagina = numero_da_pagina()
         status = status_do_filtro()
+        # Autorizador mais restrito: a lista não lê valor rejeitado.
+        g.conexao = db.conectar_lista(config.banco)
         execucoes = db.listar_execucoes(
             conexao(), POR_PAGINA, (pagina - 1) * POR_PAGINA, status
         )
@@ -580,6 +582,10 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
         resumo = db.resumir_execucoes(conexao())
         recentes = db.execucoes_recentes(conexao(), 2 * JANELA)
         por_status = db.contar_por_status(conexao())
+        motivos = db.motivos_frequentes(conexao(), JANELA)
+        for motivo in motivos:
+            # O primeiro é o mais comum: dá a escala das barras.
+            motivo["largura"] = largura_do_grupo(motivo["total"], motivos[0]["total"])
         total = resumo["total"] if status is None else por_status.get(status, 0)
         # Só os status conhecidos viram chip; gravado fora da lista conta em Todas.
         chips = [(None, "Todas", resumo["total"])] + [
@@ -601,6 +607,8 @@ def criar_painel(config: ConfigAPI, limiter: Limiter) -> Blueprint:
             atualizado=agora().astimezone(),
             metricas=metricas(recentes),
             grafico=grafico(recentes),
+            motivos=motivos,
+            janela=JANELA,
             largura_grafico=JANELA * PASSO_GRAFICO,
             passo_grafico=PASSO_GRAFICO,
             altura_grafico=ALTURA_GRAFICO,

@@ -1546,7 +1546,7 @@ class TestResumoEFiltro(BasePainel):
         self.assertNotIn("resumo-geral", html)
         self.assertNotIn('class="chip"', html)
 
-    def test_lista_faz_no_maximo_4_consultas(self):
+    def test_lista_faz_no_maximo_5_consultas(self):
         self.gravar(*(relatorio(run_id(n)) for n in range(30)))
         consultas = []
         original = db.conectar_leitura
@@ -1561,7 +1561,7 @@ class TestResumoEFiltro(BasePainel):
                 self.get("/painel/?status=concluido_com_rejeicoes").status_code, 200
             )
         selects = [c for c in consultas if c.lstrip().upper().startswith("SELECT")]
-        self.assertLessEqual(len(selects), 4, selects)
+        self.assertLessEqual(len(selects), 5, selects)
 
 
 class TestGrafico(BasePainel):
@@ -1662,6 +1662,99 @@ class TestGrafico(BasePainel):
         html = self.get().get_data(as_text=True)
         self.assertIn(VALOR_OCULTO, html)
         self.assertNotIn("<script>", html)
+
+
+class TestMotivosNaLista(BasePainel):
+    def execucao(self, numero: int, *pares: tuple[str, str]) -> dict:
+        rejeicoes = [
+            rejeicao(n) | {"campo": campo, "motivo": motivo}
+            for n, (campo, motivo) in enumerate(pares, 2)
+        ]
+        return relatorio(run_id(numero), rejeicoes=rejeicoes)
+
+    def bloco(self) -> str:
+        html = self.get().get_data(as_text=True)
+        inicio = '<section aria-labelledby="titulo-motivos">'
+        return html.split(inicio, 1)[1].split("</section>")[0]
+
+    def test_item_com_campo_motivo_contagem_e_barra_na_escala_do_maior(self):
+        pares = [("placa", "placa inválida")] * 4 + [("nf", "NF duplicada")]
+        self.gravar(self.execucao(1, *pares))
+        bloco = self.bloco()
+        self.assertIn(
+            '<h2 id="titulo-motivos">Por que as linhas foram rejeitadas</h2>', bloco
+        )
+        self.assertIn("Seis motivos mais comuns, nas 30 execuções.", bloco)
+        itens = bloco.split("<li")[1:]
+        self.assertEqual(len(itens), 2)
+        for item, campo, motivo, total, largura in (
+            (itens[0], "placa", "placa inválida", 4, LARGURA_BARRA),
+            (itens[1], "nf", "NF duplicada", 1, LARGURA_BARRA // 4),
+        ):
+            self.assertIn(f'<span class="grupo-campo mono">{campo}</span>', item)
+            self.assertIn(f'<span class="grupo-motivo">{motivo}</span>', item)
+            self.assertIn(f'<span class="chip-contagem">{total}</span>', item)
+            self.assertIn(f'<rect width="{largura}" height="4"/>', item)
+
+    def test_so_as_30_execucoes_do_resumo(self):
+        self.gravar(
+            self.execucao(0, ("antigo", "fora da janela")),
+            self.execucao(1, ("placa", "na janela")),
+            *(self.execucao(n) for n in range(2, JANELA + 1)),
+        )
+        bloco = self.bloco()
+        self.assertIn("na janela", bloco)
+        self.assertNotIn("fora da janela", bloco)
+
+    def test_sem_linha_rejeitada_mostra_so_o_texto_do_vazio(self):
+        self.gravar(self.execucao(1))
+        bloco = self.bloco()
+        self.assertIn("Nenhuma linha rejeitada nas últimas 30 execuções.", bloco)
+        self.assertNotIn("Seis motivos", bloco)
+        self.assertNotIn("<ul", bloco)
+
+    def test_campo_e_motivo_hostis_saem_neutralizados(self):
+        self.gravar(self.execucao(1))
+        longo = "A" * 5000
+        with contextlib.closing(db.conectar(self.banco)) as conexao:
+            conexao.executemany(
+                "INSERT INTO rejections (run_id, linha, campo, valor, motivo)"
+                " VALUES (?, 2, ?, 'v', ?)",
+                [(run_id(1), t, t) for t in (XSS, "a\u202eb", longo)],
+            )
+        bloco = self.bloco()
+        self.assertEqual(bloco.count("&lt;script&gt;alert(1)&lt;/script&gt;"), 2)
+        self.assertNotIn("<script", bloco)
+        self.assertEqual(bloco.count("a\\u202eb"), 2)
+        self.assertNotIn("\u202e", bloco)
+        self.assertEqual(bloco.count("A" * (MAX_EXIBIDO - 1) + "\u2026"), 2)
+        self.assertNotIn("A" * MAX_EXIBIDO, bloco)
+
+    def test_valor_rejeitado_nao_aparece_na_pagina(self):
+        dados = self.execucao(1, ("placa", "placa inválida"))
+        dados["rejeicoes"][0]["valor"] = "QWE9Z87"
+        self.gravar(dados)
+        self.assertNotIn("QWE9Z87", self.get().get_data(as_text=True))
+
+    def test_lista_abre_a_conexao_que_nao_le_valor(self):
+        self.gravar(self.execucao(1, ("placa", "m")))
+        with mock.patch.object(db, "conectar_lista", wraps=db.conectar_lista) as abrir:
+            self.assertEqual(self.get().status_code, 200)
+        abrir.assert_called_once_with(self.banco)
+
+    def test_ao_lado_do_grafico_e_uma_coluna_so_na_tela_estreita(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertRegex(
+            css,
+            r"\.analise \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(0, 1fr\);",
+        )
+        # A 390 px há uma coluna, que encolhe até a tela, e o texto quebra nela.
+        self.assertRegex(
+            css,
+            r"@media \(max-width: 64rem\) \{\s*\.analise \{"
+            r"[^}]*grid-template-columns: minmax\(0, 1fr\);",
+        )
+        self.assertRegex(css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
 
 
 class TestLinhaDaLista(BasePainel):
