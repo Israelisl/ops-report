@@ -736,8 +736,10 @@ h2 {
     grid-template-columns: repeat(6, 1fr);
   }
 
+  /* Sem o min-width, a contagem de três dígitos sai da coluna. */
   .filtros li {
     grid-column: span 2;
+    min-width: min-content;
   }
 
   .filtros li:nth-child(n + 4) {
@@ -751,6 +753,17 @@ h2 {
     padding: 0.25rem 0.5rem;
     font-size: 0.875rem;
     line-height: 1.25;
+  }
+}
+
+/* Celular estreito: Todas na primeira linha e os outros em pares. */
+@media (max-width: 22rem) {
+  .filtros li:nth-child(n) {
+    grid-column: span 3;
+  }
+
+  .filtros li:first-child {
+    grid-column: 1 / -1;
   }
 }
 

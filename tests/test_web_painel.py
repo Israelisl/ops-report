@@ -2209,6 +2209,14 @@ class TestAcessibilidade(BasePainel):
         self.assertRegex(
             celular, r"\.filtros ul \{[^}]*grid-template-columns: repeat\(6, 1fr\);"
         )
+        # A contagem cabe inteira: a coluna não fica menor que o conteúdo, e em
+        # 320 px os filtros vão em pares.
+        self.assertRegex(celular, r"\.filtros li \{[^}]*min-width: min-content;")
+        self.assertRegex(
+            celular,
+            r"@media \(max-width: 22rem\) \{\s*\.filtros li:nth-child\(n\) \{"
+            r"\s*grid-column: span 3;",
+        )
         self.assertRegex(self.css, r"\.filtros ul \{[^}]*flex-wrap: wrap;")
         self.assertRegex(self.css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
 
