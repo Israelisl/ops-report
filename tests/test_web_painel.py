@@ -1766,11 +1766,27 @@ class TestMotivosNaLista(BasePainel):
             self.assertEqual(self.get().status_code, 200)
         abrir.assert_called_once_with(self.banco)
 
+    def test_campo_e_motivo_na_mesma_linha_contagem_e_barra_fora_do_texto(self):
+        self.gravar(self.execucao(1, ("placa", "placa inválida")))
+        self.assertIn(
+            '<li class="motivo"><span><span class="grupo-campo mono">placa</span>'
+            ' <span class="grupo-motivo">placa inválida</span></span>'
+            ' <span class="chip-contagem">1</span><svg class="grupo-barra"',
+            self.bloco(),
+        )
+        self.assertNotIn("style=", self.bloco())
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertRegex(css, r"\.motivos \{[^}]*gap: 1rem;")
+        self.assertRegex(css, r"\.motivo \{[^}]*overflow-wrap: anywhere;")
+        barra = re.search(r"\.grupo-barra \{([^}]*)\}", css).group(1)
+        self.assertIn("height: 0.25rem;", barra)
+        self.assertIn("margin-top: 0.375rem;", barra)
+
     def test_ao_lado_do_grafico_e_uma_coluna_so_na_tela_estreita(self):
         css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
         self.assertRegex(
             css,
-            r"\.analise \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(0, 1fr\);",
+            r"\.analise \{[^}]*grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);",
         )
         # A 390 px há uma coluna, que encolhe até a tela, e o texto quebra nela.
         self.assertRegex(
@@ -1778,7 +1794,15 @@ class TestMotivosNaLista(BasePainel):
             r"@media \(max-width: 64rem\) \{\s*\.analise \{"
             r"[^}]*grid-template-columns: minmax\(0, 1fr\);",
         )
-        self.assertRegex(css, r"\.grupo \{[^}]*overflow-wrap: anywhere;")
+
+    def test_grafico_acompanha_a_altura_do_bloco_so_no_desktop(self):
+        css = self.get("/painel/static/css/painel.css").get_data(as_text=True)
+        self.assertRegex(css, r"\.grafico \{[^}]*grid-template-rows: 220px auto;")
+        self.assertRegex(
+            css,
+            r"@media \(width > 64rem\) \{[^@]*\.grafico \{"
+            r"[^}]*flex: 1;[^}]*grid-template-rows: minmax\(220px, 1fr\) auto;",
+        )
 
 
 class TestLinhaDaLista(BasePainel):

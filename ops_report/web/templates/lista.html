@@ -50,9 +50,9 @@
 <h2 id="titulo-motivos">Por que as linhas foram rejeitadas</h2>
 {% if motivos %}
 <p class="motivos-nota secundario">Seis motivos mais comuns, nas {{ janela }} execuções.</p>
-<ul class="grupos">
+<ul class="motivos">
 {% for m in motivos %}
-<li class="grupo"><span class="grupo-campo mono">{{ m.campo|visivel }}</span> <span class="grupo-motivo">{{ m.motivo|visivel }}</span> <span class="chip-contagem">{{ m.total|milhar }}</span><svg class="grupo-barra" viewBox="0 0 {{ largura_barra }} 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ m.largura }}" height="4"/></svg></li>
+<li class="motivo"><span><span class="grupo-campo mono">{{ m.campo|visivel }}</span> <span class="grupo-motivo">{{ m.motivo|visivel }}</span></span> <span class="chip-contagem">{{ m.total|milhar }}</span><svg class="grupo-barra" viewBox="0 0 {{ largura_barra }} 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ m.largura }}" height="4"/></svg></li>
 {% endfor %}
 </ul>
 {% else %}

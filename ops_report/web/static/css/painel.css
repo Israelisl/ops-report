@@ -919,7 +919,7 @@ h3 {
 /* Gráfico e motivos lado a lado; sem largura para os dois, um abaixo do outro. */
 .analise {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 0 3rem;
 }
 
@@ -928,38 +928,79 @@ h3 {
   font-size: 0.875rem;
 }
 
+/* Campo e motivo na mesma linha, contagem à direita e a barra embaixo. */
+.motivos {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--cor-texto);
+  list-style: none;
+}
+
+.motivo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.75rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 64rem) {
   .analise {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* Gráfico: uma série só, com 220px de altura. O SVG das barras estica na
+/* Gráfico: uma série só, com 220px de altura; no desktop, cresce até a altura
+   do bloco de motivos. O SVG das barras estica na
    largura; os textos ficam fora dele, em HTML ou em SVG sem viewBox, para não
    deformar. O texto de cada barra vem no <title>, sem script. */
 .grafico {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 220px auto;
   gap: 0 0.75rem;
 }
 
+@media (width > 64rem) {
+  .analise section {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .grafico {
+    flex: 1;
+    grid-template-rows: minmax(220px, 1fr) auto;
+  }
+}
+
+/* min-height zero: quem define a altura é a linha da grade, não o viewBox. */
 .grafico-barras {
   display: block;
   width: 100%;
-  height: 220px;
+  height: 100%;
+  min-height: 0;
 }
 
 /* A folga de baixo é o lugar da falha técnica: 8 das 128 unidades do viewBox. */
 .grafico-eixo {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding-bottom: calc(220px * 8 / 128);
+  display: grid;
+  grid-template-rows: 120fr 8fr;
   color: var(--cor-texto-secundario);
   font-family: var(--fonte-mono);
   font-size: 0.8125rem;
   line-height: 1;
   text-align: right;
+}
+
+.grafico-eixo span {
+  grid-area: 1 / 1;
+}
+
+.grafico-eixo span:last-child {
+  align-self: end;
 }
 
 .grafico-rotulo,
@@ -973,7 +1014,8 @@ h3 {
 
 .grafico-rotulo {
   width: 5.25rem;
-  height: 220px;
+  height: 100%;
+  min-height: 0;
   fill: var(--cor-texto);
 }
 
